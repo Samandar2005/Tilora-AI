@@ -25,10 +25,13 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
     });
 
     expect(prompt).toContain('NO AUTO-CORRECTION');
+    expect(prompt).toContain('NO EMPTY FLATTERY');
+    expect(prompt).toContain('pinpoint_fixes');
+    expect(prompt).toContain('alternative_variants');
     expect(prompt).toContain('think->sink');
     expect(prompt).toContain('Northern Uzbek');
     expect(prompt).toContain('better_native_variant');
-    expect(prompt).toContain('fixed_and_continue');
+    expect(prompt).toContain('REPAIR CHECK');
     expect(prompt).toContain('I work as a developer');
   });
 

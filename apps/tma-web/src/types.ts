@@ -98,12 +98,25 @@ export interface NextReplyIdea {
   level: string;
 }
 
+export interface AlternativeVariant {
+  style: string;
+  english: string;
+}
+
+export interface PinpointFix {
+  word: string;
+  wrong_part: string;
+  how_to_fix_uz: string;
+}
+
 export interface LiveVoiceCoachResponse {
   analysis: {
     heard_transcript: string;
     intended_english: string;
     better_native_variant: string;
     upgrade_reason_uz: string;
+    alternative_variants: AlternativeVariant[];
+    pinpoint_fixes: PinpointFix[];
     intelligibility_pct: number;
     accent_influence: string;
     estimated_cefr: 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';

@@ -53,11 +53,11 @@
 * `apps/api/src/auth/telegramAuth.ts` — Telegram `initData` HMAC-SHA256 + HS256 JWT
 * `apps/api/src/security/piiFilter.ts` — PII tozalovchi va anonim `sessionUuid`
 * `apps/api/src/domain/phonetics.ts` — Top-12 O'zbek L1 fonetik qoidalar (4 tilda) + 15 ta PoC gap
-* `apps/api/src/domain/uzbekAccentCalibration.ts` — 12 juft O'zbek-L1 akustik chalg'ish matritsasi (`UZ_L1_CONFUSION_MATRIX`), real-hayot suhbat kontekstlari (`daily_life`, `introduction`, `work_it`, `travel_visa`, `dispatch`, `ielts_dtm`) va interaktiv repair-then-continue Live Voice Coach prompt generatori
+* `apps/api/src/domain/uzbekAccentCalibration.ts` — 12 juft O'zbek-L1 akustik chalg'ish matritsasi (`UZ_L1_CONFUSION_MATRIX`), real-hayot suhbat kontekstlari, so'z qismi xatosini ko'rsatish (`pinpoint_fixes`), yangi variantlar (`alternative_variants`) va maqtovsiz tabiiy mentor prompti
 * `apps/api/src/domain/scenarios.ts` & `seedScenarios.ts` — 14 ta mahalliylashtirilgan ssenariy
 * `apps/api/src/prompts/tiloraPrompts.ts` — 4 ta System Prompt (Roleplay, DTM/IELTS, Azure Coach, Gemini Native Audio)
 * `apps/api/src/integrations/zeroBudgetRouter.ts`, `smartCostRouter.ts` & `providerCooldown.ts` — Multi-provider LLM fallback, Pro 80/20 Smart Cost Router va 401/403 cooldown himoyasi
-* `apps/api/src/integrations/liveVoiceCoach.ts` — Variant B Real-Time Ikki Ovozli Yordamchi va Suhbatdosh (`better_native_variant`, `turn_status: needs_repair | fixed_and_continue | continue_chat`, `ai_partner_reply`, `next_reply_ideas` + parallel Northern Uzbek TTS va US/UK inglizcha javob/namuna TTS)
+* `apps/api/src/integrations/liveVoiceCoach.ts` — Variant B Real-Time Ikki Ovozli Yordamchi va Suhbatdosh (`better_native_variant`, `alternative_variants`, `pinpoint_fixes`, `turn_status`, `ai_partner_reply`, `next_reply_ideas` + `MadinaNeural`/`Kore` o'zbekcha ayol ovozi va `AriaNeural`/`SoniaNeural`/`Kore` inglizcha ayol ovozi)
 * `apps/api/src/training/datasetCollector.ts` — Rozilik asosidagi (`optInDataset`) PII-tozalangan WAV + `manifest.jsonl` o'quv dataset yig'uvchisi
 * `apps/api/src/audio/ramTranscoder.ts` — WebM/OGG/MP4 -> 16kHz PCM WAV RAM-pipe transkoderi (`0 MB` disk)
 * `apps/api/src/bot/telegramBot.ts` & `runPolling.ts` — `@tiloraAi_bot` webhook va yagona long-polling dvigateli (`index.ts` da dev rejimda avto-ishlaydi)
@@ -67,7 +67,7 @@
 * `apps/api/src/store/tiloraStore.ts` — `PrismaTiloraStore` + testlar uchun `InMemoryTiloraStore`
 * `apps/api/src/server.ts` & `index.ts` — Fastify REST API serveri (`POST /api/v1/auth/dev` dev PRO QA akkaunt `demoUserNumber: 7777` / `isPro: true` qo'llab-quvvatlashi bilan, `/api/v1/coach/live-voice-turn`, `/api/v1/chat/voice-turn`, `/api/v1/bot/webhook` `/devpro`, `/api/v1/b2b/export.csv`)
 * `apps/api/src/poc/stressTest50.ts` — 50 parallel sessiyali `429` stress-testi
-* `apps/kokoro-tts/` — Self-hosted ONNX TTS Docker servisi
+* `apps/kokoro-tts/` — Self-hosted ONNX + Edge Neural (`uz-UZ-MadinaNeural`, `en-US-AriaNeural`, `en-GB-SoniaNeural`, `ru-RU-SvetlanaNeural`) ayol AI TTS servisi (`npm run dev:tts`, `:8001`)
 * `apps/voice-gateway/` — Go WebSocket RAM-only audio shlyuzi va Redis kvota guard
 * `apps/tma-web/` — React + Vite Telegram Mini App (Variant B Jonli Ovozli Yordamchi + Hands-Free VAD + ikki ovozli ijro, 60s Aksent Rentgeni, 12 Qoida, 9:16 Viral Story Card, ovozli Roleplay/Imtihon va Pro Waitlist)
 * `apps/mobile/` — Flutter 3.47.7 mobil ilovasi (Android/iOS, Variant B Jonli Ovozli Yordamchi `LiveCoachView`, SM-2 lug'at, oflayn mashqlar, Opus 16kbps/VAD/Auto-Resume)

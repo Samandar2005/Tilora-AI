@@ -10,7 +10,12 @@ import {
 import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
 import { isAzureF0Configured } from './azureF0.js';
 import { scoreToColor } from './accentAnalyzer.js';
-import { synthesizeGeminiTtsAudio, synthesizeWithFallback } from './ttsRouter.js';
+import {
+  resolveKokoroServiceUrl,
+  synthesizeGeminiTtsAudio,
+  synthesizeLocalizedViaKokoro,
+  synthesizeWithFallback,
+} from './ttsRouter.js';
 
 const UzRuleIdSchema = z.preprocess((val) => {
   if (val === null || val === undefined || val === '' || val === 0 || val === '0' || val === 'correct') {
@@ -25,6 +30,27 @@ export const LiveVoiceAnalysisSchema = z.object({
   intended_english: z.string().catch(''),
   better_native_variant: z.string().optional().default('').catch(''),
   upgrade_reason_uz: z.string().optional().default('').catch(''),
+  alternative_variants: z
+    .array(
+      z.object({
+        style: z.string().catch('Tabiiy'),
+        english: z.string(),
+      }),
+    )
+    .optional()
+    .default([])
+    .catch([]),
+  pinpoint_fixes: z
+    .array(
+      z.object({
+        word: z.string(),
+        wrong_part: z.string(),
+        how_to_fix_uz: z.string(),
+      }),
+    )
+    .optional()
+    .default([])
+    .catch([]),
   intelligibility_pct: z.coerce.number().min(0).max(100).catch(75),
   accent_influence: z.string().catch("O'rta"),
   estimated_cefr: z.enum(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']).catch('B1'),
@@ -112,10 +138,22 @@ export async function synthesizeLocalizedCoachVoice(params: {
     return { buffer: res.audioBuffer, mimeType: res.mimeType, provider: res.provider };
   }
 
+  if (resolveKokoroServiceUrl()) {
+    try {
+      return await synthesizeLocalizedViaKokoro({
+        text: params.text,
+        uiLang: params.uiLang,
+        timeoutMs: params.timeoutMs ?? 8_000,
+      });
+    } catch {
+      // Fallback transparently to Gemini Kore TTS if local neural TTS service isn't started
+    }
+  }
+
   const style =
     params.uiLang === 'ru'
-      ? 'warm, clear Russian English pronunciation teacher'
-      : 'warm, clear Northern Uzbek English teacher speaking natural Uzbek';
+      ? 'calm, clear Russian female English pronunciation coach'
+      : 'calm, clear Northern Uzbek female English mentor speaking direct concise Uzbek';
 
   return synthesizeGeminiTtsAudio({
     text: params.text,
@@ -263,7 +301,8 @@ export async function runDualVoiceCoachTurn(params: {
       ? analysis.native_demo_phrase || analysis.retry_target || analysis.intended_english
       : analysis.ai_partner_reply || analysis.native_demo_phrase || analysis.intended_english;
 
-  const hasSeparateEnglishTts = Boolean(env.KOKORO_TTS_URL.trim()) || isAzureF0Configured();
+  const hasSeparateEnglishTts =
+    Boolean(resolveKokoroServiceUrl()) || isAzureF0Configured();
 
   const runUzbekTtsSafe = async (): Promise<{ buffer: Buffer; mimeType: string; provider: string }> => {
     try {

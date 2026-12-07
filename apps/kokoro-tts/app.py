@@ -4,67 +4,110 @@ import time
 from contextlib import asynccontextmanager
 from typing import Literal
 
-import soundfile as sf
 from fastapi import FastAPI, HTTPException, Response
-from kokoro_onnx import Kokoro
 from pydantic import BaseModel, Field
 
 MODEL_PATH = os.getenv("KOKORO_MODEL_PATH", "/models/kokoro-v1.0.onnx")
 VOICES_PATH = os.getenv("KOKORO_VOICES_PATH", "/models/voices-v1.0.bin")
 
-kokoro_engine: Kokoro | None = None
+kokoro_engine = None
+
+EDGE_FEMALE_VOICES: dict[str, str] = {
+    "uz": "uz-UZ-MadinaNeural",
+    "uz_latn": "uz-UZ-MadinaNeural",
+    "uz_cyrl": "uz-UZ-MadinaNeural",
+    "uz_madina": "uz-UZ-MadinaNeural",
+    "ru": "ru-RU-SvetlanaNeural",
+    "ru_svetlana": "ru-RU-SvetlanaNeural",
+    "en-gb": "en-GB-SoniaNeural",
+    "bf_emma": "en-GB-SoniaNeural",
+    "en-us": "en-US-AriaNeural",
+    "af_heart": "en-US-AriaNeural",
+}
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Preload Kokoro-82M ONNX weights into RAM once at container startup (<300ms TTS)."""
+    """Preload Kokoro-82M ONNX weights if present; otherwise serve warm Neural voices via edge-tts."""
     global kokoro_engine
     if os.path.exists(MODEL_PATH) and os.path.exists(VOICES_PATH):
+        from kokoro_onnx import Kokoro  # type: ignore
+
         kokoro_engine = Kokoro(MODEL_PATH, VOICES_PATH)
     yield
     kokoro_engine = None
 
 
-app = FastAPI(title="Tilora Kokoro-82M TTS ($0 Self-Hosted)", lifespan=lifespan)
+app = FastAPI(title="Tilora Neural TTS (Kokoro-82M + Edge Female Neural)", lifespan=lifespan)
 
 
 class SpeechRequest(BaseModel):
     model: str = "kokoro"
     input: str = Field(..., min_length=1, max_length=1000)
-    voice: str = "af_heart"  # US: af_heart / am_adam | UK: bf_emma / bm_george
+    voice: str = "af_heart"  # US: af_heart | UK: bf_emma | UZ: uz_madina | RU: ru_svetlana
+    lang: str = ""
     speed: float = Field(default=1.0, ge=0.6, le=1.6)
-    response_format: Literal["wav"] = "wav"
+    response_format: Literal["wav", "mp3"] = "wav"
 
 
 @app.get("/health")
 def health():
     return {
-        "status": "ok" if kokoro_engine is not None else "weights_missing",
-        "model": "kokoro-82m-onnx",
-        "ready": kokoro_engine is not None,
+        "status": "ok",
+        "model": "kokoro-82m-onnx" if kokoro_engine is not None else "edge-neural-female",
+        "ready": True,
+        "onnxLoaded": kokoro_engine is not None,
     }
 
 
-@app.post("/v1/audio/speech")
-def synthesize_speech(req: SpeechRequest):
-    if kokoro_engine is None:
-        raise HTTPException(status_code=503, detail="Kokoro-82M weights not loaded")
+async def _synthesize_edge_neural(text: str, voice_id: str, speed: float) -> tuple[bytes, str]:
+    import edge_tts
 
+    edge_voice = EDGE_FEMALE_VOICES.get(voice_id.lower(), "en-US-AriaNeural")
+    rate_pct = int(round((speed - 1.0) * 100))
+    rate_str = f"{rate_pct:+d}%"
+    comm = edge_tts.Communicate(text, edge_voice, rate=rate_str)
+    audio = bytearray()
+    async for chunk in comm.stream():
+        if chunk["type"] == "audio":
+            audio.extend(chunk["data"])
+    if not audio:
+        raise HTTPException(status_code=502, detail="Empty audio stream from Neural TTS")
+    return bytes(audio), "audio/mpeg"
+
+
+@app.post("/v1/audio/speech")
+async def synthesize_speech(req: SpeechRequest):
     started = time.perf_counter()
-    lang = "en-gb" if req.voice.startswith(("bf_", "bm_")) else "en-us"
-    samples, sample_rate = kokoro_engine.create(
-        req.input.strip(),
-        voice=req.voice,
-        speed=req.speed,
-        lang=lang,
+    clean_text = req.input.strip()
+    is_english = not req.lang.lower().startswith(("uz", "ru")) and not req.voice.lower().startswith(
+        ("uz", "ru")
     )
 
-    buf = io.BytesIO()
-    sf.write(buf, samples, sample_rate, format="WAV", subtype="PCM_16")
-    latency_ms = int((time.perf_counter() - started) * 1000)
+    if kokoro_engine is not None and is_english:
+        import soundfile as sf  # type: ignore
 
+        lang = "en-gb" if (req.lang.lower() == "en-gb" or req.voice.startswith(("bf_", "bm_"))) else "en-us"
+        samples, sample_rate = kokoro_engine.create(
+            clean_text,
+            voice=req.voice,
+            speed=req.speed,
+            lang=lang,
+        )
+        buf = io.BytesIO()
+        sf.write(buf, samples, sample_rate, format="WAV", subtype="PCM_16")
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        return Response(
+            content=buf.getvalue(),
+            media_type="audio/wav",
+            headers={"X-TTS-Latency-Ms": str(latency_ms), "X-TTS-Engine": "kokoro-82m"},
+        )
+
+    voice_key = req.lang.strip() or req.voice.strip()
+    audio_bytes, mime = await _synthesize_edge_neural(clean_text, voice_key, req.speed)
+    latency_ms = int((time.perf_counter() - started) * 1000)
     return Response(
-        content=buf.getvalue(),
-        media_type="audio/wav",
-        headers={"X-TTS-Latency-Ms": str(latency_ms)},
+        content=audio_bytes,
+        media_type=mime,
+        headers={"X-TTS-Latency-Ms": str(latency_ms), "X-TTS-Engine": "edge-neural-female"},
     )

@@ -3,11 +3,13 @@ import { TRANSLATIONS } from '../i18n/translations.ts';
 import {
   ApiError,
   sendLiveVoiceCoachTurn,
+  synthesizeSpeechBlob,
   synthesizeUzbekCoachSpeech,
   triggerHaptic,
 } from '../lib/apiClient.ts';
 import { startHandsFreeVadCapture, type HandsFreeVadController } from '../lib/audioRecorder.ts';
 import {
+  playAudioBlob,
   playServerTtsOrBrowserFallback,
   speakBrowserText,
 } from '../lib/speechFallback.ts';
@@ -91,6 +93,7 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
   const [chatHistory, setChatHistory] = useState<Array<{ role: 'user' | 'ai'; text: string }>>([]);
   const [turnCards, setTurnCards] = useState<ConversationTurnItem[]>([]);
   const [lastTurn, setLastTurn] = useState<LiveVoiceCoachResponse | null>(null);
+  const [englishReplayBlob, setEnglishReplayBlob] = useState<Blob | null>(null);
   const [upgradesCount, setUpgradesCount] = useState(0);
   const [repairsFixedCount, setRepairsFixedCount] = useState(0);
   const [playingSampleText, setPlayingSampleText] = useState<string | null>(null);
@@ -170,6 +173,7 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
 
       const a = res.analysis;
       setLastTurn(res);
+      setEnglishReplayBlob(null);
       props.onQuotaUpdated(res.quota);
       triggerHaptic('success');
 
@@ -211,28 +215,40 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
         },
       ]);
 
+      const englishText =
+        a.turn_status === 'needs_repair'
+          ? a.native_demo_phrase || a.retry_target || a.intended_english
+          : a.ai_partner_reply || a.native_demo_phrase || a.intended_english;
+
+      // Prefetch both HD female voices in parallel so Uzbek starts fast and English follows with 0ms gap.
+      const uzPromise =
+        !res.uzbekFeedbackAudioBase64 && fastMode && a.spoken_feedback_localized
+          ? synthesizeUzbekCoachSpeech({
+              token: props.token,
+              text: a.spoken_feedback_localized,
+              uiLang: props.uiLang,
+            }).catch(() => null)
+          : Promise.resolve(null);
+
+      const enBlobPromise =
+        !res.englishDemoAudioBase64 && fastMode && englishText
+          ? synthesizeSpeechBlob({
+              token: props.token,
+              text: englishText,
+              targetAccent: props.targetAccent,
+            }).catch(() => null)
+          : Promise.resolve(null);
+
       let uzBase64 = res.uzbekFeedbackAudioBase64;
       let uzMime = res.uzbekFeedbackMimeType;
 
-      if (!uzBase64 && fastMode && a.spoken_feedback_localized) {
-        try {
-          const uzSpeech = await synthesizeUzbekCoachSpeech({
-            token: props.token,
-            text: a.spoken_feedback_localized,
-            uiLang: props.uiLang,
-          });
-          if (uzSpeech.audioBase64) {
-            uzBase64 = uzSpeech.audioBase64;
-            uzMime = uzSpeech.mimeType;
-            setLastTurn((prev) =>
-              prev
-                ? { ...prev, uzbekFeedbackAudioBase64: uzBase64, uzbekFeedbackMimeType: uzMime }
-                : prev,
-            );
-          }
-        } catch {
-          // Non-fatal fallback: continue directly to English voice
-        }
+      const uzSpeech = await uzPromise;
+      if (uzSpeech?.audioBase64) {
+        uzBase64 = uzSpeech.audioBase64;
+        uzMime = uzSpeech.mimeType;
+        setLastTurn((prev) =>
+          prev ? { ...prev, uzbekFeedbackAudioBase64: uzBase64, uzbekFeedbackMimeType: uzMime } : prev,
+        );
       }
 
       if (uzBase64) {
@@ -240,17 +256,18 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
         await playBase64Audio(uzBase64, uzMime);
       }
 
-      const englishText =
-        a.turn_status === 'needs_repair'
-          ? a.native_demo_phrase || a.retry_target || a.intended_english
-          : a.ai_partner_reply || a.native_demo_phrase || a.intended_english;
-
       if (res.englishDemoAudioBase64) {
         setPhase('playing_en');
         await playBase64Audio(res.englishDemoAudioBase64, res.englishDemoMimeType);
       } else if (englishText) {
+        const enBlob = await enBlobPromise;
         setPhase('playing_en');
-        await speakBrowserText(englishText, props.targetAccent === 'UK' ? 'en-GB' : 'en-US');
+        if (enBlob) {
+          setEnglishReplayBlob(enBlob);
+          await playAudioBlob(enBlob);
+        } else {
+          await speakBrowserText(englishText, props.targetAccent === 'UK' ? 'en-GB' : 'en-US');
+        }
       }
     } catch (err) {
       triggerHaptic('warning');
@@ -519,6 +536,30 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
 
           <p className="summary-text">{lastTurn.analysis.spoken_feedback_localized}</p>
 
+          {lastTurn.analysis.pinpoint_fixes.length > 0 && (
+            <div className="pinpoint-box">
+              <strong className="pinpoint-title">🎯 {t.livePinpointTitle}</strong>
+              <div className="pinpoint-list">
+                {lastTurn.analysis.pinpoint_fixes.map((fix, idx) => (
+                  <div key={`${fix.word}-${idx}`} className="pinpoint-item">
+                    <div className="pinpoint-head">
+                      <strong>“{fix.word}”</strong>
+                      <span className="pinpoint-part">{fix.wrong_part}</span>
+                      <button
+                        type="button"
+                        className="btn-inline-listen"
+                        onClick={() => void listenPhrase(fix.word)}
+                      >
+                        🔊
+                      </button>
+                    </div>
+                    <p className="pinpoint-fix-text">{fix.how_to_fix_uz}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {lastTurn.analysis.better_native_variant && (
             <div className="upgrade-box">
               <div className="upgrade-head">
@@ -535,6 +576,25 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
               {lastTurn.analysis.upgrade_reason_uz && (
                 <p className="upgrade-why">{lastTurn.analysis.upgrade_reason_uz}</p>
               )}
+            </div>
+          )}
+
+          {lastTurn.analysis.alternative_variants.length > 0 && (
+            <div className="ideas-box">
+              <strong className="ideas-title">✨ {t.liveAltVariantsTitle}</strong>
+              <div className="ideas-list">
+                {lastTurn.analysis.alternative_variants.map((alt, idx) => (
+                  <button
+                    key={`${alt.style}-${idx}`}
+                    type="button"
+                    className="idea-chip"
+                    onClick={() => void listenPhrase(alt.english)}
+                  >
+                    <span className="idea-meta">{alt.style} 🔊</span>
+                    <span className="idea-en">“{alt.english}”</span>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -599,12 +659,14 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
                     lastTurn.englishDemoAudioBase64,
                     lastTurn.englishDemoMimeType,
                   );
+                } else if (englishReplayBlob) {
+                  void playAudioBlob(englishReplayBlob);
                 } else {
                   const txt =
                     lastTurn.analysis.turn_status === 'needs_repair'
                       ? lastTurn.analysis.retry_target || lastTurn.analysis.native_demo_phrase
                       : lastTurn.analysis.ai_partner_reply || lastTurn.analysis.native_demo_phrase;
-                  void speakBrowserText(txt, props.targetAccent === 'UK' ? 'en-GB' : 'en-US');
+                  void listenPhrase(txt);
                 }
               }}
             >

@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { env, getActiveGeminiKey } from '../config/env.js';
-import type { AccentTarget } from '../domain/phonetics.js';
+import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { isAzureF0Configured, synthesizeWithAzureF0 } from './azureF0.js';
 import { audioProviderCooldown } from './providerCooldown.js';
 import { buildR2AudioObjectKey, getCachedAudioFromR2, putCachedAudioToR2 } from './r2Cache.js';
@@ -38,28 +38,39 @@ export interface TtsResult {
   latencyMs: number;
 }
 
-async function synthesizeWithKokoro(
-  text: string,
-  targetAccent: AccentTarget,
-  timeoutMs: number,
-): Promise<{ buffer: Buffer; mimeType: string }> {
-  if (!env.KOKORO_TTS_URL.trim()) {
+export function resolveKokoroServiceUrl(): string {
+  const configured = env.KOKORO_TTS_URL.trim();
+  if (configured) return configured.replace(/\/$/, '');
+  if (env.APP_ENV === 'development' && process.env.VITEST !== 'true') {
+    return 'http://127.0.0.1:8001';
+  }
+  return '';
+}
+
+async function callKokoroServerSpeech(params: {
+  text: string;
+  voice: string;
+  lang: string;
+  timeoutMs: number;
+}): Promise<{ buffer: Buffer; mimeType: string }> {
+  const baseUrl = resolveKokoroServiceUrl();
+  if (!baseUrl) {
     throw new ProviderNotConfiguredError('kokoro-82m');
   }
 
-  const voice = targetAccent === 'UK' ? 'bf_emma' : 'af_heart';
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs);
 
   try {
-    const res = await fetch(`${env.KOKORO_TTS_URL.replace(/\/$/, '')}/v1/audio/speech`, {
+    const res = await fetch(`${baseUrl}/v1/audio/speech`, {
       method: 'POST',
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: 'kokoro',
-        input: text,
-        voice,
+        input: params.text,
+        voice: params.voice,
+        lang: params.lang,
         response_format: 'wav',
       }),
     });
@@ -68,10 +79,45 @@ async function synthesizeWithKokoro(
       throw new ProviderUnavailableError(`Kokoro TTS HTTP ${res.status}`, { status: res.status });
     }
 
-    return { buffer: Buffer.from(await res.arrayBuffer()), mimeType: 'audio/wav' };
+    const ctype = res.headers.get('content-type')?.split(';')[0]?.trim() || 'audio/wav';
+    return { buffer: Buffer.from(await res.arrayBuffer()), mimeType: ctype };
+  } catch (err) {
+    if (err instanceof ProviderUnavailableError) throw err;
+    throw new ProviderUnavailableError(
+      err instanceof Error ? err.message : 'Kokoro local service unreachable',
+      { code: 'ECONNREFUSED' },
+    );
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function synthesizeLocalizedViaKokoro(params: {
+  text: string;
+  uiLang: UiLang;
+  timeoutMs?: number;
+}): Promise<{ buffer: Buffer; mimeType: string; provider: string }> {
+  const isRu = params.uiLang === 'ru';
+  const res = await callKokoroServerSpeech({
+    text: params.text,
+    voice: isRu ? 'ru_svetlana' : 'uz_madina',
+    lang: isRu ? 'ru' : 'uz',
+    timeoutMs: params.timeoutMs ?? 8_000,
+  });
+  return { ...res, provider: isRu ? 'edge-neural-ru' : 'edge-neural-uz' };
+}
+
+async function synthesizeWithKokoro(
+  text: string,
+  targetAccent: AccentTarget,
+  timeoutMs: number,
+): Promise<{ buffer: Buffer; mimeType: string }> {
+  return callKokoroServerSpeech({
+    text,
+    voice: targetAccent === 'UK' ? 'bf_emma' : 'af_heart',
+    lang: targetAccent === 'UK' ? 'en-gb' : 'en-us',
+    timeoutMs,
+  });
 }
 
 async function synthesizeWithDeepgramAura(
@@ -242,7 +288,7 @@ async function synthesizeWithGeminiTts(
   const res = await synthesizeGeminiTtsAudio({
     text,
     style: accentStyle,
-    voice: targetAccent === 'UK' ? 'Fenrir' : 'Kore',
+    voice: 'Kore',
     cacheKey: `${targetAccent}:${text.trim()}`,
     timeoutMs,
     preferModels,

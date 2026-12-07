@@ -28,6 +28,7 @@ class LiveVoiceCoachResult {
     this.turnStatus = 'continue_chat',
     this.retryTarget = '',
     this.aiPartnerReply = '',
+    this.pinpointFixes = const [],
   });
 
   final String heardTranscript;
@@ -42,6 +43,7 @@ class LiveVoiceCoachResult {
   final String turnStatus;
   final String retryTarget;
   final String aiPartnerReply;
+  final List<String> pinpointFixes;
 }
 
 /// Cross-platform HTTP client using `package:http` (Android, iOS & Web).
@@ -189,6 +191,12 @@ class TiloraApiService {
 
     final json = jsonDecode(res.body) as Map<String, Object?>;
     final analysis = (json['analysis'] as Map<String, Object?>?) ?? const {};
+    final rawPinpoints = (analysis['pinpoint_fixes'] as List<Object?>?) ?? const [];
+    final pinpointFixes = rawPinpoints
+        .whereType<Map<String, Object?>>()
+        .map((p) => '${p['word'] ?? ''}: ${p['wrong_part'] ?? ''} -> ${p['how_to_fix_uz'] ?? ''}')
+        .toList();
+
     return LiveVoiceCoachResult(
       heardTranscript: (analysis['heard_transcript'] as String?) ?? '',
       intelligibilityPct: ((analysis['intelligibility_pct'] as num?) ?? 0).round(),
@@ -202,6 +210,7 @@ class TiloraApiService {
       turnStatus: (analysis['turn_status'] as String?) ?? 'continue_chat',
       retryTarget: (analysis['retry_target'] as String?) ?? '',
       aiPartnerReply: (analysis['ai_partner_reply'] as String?) ?? '',
+      pinpointFixes: pinpointFixes,
     );
   }
 }

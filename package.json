@@ -11,6 +11,7 @@
     "bot:poll": "npm --workspace @tilora/api run bot:poll",
     "dev:api": "npm --workspace @tilora/api run dev",
     "dev:tma": "npm --workspace @tilora/tma-web run dev",
+    "dev:tts": "python -m uvicorn --app-dir apps/kokoro-tts app:app --host 127.0.0.1 --port 8001",
     "poc:verify": "npm --workspace @tilora/api run poc:verify",
     "poc:recorder": "npm --workspace @tilora/api run poc:recorder",
     "stress:50": "npm --workspace @tilora/api run stress:50",

@@ -28,6 +28,8 @@ export interface TranslationPack {
   liveFixedBanner: string;
   livePartnerLabel: string;
   liveNextIdeasTitle: string;
+  livePinpointTitle: string;
+  liveAltVariantsTitle: string;
   liveResetChat: string;
   ctxDaily: string;
   ctxIntro: string;
@@ -126,6 +128,8 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     liveFixedBanner: '✓ To‘g‘rilandi! Suhbat davom etdi',
     livePartnerLabel: 'AI Suhbatdosh:',
     liveNextIdeasTitle: 'Suhbatni davom ettirish g‘oyalari (eshtib takrorlang):',
+    livePinpointTitle: 'So‘zdagi aniq xato qismi va tuzatish:',
+    liveAltVariantsTitle: 'Yangi tabiiy variantlar (O‘sish):',
     liveResetChat: 'Yangi suhbat',
     ctxDaily: 'Kundalik hayot',
     ctxIntro: 'Tanishish',
@@ -215,6 +219,8 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     liveFixedBanner: '✓ Тўғриланди! Суҳбат давом этди',
     livePartnerLabel: 'AI Суҳбатдош:',
     liveNextIdeasTitle: 'Суҳбатни давом эттириш ғоялари:',
+    livePinpointTitle: 'Сўздаги аниқ хато қисми ва тузатиш:',
+    liveAltVariantsTitle: 'Янги табиий вариантлар (Ўсиш):',
     liveResetChat: 'Янги суҳбат',
     ctxDaily: 'Кундалик ҳаёт',
     ctxIntro: 'Танишиш',
@@ -304,6 +310,8 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     liveFixedBanner: '✓ Исправлено! Диалог продолжен',
     livePartnerLabel: 'AI Собеседник:',
     liveNextIdeasTitle: 'Идеи, как продолжить ответ:',
+    livePinpointTitle: 'Точная часть ошибки в слове и как исправить:',
+    liveAltVariantsTitle: 'Новые естественные варианты:',
     liveResetChat: 'Новый диалог',
     ctxDaily: 'Повседневная жизнь',
     ctxIntro: 'Знакомство',
@@ -393,6 +401,8 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     liveFixedBanner: '✓ Fixed! Conversation continued',
     livePartnerLabel: 'AI Conversation Partner:',
     liveNextIdeasTitle: 'Ideas to continue speaking:',
+    livePinpointTitle: 'Exact Word-Part Fix:',
+    liveAltVariantsTitle: 'Fresh Natural Alternatives:',
     liveResetChat: 'New Chat',
     ctxDaily: 'Daily Life',
     ctxIntro: 'Introduce Yourself',

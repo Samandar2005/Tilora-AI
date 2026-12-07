@@ -38,6 +38,19 @@ export function speakBrowserText(text: string, lang: string): Promise<void> {
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = lang;
       utterance.rate = 0.96;
+      const prefix = lang.split('-')[0].toLowerCase();
+      const voices = window.speechSynthesis.getVoices();
+      const preferredFemale =
+        voices.find(
+          (v) =>
+            v.lang.toLowerCase().startsWith(prefix) &&
+            /aria|jenny|sonia|libby|samantha|google uk english female|google us english|zira|female|natasha/i.test(
+              v.name,
+            ),
+        ) ?? voices.find((v) => v.lang.toLowerCase() === lang.toLowerCase());
+      if (preferredFemale) {
+        utterance.voice = preferredFemale;
+      }
       utterance.onend = () => resolve();
       utterance.onerror = () => resolve();
       window.speechSynthesis.speak(utterance);
