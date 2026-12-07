@@ -4,9 +4,9 @@ import {
   ApiError,
   sendRoleplayTurn,
   sendRoleplayVoiceTurn,
-  synthesizeSpeechBlob,
   triggerHaptic,
 } from '../lib/apiClient.ts';
+import { playServerTtsOrBrowserFallback } from '../lib/speechFallback.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import type {
   AccentTarget,
@@ -195,15 +195,11 @@ export function RoleplayArena(props: RoleplayArenaProps) {
   };
 
   const handlePlayReply = async (text: string) => {
-    const blob = await synthesizeSpeechBlob({
+    await playServerTtsOrBrowserFallback({
       token: props.token,
       text: text.slice(0, 320),
       targetAccent: props.targetAccent,
     });
-    const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
-    audio.onended = () => URL.revokeObjectURL(url);
-    await audio.play();
   };
 
   if (activeScenario) {

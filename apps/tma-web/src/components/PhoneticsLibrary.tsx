@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { TRANSLATIONS } from '../i18n/translations.ts';
-import { synthesizeSpeechBlob } from '../lib/apiClient.ts';
+import { playServerTtsOrBrowserFallback } from '../lib/speechFallback.ts';
 import type { AccentTarget, PhonemeStat, PhoneticRule, UiLang } from '../types.ts';
 
 interface PhoneticsLibraryProps {
@@ -19,15 +19,11 @@ export function PhoneticsLibrary(props: PhoneticsLibraryProps) {
   const handleListen = async (rule: PhoneticRule) => {
     try {
       setPlayingId(rule.id);
-      const blob = await synthesizeSpeechBlob({
+      await playServerTtsOrBrowserFallback({
         token: props.token,
         text: rule.examples.join(', '),
         targetAccent: props.targetAccent,
       });
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
-      await audio.play();
     } finally {
       setPlayingId(null);
     }

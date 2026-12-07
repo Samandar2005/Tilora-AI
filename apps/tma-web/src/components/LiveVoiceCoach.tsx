@@ -3,10 +3,13 @@ import { TRANSLATIONS } from '../i18n/translations.ts';
 import {
   ApiError,
   sendLiveVoiceCoachTurn,
-  synthesizeSpeechBlob,
   triggerHaptic,
 } from '../lib/apiClient.ts';
 import { startHandsFreeVadCapture, type HandsFreeVadController } from '../lib/audioRecorder.ts';
+import {
+  playServerTtsOrBrowserFallback,
+  speakBrowserText,
+} from '../lib/speechFallback.ts';
 import type {
   AccentTarget,
   DailyQuota,
@@ -119,23 +122,12 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
     if (!text.trim() || playingSampleText === text) return;
     setPlayingSampleText(text);
     try {
-      const blob = await synthesizeSpeechBlob({
+      await playServerTtsOrBrowserFallback({
         token: props.token,
         text,
         targetAccent: props.targetAccent,
       });
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      audio.onended = () => {
-        URL.revokeObjectURL(url);
-        setPlayingSampleText(null);
-      };
-      audio.onerror = () => {
-        URL.revokeObjectURL(url);
-        setPlayingSampleText(null);
-      };
-      await audio.play();
-    } catch {
+    } finally {
       setPlayingSampleText(null);
     }
   };
@@ -221,9 +213,17 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
         await playBase64Audio(res.uzbekFeedbackAudioBase64, res.uzbekFeedbackMimeType);
       }
 
+      const englishText =
+        a.turn_status === 'needs_repair'
+          ? a.native_demo_phrase || a.retry_target || a.intended_english
+          : a.ai_partner_reply || a.native_demo_phrase || a.intended_english;
+
       if (res.englishDemoAudioBase64) {
         setPhase('playing_en');
         await playBase64Audio(res.englishDemoAudioBase64, res.englishDemoMimeType);
+      } else if (englishText) {
+        setPhase('playing_en');
+        await speakBrowserText(englishText, props.targetAccent === 'UK' ? 'en-GB' : 'en-US');
       }
     } catch (err) {
       triggerHaptic('warning');
@@ -535,6 +535,7 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
             <button
               type="button"
               className="btn-primary"
+              disabled={!lastTurn.uzbekFeedbackAudioBase64}
               onClick={() =>
                 void playBase64Audio(
                   lastTurn.uzbekFeedbackAudioBase64,
@@ -547,12 +548,20 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
             <button
               type="button"
               className="btn-teal"
-              onClick={() =>
-                void playBase64Audio(
-                  lastTurn.englishDemoAudioBase64,
-                  lastTurn.englishDemoMimeType,
-                )
-              }
+              onClick={() => {
+                if (lastTurn.englishDemoAudioBase64) {
+                  void playBase64Audio(
+                    lastTurn.englishDemoAudioBase64,
+                    lastTurn.englishDemoMimeType,
+                  );
+                } else {
+                  const txt =
+                    lastTurn.analysis.turn_status === 'needs_repair'
+                      ? lastTurn.analysis.retry_target || lastTurn.analysis.native_demo_phrase
+                      : lastTurn.analysis.ai_partner_reply || lastTurn.analysis.native_demo_phrase;
+                  void speakBrowserText(txt, props.targetAccent === 'UK' ? 'en-GB' : 'en-US');
+                }
+              }}
             >
               🇺🇸 {t.liveReplayEn}
             </button>

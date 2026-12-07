@@ -3,9 +3,9 @@ import { TRANSLATIONS } from '../i18n/translations.ts';
 import {
   analyzeAccentAudio,
   ApiError,
-  synthesizeSpeechBlob,
   triggerHaptic,
 } from '../lib/apiClient.ts';
+import { playServerTtsOrBrowserFallback } from '../lib/speechFallback.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import type {
   AccentAnalysisResult,
@@ -58,17 +58,11 @@ export function AccentXRay(props: AccentXRayProps) {
     try {
       setPlayingNative(true);
       setErrorMsg(null);
-      const blob = await synthesizeSpeechBlob({
+      await playServerTtsOrBrowserFallback({
         token: props.token,
         text: currentSentence.text,
         targetAccent: props.targetAccent,
       });
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
-      await audio.play();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'TTS xatosi');
     } finally {
       setPlayingNative(false);
     }

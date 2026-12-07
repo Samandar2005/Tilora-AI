@@ -6,6 +6,7 @@ import {
   buildCalibratedLiveVoiceCoachPrompt,
   UZ_L1_CONFUSION_MATRIX,
 } from '../src/domain/uzbekAccentCalibration.js';
+import { runDualVoiceCoachTurn } from '../src/integrations/liveVoiceCoach.js';
 import { buildApp } from '../src/server.js';
 import { QuotaGuard } from '../src/services/quotaGuard.js';
 import { InMemoryTiloraStore } from '../src/store/tiloraStore.js';
@@ -175,5 +176,44 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
     expect(body2.analysis.next_reply_ideas.length).toBeGreaterThanOrEqual(2);
 
     await app.close();
+  });
+
+  it('degrades gracefully without throwing if TTS providers return 429 rate limits', async () => {
+    const result = await runDualVoiceCoachTurn({
+      audioBuffer: Buffer.from('RIFFdemoWAV'),
+      mimeType: 'audio/wav',
+      targetAccent: 'US',
+      uiLang: 'uz_latn',
+      analyzeAudioFn: async () => ({
+        heard_transcript: 'Hello my name is Samandar',
+        intended_english: 'Hello, my name is Samandar.',
+        better_native_variant: "Hi, I'm Samandar — nice to meet you!",
+        upgrade_reason_uz: "Tanishishda qisqaroq 'Hi, I'm ...' tabiiyroq eshitiladi.",
+        intelligibility_pct: 86,
+        accent_influence: 'Past',
+        estimated_cefr: 'B1',
+        words: [{ word: 'hello', score: 90, color: 'green', uz_rule_id: null, tip_localized: '' }],
+        turn_status: 'continue_chat',
+        retry_target: '',
+        ai_partner_reply: 'Nice to meet you, Samandar! Where are you from?',
+        next_reply_ideas: [{ label_localized: 'Javob', english: "I'm from Tashkent.", level: 'A2' }],
+        spoken_feedback_localized: "Ajoyib! Juda tushunarli chiqdi.",
+        native_demo_phrase: 'Nice to meet you, Samandar! Where are you from?',
+        followup_question_en: 'Where are you from?',
+      }),
+      synthesizeFeedbackFn: async () => {
+        throw new Error('429 RESOURCE_EXHAUSTED');
+      },
+      synthesizeEnglishFn: async () => {
+        throw new Error('TTS provayderlardan hech biri ishlamadi.');
+      },
+    });
+
+    expect(result.analysis.better_native_variant).toContain("I'm Samandar");
+    expect(result.analysis.ai_partner_reply).toContain('Where are you from?');
+    expect(result.providers.feedbackTts).toBe('text-fallback');
+    expect(result.providers.englishDemoTts).toBe('browser-tts');
+    expect(result.uzbekFeedbackAudioBase64).toBe('');
+    expect(result.englishDemoAudioBase64).toBe('');
   });
 });

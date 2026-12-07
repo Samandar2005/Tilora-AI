@@ -8,8 +8,10 @@ import {
   type LiveCoachTurnMessage,
 } from '../domain/uzbekAccentCalibration.js';
 import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
+import { isAzureF0Configured } from './azureF0.js';
 import { scoreToColor } from './accentAnalyzer.js';
 import { synthesizeWithFallback } from './ttsRouter.js';
+import { isFallbackEligibleError } from './zeroBudgetRouter.js';
 
 const UzRuleIdSchema = z.preprocess((val) => {
   if (val === null || val === undefined || val === '' || val === 0 || val === '0' || val === 'correct') {
@@ -149,9 +151,11 @@ function parseJsonClean(raw: string): unknown {
   return Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
 }
 
+const uzbekTtsRamCache = new Map<string, { buffer: Buffer; mimeType: string; provider: string }>();
+
 /**
  * Synthesizes Northern Uzbek / Russian / English spoken coaching feedback
- * using Gemini 3.8 TTS (supports Northern Uzbek natively).
+ * using Gemini 3.8 TTS (falls back cleanly from flash-lite-tts -> flash-tts on 429).
  */
 export async function synthesizeLocalizedCoachVoice(params: {
   text: string;
@@ -165,6 +169,12 @@ export async function synthesizeLocalizedCoachVoice(params: {
       timeoutMs: params.timeoutMs,
     });
     return { buffer: res.audioBuffer, mimeType: res.mimeType, provider: res.provider };
+  }
+
+  const cacheKey = `${params.uiLang}:${params.text.trim()}`;
+  const hit = uzbekTtsRamCache.get(cacheKey);
+  if (hit) {
+    return { ...hit, provider: 'memory-cache' };
   }
 
   const { key } = getActiveGeminiKey(env);
@@ -182,37 +192,61 @@ export async function synthesizeLocalizedCoachVoice(params: {
       ? 'warm, clear Russian English pronunciation teacher'
       : 'warm, clear Northern Uzbek English teacher speaking natural Uzbek';
 
-  const interaction = await ai.interactions.create({
-    model: env.GEMINI_TTS_MODEL,
-    store: false,
-    input: [
-      {
-        type: 'user_input',
-        content: [
+  const models = Array.from(
+    new Set([env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'].filter(Boolean)),
+  );
+
+  let lastErr: unknown;
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i];
+    try {
+      const interaction = await ai.interactions.create({
+        model,
+        store: false,
+        input: [
           {
-            type: 'text',
-            text: params.text,
-            annotations: [{ type: 'speech_metadata', style }],
+            type: 'user_input',
+            content: [
+              {
+                type: 'text',
+                text: params.text,
+                annotations: [{ type: 'speech_metadata', style }],
+              },
+            ],
           },
         ],
-      },
-    ],
-    response_format: { type: 'audio' },
-    generation_config: {
-      speech_config: [{ voice: 'Kore' }],
-    },
-  });
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [{ voice: 'Kore' }],
+        },
+      });
 
-  const data = interaction.output_audio?.data;
-  if (!data) {
-    throw new Error('Empty audio returned from Gemini Uzbek TTS');
+      const data = interaction.output_audio?.data;
+      if (data) {
+        const result = {
+          buffer: Buffer.from(data, 'base64'),
+          mimeType: interaction.output_audio?.mime_type ?? 'audio/wav',
+          provider: model,
+        };
+        if (uzbekTtsRamCache.size >= 80) {
+          const oldest = uzbekTtsRamCache.keys().next().value;
+          if (oldest) uzbekTtsRamCache.delete(oldest);
+        }
+        uzbekTtsRamCache.set(cacheKey, result);
+        return result;
+      }
+      lastErr = new Error(`Empty audio returned from ${model}`);
+    } catch (err) {
+      lastErr = err;
+      const { eligible } = isFallbackEligibleError(err);
+      if (!eligible || i === models.length - 1) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
   }
 
-  return {
-    buffer: Buffer.from(data, 'base64'),
-    mimeType: interaction.output_audio?.mime_type ?? 'audio/wav',
-    provider: env.GEMINI_TTS_MODEL,
-  };
+  throw lastErr instanceof Error ? lastErr : new Error('Uzbek TTS unavailable');
 }
 
 /**
@@ -230,15 +264,16 @@ export async function runDualVoiceCoachTurn(params: {
   targetAccent: AccentTarget;
   uiLang: UiLang;
   sessionUuid?: string;
+  analyzeAudioFn?: (input: {
+    promptText: string;
+    audioBuffer: Buffer;
+    normalizedMime: string;
+  }) => Promise<LiveVoiceAnalysis>;
   synthesizeFeedbackFn?: typeof synthesizeLocalizedCoachVoice;
   synthesizeEnglishFn?: typeof synthesizeWithFallback;
 }): Promise<DualVoiceTurnResult> {
   const start = performance.now();
   const sessionUuid = params.sessionUuid ?? createAnonymousSessionUuid();
-  const { key } = getActiveGeminiKey(env);
-  if (!key) {
-    throw new Error('Active Gemini API key is missing');
-  }
 
   const sanitizedExpected = params.expectedText
     ? sanitizeTextForFreeAi(params.expectedText, sessionUuid).sanitizedText
@@ -268,38 +303,54 @@ export async function runDualVoiceCoachTurn(params: {
     container !== 'unknown' ? `audio/${container}` : params.mimeType.split(';')[0].trim()
   ) as 'audio/wav' | 'audio/mp3' | 'audio/webm' | 'audio/ogg' | 'audio/mp4';
 
-  const ai = new GoogleGenAI({
-    apiKey: key,
-    httpOptions: { apiVersion: 'v1beta', timeout: 25_000 },
-  });
+  let parsed: LiveVoiceAnalysis;
+  if (params.analyzeAudioFn) {
+    parsed = LiveVoiceAnalysisSchema.parse(
+      await params.analyzeAudioFn({
+        promptText,
+        audioBuffer: params.audioBuffer,
+        normalizedMime,
+      }),
+    );
+  } else {
+    const { key } = getActiveGeminiKey(env);
+    if (!key) {
+      throw new Error('Active Gemini API key is missing');
+    }
 
-  const interaction = await ai.interactions.create({
-    model: env.GEMINI_FLASH_MODEL,
-    store: false,
-    input: [
-      { type: 'text', text: promptText },
-      {
-        type: 'audio',
-        data: params.audioBuffer.toString('base64'),
-        mime_type: normalizedMime,
+    const ai = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: { apiVersion: 'v1beta', timeout: 25_000 },
+    });
+
+    const interaction = await ai.interactions.create({
+      model: env.GEMINI_FLASH_MODEL,
+      store: false,
+      input: [
+        { type: 'text', text: promptText },
+        {
+          type: 'audio',
+          data: params.audioBuffer.toString('base64'),
+          mime_type: normalizedMime,
+        },
+      ],
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: LIVE_COACH_SCHEMA,
       },
-    ],
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: LIVE_COACH_SCHEMA,
-    },
-    generation_config: {
-      temperature: 0.2,
-    },
-  });
+      generation_config: {
+        temperature: 0.2,
+      },
+    });
 
-  const rawText = interaction.output_text;
-  if (!rawText) {
-    throw new Error('Live Voice Coach analyzer returned empty output');
+    const rawText = interaction.output_text;
+    if (!rawText) {
+      throw new Error('Live Voice Coach analyzer returned empty output');
+    }
+
+    parsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(rawText));
   }
-
-  const parsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(rawText));
   const normalizedWords = parsed.words.map((w) => {
     const rule = w.uz_rule_id ? getRuleById(w.uz_rule_id) : undefined;
     return {
@@ -326,17 +377,48 @@ export async function runDualVoiceCoachTurn(params: {
       ? analysis.native_demo_phrase || analysis.retry_target || analysis.intended_english
       : analysis.ai_partner_reply || analysis.native_demo_phrase || analysis.intended_english;
 
-  // Run Uzbek explanation TTS and English demo/partner TTS in parallel to minimize latency
-  const [uzFeedbackAudio, enDemoAudio] = await Promise.all([
-    feedbackTtsFn({
-      text: analysis.spoken_feedback_localized,
-      uiLang: params.uiLang,
-    }),
-    englishTtsFn({
-      text: englishSpeechText,
-      targetAccent: params.targetAccent,
-    }),
-  ]);
+  const hasSeparateEnglishTts = Boolean(env.KOKORO_TTS_URL.trim()) || isAzureF0Configured();
+
+  const runUzbekTtsSafe = async (): Promise<{ buffer: Buffer; mimeType: string; provider: string }> => {
+    try {
+      return await feedbackTtsFn({
+        text: analysis.spoken_feedback_localized,
+        uiLang: params.uiLang,
+      });
+    } catch (err) {
+      console.warn('[LiveVoiceCoach] Uzbek TTS band/xato, matn rejimida davom etiladi:', err instanceof Error ? err.message : err);
+      return { buffer: Buffer.alloc(0), mimeType: 'audio/wav', provider: 'text-fallback' };
+    }
+  };
+
+  const runEnglishTtsSafe = async () => {
+    try {
+      return await englishTtsFn({
+        text: englishSpeechText,
+        targetAccent: params.targetAccent,
+        preferSecondaryGemini: !hasSeparateEnglishTts,
+      });
+    } catch (err) {
+      console.warn('[LiveVoiceCoach] English TTS band/xato, brauzer ovoziga o‘tilmoqda:', err instanceof Error ? err.message : err);
+      return {
+        audioBuffer: Buffer.alloc(0),
+        mimeType: 'audio/wav',
+        provider: 'browser-tts' as const,
+      };
+    }
+  };
+
+  // Run in parallel only when a separate English TTS engine (Kokoro/Azure) is active;
+  // otherwise run sequentially across primary + secondary Gemini TTS models to prevent free-tier 429 spikes.
+  let uzFeedbackAudio: { buffer: Buffer; mimeType: string; provider: string };
+  let enDemoAudio: { audioBuffer: Buffer; mimeType: string; provider: string };
+
+  if (hasSeparateEnglishTts) {
+    [uzFeedbackAudio, enDemoAudio] = await Promise.all([runUzbekTtsSafe(), runEnglishTtsSafe()]);
+  } else {
+    uzFeedbackAudio = await runUzbekTtsSafe();
+    enDemoAudio = await runEnglishTtsSafe();
+  }
 
   return {
     analysis,
