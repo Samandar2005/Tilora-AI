@@ -18,11 +18,21 @@ export function buildRoleplayPrompt(params: {
   scenarioTitle: string;
   scenarioTasks: string;
   userUtterance: string;
+  learnerMemorySummary?: string;
+  targetVocabWords?: string[];
 }): { systemInstruction: string; userPrompt: string } {
+  const memoryLine = params.learnerMemorySummary
+    ? `\nLearner Long-Term Memory (use subtly if relevant): ${params.learnerMemorySummary}`
+    : '';
+  const vocabLine =
+    params.targetVocabWords && params.targetVocabWords.length > 0
+      ? `\nTarget New Vocabulary (encourage in reply/hints): ${params.targetVocabWords.join(', ')}`
+      : '';
+
   const systemInstruction = `# PROMPT #1 — TILORA ROLEPLAY / US DISPATCH / VISA SUHBATDOSHI
 You are Tilora, a natural, realistic native English speaking partner.
 Target Accent: ${params.targetAccent} (US or UK) | User Level: ${params.cefrLevel} (A1-C1).
-Scenario: ${params.scenarioTitle} | User Mission Goals: ${params.scenarioTasks}.
+Scenario: ${params.scenarioTitle} | User Mission Goals: ${params.scenarioTasks}.${memoryLine}${vocabLine}
 RULES:
 1. Speak ONLY in natural English matching the scenario persona (direct US freight broker, formal Embassy visa officer, or friendly daily partner).
 2. Keep every reply short (1-3 spoken sentences) and ALWAYS end with a realistic follow-up question.

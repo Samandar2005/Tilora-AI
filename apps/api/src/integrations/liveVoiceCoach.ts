@@ -6,6 +6,8 @@ import { getRuleById, type AccentTarget, type UiLang } from '../domain/phonetics
 import {
   buildCalibratedLiveVoiceCoachPrompt,
   type LiveCoachTurnMessage,
+  type PromptLearnerMemoryContext,
+  type PromptTargetVocabItem,
 } from '../domain/uzbekAccentCalibration.js';
 import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
 import { isAzureF0Configured } from './azureF0.js';
@@ -188,6 +190,8 @@ export async function runDualVoiceCoachTurn(params: {
   conversationContext?: string;
   repairTarget?: string;
   history?: LiveCoachTurnMessage[];
+  learnerMemory?: PromptLearnerMemoryContext | null;
+  targetVocab?: PromptTargetVocabItem[];
   targetAccent: AccentTarget;
   uiLang: UiLang;
   skipTts?: boolean;
@@ -217,11 +221,28 @@ export async function runDualVoiceCoachTurn(params: {
     text: sanitizeTextForFreeAi(item.text, sessionUuid).sanitizedText,
   }));
 
+  const sanitizedMemory: PromptLearnerMemoryContext | null = params.learnerMemory
+    ? {
+        personaSummary: sanitizeTextForFreeAi(params.learnerMemory.personaSummary, sessionUuid)
+          .sanitizedText,
+        knownFacts: params.learnerMemory.knownFacts
+          .slice(0, 6)
+          .map((f) => sanitizeTextForFreeAi(f, sessionUuid).sanitizedText),
+        weaknesses: params.learnerMemory.weaknesses
+          .slice(0, 4)
+          .map((w) => sanitizeTextForFreeAi(w, sessionUuid).sanitizedText),
+        coachDirective: sanitizeTextForFreeAi(params.learnerMemory.coachDirective, sessionUuid)
+          .sanitizedText,
+      }
+    : null;
+
   const promptText = buildCalibratedLiveVoiceCoachPrompt({
     expectedText: sanitizedExpected,
     conversationContext: sanitizedContext,
     repairTarget: sanitizedRepair,
     history: sanitizedHistory,
+    learnerMemory: sanitizedMemory,
+    targetVocab: params.targetVocab,
     targetAccent: params.targetAccent,
     uiLang: params.uiLang,
   });

@@ -1,0 +1,229 @@
+import { UZBEK_L1_RULES, type UiLang } from '../domain/phonetics.js';
+import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
+import type { TiloraStore, UserMemoryProfileRecord } from '../store/tiloraStore.js';
+import { parseJsonClean } from './liveVoiceCoach.js';
+import { generateWithFallback } from './zeroBudgetRouter.js';
+
+const UI_LANG_LABELS: Record<UiLang, string> = {
+  uz_latn: 'Northern Uzbek (Latin script)',
+  uz_cyrl: 'Uzbek (Cyrillic script)',
+  ru: 'Russian',
+  en: 'English',
+};
+
+const activeMemoryJobs = new Map<string, Promise<UserMemoryProfileRecord | null>>();
+
+function mergeUniqueStrings(lists: Array<string[] | undefined>, maxItems: number): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of lists) {
+    if (!list) continue;
+    for (const raw of list) {
+      const cleaned = raw.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(cleaned);
+      if (out.length >= maxItems) return out;
+    }
+  }
+  return out;
+}
+
+/**
+ * Dedicated Learner Analysis & Long-Term Memory AI.
+ * Synthesizes cross-app signals (saved chats, CEFR progress, Top-12 phoneme stats,
+ * and active vocabulary reuse) while strictly stripping PII before calling external LLMs.
+ */
+export async function analyzeAndUpdateLearnerMemory(
+  store: TiloraStore,
+  userId: string,
+  options: {
+    generateFn?: typeof generateWithFallback;
+  } = {},
+): Promise<UserMemoryProfileRecord | null> {
+  const user = await store.getUserById(userId);
+  if (!user) return null;
+
+  const [threads, phonemeStats, vocabWords, existing] = await Promise.all([
+    store.listChatThreads(userId, undefined, 15),
+    store.listPhonemeStats(userId),
+    store.listVocabWords(userId),
+    store.getLearnerMemoryProfile(userId),
+  ]);
+
+  const sessionUuid = createAnonymousSessionUuid();
+
+  const totalTurns = threads.reduce((sum, t) => sum + t.turnsJson.length, 0) + user.sessionsCount;
+
+  const sanitizedUtterances = threads
+    .flatMap((t) =>
+      t.turnsJson.slice(-8).map((turn) => ({
+        topic: sanitizeTextForFreeAi(t.customContext || t.contextPreset, sessionUuid).sanitizedText,
+        userSaid: sanitizeTextForFreeAi(turn.intendedEnglish || turn.heardText, sessionUuid)
+          .sanitizedText,
+        cefr: turn.cefr,
+        score: turn.intelligibilityPct,
+        fixes: (turn.pinpointFixes ?? []).map((f) => `${f.word} (${f.wrong_part})`).slice(0, 2),
+      })),
+    )
+    .slice(-18);
+
+  const weakPhonemes = phonemeStats
+    .filter((s) => s.attempts > 0 && s.avgScore < 80)
+    .sort((a, b) => a.avgScore - b.avgScore)
+    .slice(0, 4)
+    .map((s) => {
+      const rule = UZBEK_L1_RULES.find((r) => r.id === s.ruleId);
+      return rule ? `${rule.code} (${Math.round(s.avgScore)}%)` : `Rule#${s.ruleId}`;
+    });
+
+  const strongPhonemes = phonemeStats
+    .filter((s) => s.attempts > 0 && s.avgScore >= 82)
+    .sort((a, b) => b.avgScore - a.avgScore)
+    .slice(0, 3)
+    .map((s) => {
+      const rule = UZBEK_L1_RULES.find((r) => r.id === s.ruleId);
+      return rule ? `${rule.code} (${Math.round(s.avgScore)}%)` : `Rule#${s.ruleId}`;
+    });
+
+  const recentVocab = vocabWords
+    .slice(0, 12)
+    .map((w) => `${w.word} (${w.status}, chat:${w.usageCountInChat})`);
+
+  const heuristicStrengths =
+    strongPhonemes.length > 0
+      ? strongPhonemes.map((p) => `Aniq talaffuz: ${p}`)
+      : user.avgIntelligibility >= 80
+        ? [`Yuqori nutq tushunarliligi (${Math.round(user.avgIntelligibility)}%)`]
+        : ['Suhbatlarda faol qatnashmoqda'];
+
+  const heuristicWeaknesses =
+    weakPhonemes.length > 0
+      ? weakPhonemes.map((p) => `Fonetik fokus: ${p}`)
+      : ['Yangi o‘rganilgan so‘zlarni suhbatda ko‘proq ishlatish'];
+
+  const heuristicInterests = mergeUniqueStrings(
+    [
+      threads.map((t) => t.customContext || t.contextPreset).filter((x) => x && x !== 'daily_life'),
+      [user.learningGoal],
+      existing?.recurringInterests,
+    ],
+    6,
+  );
+
+  const genFn = options.generateFn ?? generateWithFallback;
+  const prompt = `You are Tilora's dedicated Long-Term Learner Profiler AI (NO PII allowed).
+Analyze this anonymous English learner profile across all chats, phonemes, and vocabulary to help future AI partners remember who they are, their interests, strengths, and focus areas.
+Learner stats: CEFR ${user.cefrLevel} (${user.cefrScore}/100), Goal: ${user.learningGoal}, Accent: ${user.targetAccent}, Sessions: ${user.sessionsCount}, Avg Clarity: ${Math.round(user.avgIntelligibility)}%.
+Previous memory facts: ${JSON.stringify(existing?.knownFacts ?? [])}
+Previous summary: ${existing?.personaSummary || 'none'}
+Weak phonemes: ${weakPhonemes.join(', ') || 'none yet'}
+Strong phonemes: ${strongPhonemes.join(', ') || 'none yet'}
+Active vocabulary: ${recentVocab.join(', ') || 'none yet'}
+Recent anonymized spoken turns: ${JSON.stringify(sanitizedUtterances)}
+
+Output ONLY valid JSON:
+{
+  "persona_summary": "1-2 concise sentences describing learner background, work/study/interests mentioned in chats (NO names/emails/phones)",
+  "known_facts": ["up to 8 durable facts remembered from past chats (work, tools, goals, habits)"],
+  "strengths": ["up to 4 English speaking strengths"],
+  "weaknesses": ["up to 4 exact pronunciation/grammar/vocabulary focus points"],
+  "recurring_interests": ["up to 5 conversation topics or domains"],
+  "recommended_focus": ["up to 4 actionable next vocabulary or speaking recommendations"],
+  "coach_directive": "2 crisp instructions for the next AI partner on how to personalize dialogue smoothly and reuse learned vocabulary",
+  "summary_localized": "2 concise encouraging sentences summarizing their progress and next focus in ${UI_LANG_LABELS[user.uiLang]}"
+}`;
+
+  let aiData: Partial<{
+    persona_summary: string;
+    known_facts: string[];
+    strengths: string[];
+    weaknesses: string[];
+    recurring_interests: string[];
+    recommended_focus: string[];
+    coach_directive: string;
+    summary_localized: string;
+  }> = {};
+
+  if (sanitizedUtterances.length > 0 || recentVocab.length > 0) {
+    try {
+      const llmRes = await genFn(prompt, 'uz_feedback', {
+        jsonMode: true,
+        timeoutMs: 8_000,
+        sessionUuid,
+      });
+      aiData = parseJsonClean(llmRes.data) as typeof aiData;
+    } catch {
+      // Heuristic enrichment fallback keeps memory intact even on 429
+    }
+  }
+
+  const knownFacts = mergeUniqueStrings(
+    [
+      aiData.known_facts,
+      existing?.knownFacts,
+      sanitizedUtterances
+        .slice(-3)
+        .map((u) => (u.topic ? `Mavzu: ${u.topic}` : ''))
+        .filter(Boolean),
+    ],
+    10,
+  );
+
+  const personaSummary =
+    aiData.persona_summary?.trim() ||
+    existing?.personaSummary ||
+    `CEFR ${user.cefrLevel} o‘rganuvchi, asosiy maqsad: ${user.learningGoal} (${user.targetAccent} aksenti).`;
+
+  const coachDirective =
+    aiData.coach_directive?.trim() ||
+    existing?.coachDirective ||
+    `Adapt to ${user.cefrLevel} (${user.learningGoal}), remember previous topics seamlessly, and encourage newly studied vocabulary naturally.`;
+
+  const fallbackSummaryUz: Record<UiLang, string> = {
+    uz_latn: `Sizning joriy darajangiz ${user.cefrLevel} (${user.cefrScore}/100), maqsadingiz ${user.learningGoal}. Keyingi suhbatlarda o‘rgangan so‘zlaringiz va eslab qolingan mavzular asosida davom etamiz.`,
+    uz_cyrl: `Сизнинг жорий даражангиз ${user.cefrLevel} (${user.cefrScore}/100), мақсадингиз ${user.learningGoal}. Кейинги суҳбатларда ўрганган сўзларингиз асосида давом этамиз.`,
+    ru: `Ваш текущий уровень ${user.cefrLevel} (${user.cefrScore}/100), цель ${user.learningGoal}. В следующих диалогах AI учитывает запомненные факты и активную лексику.`,
+    en: `Your live CEFR level is ${user.cefrLevel} (${user.cefrScore}/100) targeting ${user.learningGoal}. Future chats build automatically on your remembered interests and new words.`,
+  };
+
+  return store.upsertLearnerMemoryProfile({
+    userId,
+    personaSummary,
+    knownFacts,
+    strengths: mergeUniqueStrings([aiData.strengths, heuristicStrengths], 5),
+    weaknesses: mergeUniqueStrings([aiData.weaknesses, heuristicWeaknesses], 5),
+    recurringInterests: mergeUniqueStrings([aiData.recurring_interests, heuristicInterests], 6),
+    recommendedFocus: mergeUniqueStrings(
+      [
+        aiData.recommended_focus,
+        vocabWords
+          .filter((w) => w.usageCountInChat < w.targetUseCount)
+          .slice(0, 3)
+          .map((w) => `Suhbatda "${w.word}" so‘zini ishlatish`),
+        weakPhonemes.map((p) => `${p} tovushini mustahkamlash`),
+      ],
+      5,
+    ),
+    coachDirective,
+    summaryLocalized: aiData.summary_localized?.trim() || fallbackSummaryUz[user.uiLang],
+    analyzedTurnsCount: totalTurns,
+    lastAnalyzedAt: new Date().toISOString(),
+  });
+}
+
+/**
+ * Triggers non-blocking background memory synthesis with per-user deduplication
+ * so voice/chat latency stays zero-overhead.
+ */
+export function triggerBackgroundMemoryAnalysis(store: TiloraStore, userId: string): void {
+  if (activeMemoryJobs.has(userId)) return;
+  const job = analyzeAndUpdateLearnerMemory(store, userId)
+    .catch(() => null)
+    .finally(() => {
+      activeMemoryJobs.delete(userId);
+    });
+  activeMemoryJobs.set(userId, job);
+}

@@ -2,12 +2,14 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import { TRANSLATIONS } from '../i18n/translations.ts';
 import {
   loginAccount,
+  refreshLearnerMemory,
   registerAccount,
   updateAccountProfile,
 } from '../lib/apiClient.ts';
 import type {
   AccentTarget,
   DailyQuota,
+  LearnerMemoryProfile,
   PhonemeStat,
   PhoneticRule,
   UiLang,
@@ -21,6 +23,7 @@ interface AccountModalProps {
   targetAccent: AccentTarget;
   rules: PhoneticRule[];
   stats: PhonemeStat[];
+  memory: LearnerMemoryProfile | null;
   authMode: 'telegram' | 'dev_preview' | 'local';
   onClose: () => void;
   onAuthenticated: (payload: {
@@ -30,6 +33,7 @@ interface AccountModalProps {
     mode: 'telegram' | 'dev_preview' | 'local';
   }) => void;
   onProfileUpdated: (payload: { user: UserProfile; quota: DailyQuota }) => void;
+  onMemoryUpdated: (memory: LearnerMemoryProfile | null) => void;
 }
 
 type ModalTab = 'profile' | 'login' | 'register';
@@ -88,6 +92,7 @@ export function AccountModal(props: AccountModalProps) {
   const [learningGoal, setLearningGoal] = useState(props.user.learningGoal || 'IELTS');
   const [profileAccent, setProfileAccent] = useState<AccentTarget>(props.user.targetAccent);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [refreshingMemory, setRefreshingMemory] = useState(false);
   const [profileSavedMsg, setProfileSavedMsg] = useState<string | null>(null);
 
   // Login state
@@ -111,6 +116,20 @@ export function AccountModal(props: AccountModalProps) {
   const regFileRef = useRef<HTMLInputElement | null>(null);
 
   const progress = props.user.progress;
+
+  const handleRefreshMemory = async () => {
+    if (refreshingMemory) return;
+    setRefreshingMemory(true);
+    setErrMsg(null);
+    try {
+      const res = await refreshLearnerMemory(props.token);
+      props.onMemoryUpdated(res.memory);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'AI tahlilida xato');
+    } finally {
+      setRefreshingMemory(false);
+    }
+  };
 
   const handleAvatarSelected = async (
     e: ChangeEvent<HTMLInputElement>,
@@ -370,6 +389,63 @@ export function AccountModal(props: AccountModalProps) {
                 })}
               </div>
             )}
+
+            <div className="memory-card">
+              <div className="memory-card-head">
+                <strong>🧠 {t.memoryTitle}</strong>
+                <button
+                  type="button"
+                  className="btn-secondary btn-compact"
+                  disabled={refreshingMemory}
+                  onClick={() => void handleRefreshMemory()}
+                >
+                  {refreshingMemory ? '...' : `↺ ${t.memoryRefreshBtn}`}
+                </button>
+              </div>
+              {props.memory ? (
+                <div className="memory-body">
+                  <p className="memory-summary-text">
+                    {props.memory.summaryLocalized || props.memory.personaSummary}
+                  </p>
+                  {props.memory.knownFacts.length > 0 && (
+                    <div className="memory-group">
+                      <span className="memory-group-lbl">{t.memoryFactsLabel}:</span>
+                      <div className="memory-tags">
+                        {props.memory.knownFacts.map((fact, idx) => (
+                          <span key={idx} className="memory-tag">
+                            {fact}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {props.memory.weaknesses.length > 0 && (
+                    <div className="memory-group">
+                      <span className="memory-group-lbl">{t.memoryWeaknessesLabel}:</span>
+                      <div className="memory-tags">
+                        {props.memory.weaknesses.map((w, idx) => (
+                          <span key={idx} className="memory-tag warn">
+                            {w}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {props.memory.recommendedFocus.length > 0 && (
+                    <div className="memory-group">
+                      <span className="memory-group-lbl">{t.memoryFocusLabel}:</span>
+                      <ul className="memory-focus-list">
+                        {props.memory.recommendedFocus.slice(0, 3).map((item, idx) => (
+                          <li key={idx}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="memory-summary-text">{t.liveNoSavedChats}</p>
+              )}
+            </div>
 
             <div className="form-grid">
               <label className="field-label">

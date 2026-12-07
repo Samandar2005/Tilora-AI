@@ -186,6 +186,67 @@ export interface PinpointFix {
   how_to_fix_uz: string;
 }
 
+export interface VocabExampleSentence {
+  english: string;
+  localized: string;
+}
+
+export interface UserVocabWord {
+  id: string;
+  userId: string;
+  assignedDate: string;
+  word: string;
+  ipa: string;
+  partOfSpeech: string;
+  cefrLevel: string;
+  topic: string;
+  meaningLocalized: string;
+  examplesJson: VocabExampleSentence[];
+  status: 'new' | 'learning' | 'mastered';
+  usageCountInChat: number;
+  targetUseCount: number;
+  easeFactor: number;
+  intervalDays: number;
+  lastUsedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DailyVocabPayload {
+  dateKey: string;
+  todayWords: UserVocabWord[];
+  allWords: UserVocabWord[];
+  targetForChat: UserVocabWord[];
+  stats: {
+    todayCount: number;
+    dailyTarget: number;
+    learnedCount: number;
+    masteredCount: number;
+    totalChatReuses: number;
+  };
+}
+
+export interface LearnerMemoryProfile {
+  userId: string;
+  personaSummary: string;
+  knownFacts: string[];
+  strengths: string[];
+  weaknesses: string[];
+  recurringInterests: string[];
+  recommendedFocus: string[];
+  coachDirective: string;
+  summaryLocalized: string;
+  analyzedTurnsCount: number;
+  lastAnalyzedAt: string | null;
+  updatedAt: string;
+}
+
+export interface UsedLearnedWordChip {
+  id: string;
+  word: string;
+  usageCountInChat: number;
+}
+
 export interface LiveVoiceCoachResponse {
   analysis: {
     heard_transcript: string;
@@ -218,6 +279,14 @@ export interface LiveVoiceCoachResponse {
   quota: DailyQuota;
   latencyMs: number;
   userProgress?: UserProgressSnapshot | null;
+  usedLearnedWords?: UsedLearnedWordChip[];
+  targetVocabWords?: Array<{
+    id: string;
+    word: string;
+    meaningLocalized: string;
+    usageCountInChat: number;
+  }>;
+  memorySummary?: string;
   thread?: {
     id: string;
     title: string;

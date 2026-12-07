@@ -56,6 +56,18 @@ export const UZ_L1_CONFUSION_MATRIX: readonly UzbekConfusionPair[] = [
   { ruleId: 12, targetIpa: '/ə/ & linking', uzbekSubstitution: 'full unreduced vowels', samplePairs: ['a cup of tea', 'want to'] },
 ] as const;
 
+export interface PromptLearnerMemoryContext {
+  personaSummary: string;
+  knownFacts: string[];
+  weaknesses: string[];
+  coachDirective: string;
+}
+
+export interface PromptTargetVocabItem {
+  word: string;
+  meaningLocalized: string;
+}
+
 /**
  * Layer 1 Prompt #5: Calibrated Interactive Real-Time Conversational Voice Coach.
  * Direct, non-flattering coaching that pinpoints exact word segments/phonemes to improve,
@@ -68,6 +80,8 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
   conversationContext?: string;
   repairTarget?: string;
   history?: LiveCoachTurnMessage[];
+  learnerMemory?: PromptLearnerMemoryContext | null;
+  targetVocab?: PromptTargetVocabItem[];
 }): string {
   const feedbackLanguage =
     params.uiLang === 'ru'
@@ -104,10 +118,19 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
     ? `Reference drill sentence: "${params.expectedText.trim()}".`
     : 'Interactive voice dialogue turn (accept free English or Uzbek-English code-switching).';
 
+  const memoryBlock = params.learnerMemory
+    ? `LEARNER LONG-TERM MEMORY (remember seamlessly across new & resumed chats; NEVER say "according to my database", just naturally build on who they are): Summary: ${params.learnerMemory.personaSummary} | Known Facts: ${params.learnerMemory.knownFacts.slice(0, 6).join('; ') || 'none'} | Watch Areas: ${params.learnerMemory.weaknesses.slice(0, 4).join(', ') || 'none'} | Directive: ${params.learnerMemory.coachDirective}\n`
+    : '';
+
+  const vocabBlock =
+    params.targetVocab && params.targetVocab.length > 0
+      ? `ACTIVE LEARNED VOCABULARY TO ENCOURAGE (naturally include 1-2 of these words in "ai_partner_reply" OR "next_reply_ideas" so the learner uses new words in chat): ${params.targetVocab.map((v) => v.word).join(', ')}.\n`
+      : '';
+
   return `You are Tilora, a sharp, respectful bilingual AI English pronunciation mentor and conversational partner for Uzbek/Russian speakers.
 ${scenarioLine}
 ${expectedContext}
-${historyLines ? `Recent Dialogue:\n${historyLines}\n` : ''}Target Accent: ${params.targetAccent}. Feedback Language: ${feedbackLanguage}.
+${memoryBlock}${vocabBlock}${historyLines ? `Recent Dialogue:\n${historyLines}\n` : ''}Target Accent: ${params.targetAccent}. Feedback Language: ${feedbackLanguage}.
 
 STRICT COACHING & STYLE RULES:
 1. NO AUTO-CORRECTION: Transcribe verbatim phonemes heard. Inspect against the Uzbek L1 Confusion Matrix: ${confusionSummary}.

@@ -3,9 +3,36 @@ import type { UiLang } from '../types.ts';
 export interface TranslationPack {
   slogan: string;
   navLiveCoach: string;
+  navVocab: string;
   navXray: string;
   navPhonetics: string;
   navRoleplay: string;
+  vocabTitle: string;
+  vocabSubtitle: string;
+  vocabTopicPlaceholder: string;
+  vocabGenerateBtn: string;
+  vocabFilterToday: string;
+  vocabFilterAll: string;
+  vocabFilterMastered: string;
+  vocabChatReusesLabel: string;
+  vocabOpenTenSentences: string;
+  vocabHideSentences: string;
+  vocabTenSentencesTitle: string;
+  vocabPracticeInChat: string;
+  vocabMarkMastered: string;
+  vocabMarkLearning: string;
+  vocabStatusNew: string;
+  vocabStatusLearning: string;
+  vocabStatusMastered: string;
+  liveTargetVocabTitle: string;
+  liveVocabUsedBanner: string;
+  liveMemoryActiveLabel: string;
+  memoryTitle: string;
+  memoryRefreshBtn: string;
+  memoryFactsLabel: string;
+  memoryStrengthsLabel: string;
+  memoryWeaknessesLabel: string;
+  memoryFocusLabel: string;
   liveTitle: string;
   liveSubtitle: string;
   liveStartOrb: string;
@@ -133,9 +160,36 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
   uz_latn: {
     slogan: 'Inglizchada erkin va sof aksentda gapir',
     navLiveCoach: 'Ovozli AI',
+    navVocab: 'So‘zlar',
     navXray: 'Rentgen',
     navPhonetics: '12 Qoida',
     navRoleplay: 'Roleplay',
+    vocabTitle: 'Kunlik 10 Ta Yangi So‘z & 10 Ta Gap',
+    vocabSubtitle: 'Darajangiz va maqsadingizga mos kunlik 10 ta so‘z. O‘rganilgan so‘zlar chatda ham faol ishlatiladi.',
+    vocabTopicPlaceholder: 'Mavzu yozing (masalan: IT, restoran, sayohat...)',
+    vocabGenerateBtn: '+ Yangi 10 ta so‘z',
+    vocabFilterToday: 'Bugun',
+    vocabFilterAll: 'Hammasi',
+    vocabFilterMastered: 'Yodlangan',
+    vocabChatReusesLabel: 'Chatda ishlatildi:',
+    vocabOpenTenSentences: '10 ta gap tuzish / ko‘rish',
+    vocabHideSentences: 'Gaplarni yopish',
+    vocabTenSentencesTitle: 'So‘zga mos 10 ta real gap:',
+    vocabPracticeInChat: 'Ovozli AI da mashq →',
+    vocabMarkMastered: '✓ Yodladim',
+    vocabMarkLearning: 'Takrorlash',
+    vocabStatusNew: 'Yangi',
+    vocabStatusLearning: 'O‘rganilmoqda',
+    vocabStatusMastered: 'Yodlandi',
+    liveTargetVocabTitle: 'Suhbatda ishlatish uchun so‘zlaringiz:',
+    liveVocabUsedBanner: 'Yangi o‘rgangan so‘z chatda ishlatildi (+6 XP):',
+    liveMemoryActiveLabel: 'AI Xotira (eslab qolgan):',
+    memoryTitle: 'Shaxsiy AI Tahlil va Xotira',
+    memoryRefreshBtn: 'AI Tahlilni yangilash',
+    memoryFactsLabel: 'Eslab qolingan ma’lumotlar',
+    memoryStrengthsLabel: 'Kuchli tomonlar',
+    memoryWeaknessesLabel: 'Fokus (tuzatish)',
+    memoryFocusLabel: 'Keyingi tavsiyalar',
     liveTitle: 'Jonli Ovozli Murabbiy (Real-Time)',
     liveSubtitle: 'Inglizcha gapiring — AI xatongizni o‘zbekcha ovozda tahlil qilib, to‘g‘ri talaffuzni aytib beradi.',
     liveStartOrb: 'Jonli Suhbatni Yoqish',
@@ -254,9 +308,36 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
   uz_cyrl: {
     slogan: 'Инглизчада эркин ва соф акцентда гапир',
     navLiveCoach: 'Овозли AI',
+    navVocab: 'Сўзлар',
     navXray: 'Рентген',
     navPhonetics: '12 Қоида',
     navRoleplay: 'Ролплей',
+    vocabTitle: 'Кунлик 10 Та Янги Сўз & 10 Та Гап',
+    vocabSubtitle: 'Даражангиз ва мақсадингизга мос кунлик 10 та сўз. Ўрганилган сўзлар чатда ҳам фаол ишлатилади.',
+    vocabTopicPlaceholder: 'Мавзу ёзинг (масалан: IT, саёҳат, иш...)',
+    vocabGenerateBtn: '+ Янги 10 та сўз',
+    vocabFilterToday: 'Бугун',
+    vocabFilterAll: 'Ҳаммаси',
+    vocabFilterMastered: 'Ёдланган',
+    vocabChatReusesLabel: 'Чатда ишлатилди:',
+    vocabOpenTenSentences: '10 та гап тузиш / кўриш',
+    vocabHideSentences: 'Гапларни ёпиш',
+    vocabTenSentencesTitle: 'Сўзга мос 10 та реал гап:',
+    vocabPracticeInChat: 'Овозли AI да машқ →',
+    vocabMarkMastered: '✓ Ёдладим',
+    vocabMarkLearning: 'Такрорлаш',
+    vocabStatusNew: 'Янги',
+    vocabStatusLearning: 'Ўрганилмоқда',
+    vocabStatusMastered: 'Ёдланди',
+    liveTargetVocabTitle: 'Суҳбатда ишлатиш учун сўзларингиз:',
+    liveVocabUsedBanner: 'Янги ўрганган сўз чатда ишлатилди (+6 XP):',
+    liveMemoryActiveLabel: 'AI Хотира (эслаб қолган):',
+    memoryTitle: 'Шахсий AI Таҳлил ва Хотира',
+    memoryRefreshBtn: 'AI Таҳлилни янгилаш',
+    memoryFactsLabel: 'Эслаб қолинган маълумотлар',
+    memoryStrengthsLabel: 'Кучли томонлар',
+    memoryWeaknessesLabel: 'Фокус (тузатиш)',
+    memoryFocusLabel: 'Кейинги тавсиялар',
     liveTitle: 'Жонли Овозли Мураббий (Real-Time)',
     liveSubtitle: 'Инглизча гапиринг — AI хатонгизни ўзбекча овоздa таҳлил қилиб, тўғри талаффузни айтиб беради.',
     liveStartOrb: 'Жонли Суҳбатни Ёқиш',
@@ -375,9 +456,36 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
   ru: {
     slogan: 'Чистый английский акцент с AI',
     navLiveCoach: 'Голос AI',
+    navVocab: 'Слова',
     navXray: 'Рентген',
     navPhonetics: '12 правил',
     navRoleplay: 'Ролплей',
+    vocabTitle: '10 Новых Слов в День и 10 Предложений',
+    vocabSubtitle: 'Подборка под ваш CEFR и цель. Новые слова автоматически закрепляются в диалогах с AI.',
+    vocabTopicPlaceholder: 'Тема (например: IT, ресторан, путешествие...)',
+    vocabGenerateBtn: '+ Новые 10 слов',
+    vocabFilterToday: 'Сегодня',
+    vocabFilterAll: 'Все',
+    vocabFilterMastered: 'Выучено',
+    vocabChatReusesLabel: 'В диалоге:',
+    vocabOpenTenSentences: 'Составить / открыть 10 фраз',
+    vocabHideSentences: 'Скрыть фразы',
+    vocabTenSentencesTitle: '10 практических предложений:',
+    vocabPracticeInChat: 'Тренировать голосом →',
+    vocabMarkMastered: '✓ Выучил',
+    vocabMarkLearning: 'Повторять',
+    vocabStatusNew: 'Новое',
+    vocabStatusLearning: 'Изучаю',
+    vocabStatusMastered: 'Выучено',
+    liveTargetVocabTitle: 'Слова для использования в чате:',
+    liveVocabUsedBanner: 'Изученное слово применено в диалоге (+6 XP):',
+    liveMemoryActiveLabel: 'Память AI (помнит о вас):',
+    memoryTitle: 'Персональный Анализ и Память AI',
+    memoryRefreshBtn: 'Обновить анализ AI',
+    memoryFactsLabel: 'Запомненные факты',
+    memoryStrengthsLabel: 'Сильные стороны',
+    memoryWeaknessesLabel: 'Зоны роста',
+    memoryFocusLabel: 'Рекомендации',
     liveTitle: 'Живой Голосовой Тренер (Real-Time)',
     liveSubtitle: 'Говорите по-английски — AI голосом разберёт ошибки и покажет правильное произношение.',
     liveStartOrb: 'Включить голосовой режим',
@@ -496,9 +604,36 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
   en: {
     slogan: 'Find your true English voice',
     navLiveCoach: 'Voice AI',
+    navVocab: 'Vocab',
     navXray: 'X-Ray',
     navPhonetics: '12 Rules',
     navRoleplay: 'Roleplay',
+    vocabTitle: 'Daily 10 Words & 10 Context Sentences',
+    vocabSubtitle: 'Tailored to your live CEFR level & goal. Newly studied words weave directly into live chat.',
+    vocabTopicPlaceholder: 'Custom topic (e.g. software, cafe, travel...)',
+    vocabGenerateBtn: '+ 10 New Words',
+    vocabFilterToday: 'Today',
+    vocabFilterAll: 'All',
+    vocabFilterMastered: 'Mastered',
+    vocabChatReusesLabel: 'Used in chat:',
+    vocabOpenTenSentences: 'Generate / View 10 Sentences',
+    vocabHideSentences: 'Hide Sentences',
+    vocabTenSentencesTitle: '10 Tailored Practice Sentences:',
+    vocabPracticeInChat: 'Speak in Voice AI →',
+    vocabMarkMastered: '✓ Mastered',
+    vocabMarkLearning: 'Review',
+    vocabStatusNew: 'New',
+    vocabStatusLearning: 'Learning',
+    vocabStatusMastered: 'Mastered',
+    liveTargetVocabTitle: 'Target words to weave into chat:',
+    liveVocabUsedBanner: 'Learned vocabulary used in chat (+6 XP):',
+    liveMemoryActiveLabel: 'AI Memory (remembered profile):',
+    memoryTitle: 'Personal AI Analyst & Long-Term Memory',
+    memoryRefreshBtn: 'Refresh AI Analysis',
+    memoryFactsLabel: 'Remembered facts',
+    memoryStrengthsLabel: 'Strengths',
+    memoryWeaknessesLabel: 'Focus areas',
+    memoryFocusLabel: 'Next focus',
     liveTitle: 'Real-Time Voice Coach (Hands-Free)',
     liveSubtitle: 'Speak English naturally — AI analyzes your accent aloud and demonstrates native pronunciation.',
     liveStartOrb: 'Start Live Voice Session',

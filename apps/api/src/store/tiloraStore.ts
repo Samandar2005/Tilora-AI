@@ -145,6 +145,80 @@ export interface ScenarioRecord {
   missionTasks: string;
 }
 
+export interface VocabExampleSentence {
+  english: string;
+  localized: string;
+}
+
+export interface UserVocabWordRecord {
+  id: string;
+  userId: string;
+  assignedDate: string;
+  word: string;
+  ipa: string;
+  partOfSpeech: string;
+  cefrLevel: string;
+  topic: string;
+  meaningLocalized: string;
+  examplesJson: VocabExampleSentence[];
+  status: 'new' | 'learning' | 'mastered';
+  usageCountInChat: number;
+  targetUseCount: number;
+  easeFactor: number;
+  intervalDays: number;
+  lastUsedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpsertVocabWordInput {
+  id?: string;
+  userId: string;
+  assignedDate: string;
+  word: string;
+  ipa?: string;
+  partOfSpeech?: string;
+  cefrLevel?: string;
+  topic?: string;
+  meaningLocalized: string;
+  examplesJson?: VocabExampleSentence[];
+  status?: 'new' | 'learning' | 'mastered';
+  usageCountInChat?: number;
+  targetUseCount?: number;
+  easeFactor?: number;
+  intervalDays?: number;
+  lastUsedAt?: string | null;
+}
+
+export interface UserMemoryProfileRecord {
+  userId: string;
+  personaSummary: string;
+  knownFacts: string[];
+  strengths: string[];
+  weaknesses: string[];
+  recurringInterests: string[];
+  recommendedFocus: string[];
+  coachDirective: string;
+  summaryLocalized: string;
+  analyzedTurnsCount: number;
+  lastAnalyzedAt: string | null;
+  updatedAt: string;
+}
+
+export interface UpsertMemoryProfileInput {
+  userId: string;
+  personaSummary: string;
+  knownFacts: string[];
+  strengths: string[];
+  weaknesses: string[];
+  recurringInterests: string[];
+  recommendedFocus: string[];
+  coachDirective: string;
+  summaryLocalized: string;
+  analyzedTurnsCount: number;
+  lastAnalyzedAt?: string | null;
+}
+
 export interface ConversationSessionInput {
   userId: string;
   mode: SessionMode;
@@ -183,6 +257,17 @@ export interface TiloraStore extends QuotaPersistenceAdapter {
   getChatThread(userId: string, threadId: string): Promise<ChatThreadRecord | null>;
   upsertChatThread(input: UpsertChatThreadInput): Promise<ChatThreadRecord>;
   deleteChatThread(userId: string, threadId: string): Promise<boolean>;
+  listVocabWords(userId: string, assignedDate?: string): Promise<UserVocabWordRecord[]>;
+  getVocabWordById(userId: string, wordId: string): Promise<UserVocabWordRecord | null>;
+  upsertVocabWord(input: UpsertVocabWordInput): Promise<UserVocabWordRecord>;
+  incrementVocabUsageInChat(
+    userId: string,
+    wordIds: string[],
+  ): Promise<UserVocabWordRecord[]>;
+  getLearnerMemoryProfile(userId: string): Promise<UserMemoryProfileRecord | null>;
+  upsertLearnerMemoryProfile(
+    input: UpsertMemoryProfileInput,
+  ): Promise<UserMemoryProfileRecord>;
   addWaitlistEntry(params: {
     userId: string;
     desiredPlan: string;
@@ -242,6 +327,84 @@ export class PrismaTiloraStore implements TiloraStore {
       sessionsCount: user.sessionsCount,
       avgIntelligibility: user.avgIntelligibility,
       isPro,
+    };
+  }
+
+  private mapVocabWord(row: {
+    id: string;
+    userId: string;
+    assignedDate: string;
+    word: string;
+    ipa: string;
+    partOfSpeech: string;
+    cefrLevel: string;
+    topic: string;
+    meaningLocalized: string;
+    examplesJson: Prisma.JsonValue;
+    status: string;
+    usageCountInChat: number;
+    targetUseCount: number;
+    easeFactor: number;
+    intervalDays: number;
+    lastUsedAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }): UserVocabWordRecord {
+    const status =
+      row.status === 'mastered' || row.status === 'learning' ? row.status : 'new';
+    return {
+      id: row.id,
+      userId: row.userId,
+      assignedDate: row.assignedDate,
+      word: row.word,
+      ipa: row.ipa,
+      partOfSpeech: row.partOfSpeech,
+      cefrLevel: row.cefrLevel,
+      topic: row.topic,
+      meaningLocalized: row.meaningLocalized,
+      examplesJson: Array.isArray(row.examplesJson)
+        ? (row.examplesJson as unknown as VocabExampleSentence[])
+        : [],
+      status,
+      usageCountInChat: row.usageCountInChat,
+      targetUseCount: row.targetUseCount,
+      easeFactor: row.easeFactor,
+      intervalDays: row.intervalDays,
+      lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  private mapMemoryProfile(row: {
+    userId: string;
+    personaSummary: string;
+    knownFactsJson: Prisma.JsonValue;
+    strengthsJson: Prisma.JsonValue;
+    weaknessesJson: Prisma.JsonValue;
+    recurringInterestsJson: Prisma.JsonValue;
+    recommendedFocusJson: Prisma.JsonValue;
+    coachDirective: string;
+    summaryLocalized: string;
+    analyzedTurnsCount: number;
+    lastAnalyzedAt: Date | null;
+    updatedAt: Date;
+  }): UserMemoryProfileRecord {
+    const toList = (v: Prisma.JsonValue): string[] =>
+      Array.isArray(v) ? v.map((x) => String(x)).filter(Boolean) : [];
+    return {
+      userId: row.userId,
+      personaSummary: row.personaSummary,
+      knownFacts: toList(row.knownFactsJson),
+      strengths: toList(row.strengthsJson),
+      weaknesses: toList(row.weaknessesJson),
+      recurringInterests: toList(row.recurringInterestsJson),
+      recommendedFocus: toList(row.recommendedFocusJson),
+      coachDirective: row.coachDirective,
+      summaryLocalized: row.summaryLocalized,
+      analyzedTurnsCount: row.analyzedTurnsCount,
+      lastAnalyzedAt: row.lastAnalyzedAt ? row.lastAnalyzedAt.toISOString() : null,
+      updatedAt: row.updatedAt.toISOString(),
     };
   }
 
@@ -687,6 +850,137 @@ export class PrismaTiloraStore implements TiloraStore {
   public async getWaitlistCount(): Promise<number> {
     return this.prisma.waitlistEntry.count();
   }
+
+  public async listVocabWords(
+    userId: string,
+    assignedDate?: string,
+  ): Promise<UserVocabWordRecord[]> {
+    const rows = await this.prisma.userVocabWord.findMany({
+      where: { userId, ...(assignedDate ? { assignedDate } : {}) },
+      orderBy: [{ assignedDate: 'desc' }, { createdAt: 'asc' }],
+    });
+    return rows.map((r) => this.mapVocabWord(r));
+  }
+
+  public async getVocabWordById(
+    userId: string,
+    wordId: string,
+  ): Promise<UserVocabWordRecord | null> {
+    const row = await this.prisma.userVocabWord.findFirst({
+      where: { id: wordId, userId },
+    });
+    return row ? this.mapVocabWord(row) : null;
+  }
+
+  public async upsertVocabWord(input: UpsertVocabWordInput): Promise<UserVocabWordRecord> {
+    const normWord = input.word.trim().toLowerCase();
+    const row = await this.prisma.userVocabWord.upsert({
+      where: { userId_word: { userId: input.userId, word: normWord } },
+      create: {
+        userId: input.userId,
+        assignedDate: input.assignedDate,
+        word: normWord,
+        ipa: input.ipa ?? '',
+        partOfSpeech: input.partOfSpeech ?? 'noun',
+        cefrLevel: input.cefrLevel ?? 'B1',
+        topic: input.topic ?? 'general',
+        meaningLocalized: input.meaningLocalized,
+        examplesJson: (input.examplesJson ?? []) as unknown as Prisma.InputJsonValue,
+        status: input.status ?? 'new',
+        usageCountInChat: input.usageCountInChat ?? 0,
+        targetUseCount: input.targetUseCount ?? 3,
+        easeFactor: input.easeFactor ?? 2.5,
+        intervalDays: input.intervalDays ?? 1,
+        lastUsedAt: input.lastUsedAt ? new Date(input.lastUsedAt) : null,
+      },
+      update: {
+        assignedDate: input.assignedDate,
+        ipa: input.ipa ?? undefined,
+        partOfSpeech: input.partOfSpeech ?? undefined,
+        cefrLevel: input.cefrLevel ?? undefined,
+        topic: input.topic ?? undefined,
+        meaningLocalized: input.meaningLocalized,
+        examplesJson:
+          input.examplesJson !== undefined
+            ? (input.examplesJson as unknown as Prisma.InputJsonValue)
+            : undefined,
+        status: input.status ?? undefined,
+        usageCountInChat: input.usageCountInChat ?? undefined,
+        easeFactor: input.easeFactor ?? undefined,
+        intervalDays: input.intervalDays ?? undefined,
+        lastUsedAt: input.lastUsedAt ? new Date(input.lastUsedAt) : undefined,
+      },
+    });
+    return this.mapVocabWord(row);
+  }
+
+  public async incrementVocabUsageInChat(
+    userId: string,
+    wordIds: string[],
+  ): Promise<UserVocabWordRecord[]> {
+    const updated: UserVocabWordRecord[] = [];
+    for (const id of wordIds) {
+      const existing = await this.prisma.userVocabWord.findFirst({ where: { id, userId } });
+      if (!existing) continue;
+      const nextCount = existing.usageCountInChat + 1;
+      const nextStatus =
+        nextCount >= existing.targetUseCount
+          ? 'mastered'
+          : existing.status === 'new'
+            ? 'learning'
+            : existing.status;
+      const row = await this.prisma.userVocabWord.update({
+        where: { id: existing.id },
+        data: {
+          usageCountInChat: nextCount,
+          status: nextStatus,
+          lastUsedAt: new Date(),
+        },
+      });
+      updated.push(this.mapVocabWord(row));
+    }
+    return updated;
+  }
+
+  public async getLearnerMemoryProfile(userId: string): Promise<UserMemoryProfileRecord | null> {
+    const row = await this.prisma.userMemoryProfile.findUnique({ where: { userId } });
+    return row ? this.mapMemoryProfile(row) : null;
+  }
+
+  public async upsertLearnerMemoryProfile(
+    input: UpsertMemoryProfileInput,
+  ): Promise<UserMemoryProfileRecord> {
+    const now = input.lastAnalyzedAt ? new Date(input.lastAnalyzedAt) : new Date();
+    const row = await this.prisma.userMemoryProfile.upsert({
+      where: { userId: input.userId },
+      create: {
+        userId: input.userId,
+        personaSummary: input.personaSummary,
+        knownFactsJson: input.knownFacts as unknown as Prisma.InputJsonValue,
+        strengthsJson: input.strengths as unknown as Prisma.InputJsonValue,
+        weaknessesJson: input.weaknesses as unknown as Prisma.InputJsonValue,
+        recurringInterestsJson: input.recurringInterests as unknown as Prisma.InputJsonValue,
+        recommendedFocusJson: input.recommendedFocus as unknown as Prisma.InputJsonValue,
+        coachDirective: input.coachDirective,
+        summaryLocalized: input.summaryLocalized,
+        analyzedTurnsCount: input.analyzedTurnsCount,
+        lastAnalyzedAt: now,
+      },
+      update: {
+        personaSummary: input.personaSummary,
+        knownFactsJson: input.knownFacts as unknown as Prisma.InputJsonValue,
+        strengthsJson: input.strengths as unknown as Prisma.InputJsonValue,
+        weaknessesJson: input.weaknesses as unknown as Prisma.InputJsonValue,
+        recurringInterestsJson: input.recurringInterests as unknown as Prisma.InputJsonValue,
+        recommendedFocusJson: input.recommendedFocus as unknown as Prisma.InputJsonValue,
+        coachDirective: input.coachDirective,
+        summaryLocalized: input.summaryLocalized,
+        analyzedTurnsCount: input.analyzedTurnsCount,
+        lastAnalyzedAt: now,
+      },
+    });
+    return this.mapMemoryProfile(row);
+  }
 }
 
 /**
@@ -702,6 +996,8 @@ export class InMemoryTiloraStore implements TiloraStore {
   protected readonly phonemeStats = new Map<string, PhonemeStatRecord[]>();
   protected readonly sessions: Array<ConversationSessionInput & { id: string }> = [];
   protected readonly chatThreads = new Map<string, ChatThreadRecord>();
+  protected readonly vocabWords = new Map<string, UserVocabWordRecord>();
+  protected readonly memoryProfiles = new Map<string, UserMemoryProfileRecord>();
   protected readonly waitlist = new Map<
     string,
     { id: string; desiredPlan: string; note?: string }
@@ -1074,6 +1370,139 @@ export class InMemoryTiloraStore implements TiloraStore {
   public async getWaitlistCount(): Promise<number> {
     return this.waitlist.size;
   }
+
+  public async listVocabWords(
+    userId: string,
+    assignedDate?: string,
+  ): Promise<UserVocabWordRecord[]> {
+    return Array.from(this.vocabWords.values())
+      .filter((w) => w.userId === userId && (!assignedDate || w.assignedDate === assignedDate))
+      .sort((a, b) => {
+        if (a.assignedDate !== b.assignedDate) return b.assignedDate.localeCompare(a.assignedDate);
+        return a.createdAt.localeCompare(b.createdAt);
+      });
+  }
+
+  public async getVocabWordById(
+    userId: string,
+    wordId: string,
+  ): Promise<UserVocabWordRecord | null> {
+    const found = this.vocabWords.get(wordId);
+    if (!found || found.userId !== userId) return null;
+    return found;
+  }
+
+  public async upsertVocabWord(input: UpsertVocabWordInput): Promise<UserVocabWordRecord> {
+    const now = new Date().toISOString();
+    const normWord = input.word.trim().toLowerCase();
+    const existing = Array.from(this.vocabWords.values()).find(
+      (w) => w.userId === input.userId && w.word === normWord,
+    );
+
+    if (existing) {
+      const updated: UserVocabWordRecord = {
+        ...existing,
+        assignedDate: input.assignedDate || existing.assignedDate,
+        ipa: input.ipa ?? existing.ipa,
+        partOfSpeech: input.partOfSpeech ?? existing.partOfSpeech,
+        cefrLevel: input.cefrLevel ?? existing.cefrLevel,
+        topic: input.topic ?? existing.topic,
+        meaningLocalized: input.meaningLocalized || existing.meaningLocalized,
+        examplesJson: input.examplesJson ?? existing.examplesJson,
+        status: input.status ?? existing.status,
+        usageCountInChat: input.usageCountInChat ?? existing.usageCountInChat,
+        targetUseCount: input.targetUseCount ?? existing.targetUseCount,
+        easeFactor: input.easeFactor ?? existing.easeFactor,
+        intervalDays: input.intervalDays ?? existing.intervalDays,
+        lastUsedAt: input.lastUsedAt !== undefined ? input.lastUsedAt : existing.lastUsedAt,
+        updatedAt: now,
+      };
+      this.vocabWords.set(updated.id, updated);
+      this.onMutated();
+      return updated;
+    }
+
+    const created: UserVocabWordRecord = {
+      id: input.id ?? `voc_${randomUUID().slice(0, 12)}`,
+      userId: input.userId,
+      assignedDate: input.assignedDate,
+      word: normWord,
+      ipa: input.ipa ?? '',
+      partOfSpeech: input.partOfSpeech ?? 'noun',
+      cefrLevel: input.cefrLevel ?? 'B1',
+      topic: input.topic ?? 'general',
+      meaningLocalized: input.meaningLocalized,
+      examplesJson: input.examplesJson ?? [],
+      status: input.status ?? 'new',
+      usageCountInChat: input.usageCountInChat ?? 0,
+      targetUseCount: input.targetUseCount ?? 3,
+      easeFactor: input.easeFactor ?? 2.5,
+      intervalDays: input.intervalDays ?? 1,
+      lastUsedAt: input.lastUsedAt ?? null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.vocabWords.set(created.id, created);
+    this.onMutated();
+    return created;
+  }
+
+  public async incrementVocabUsageInChat(
+    userId: string,
+    wordIds: string[],
+  ): Promise<UserVocabWordRecord[]> {
+    const now = new Date().toISOString();
+    const out: UserVocabWordRecord[] = [];
+    for (const id of wordIds) {
+      const existing = this.vocabWords.get(id);
+      if (!existing || existing.userId !== userId) continue;
+      const nextCount = existing.usageCountInChat + 1;
+      const nextStatus: UserVocabWordRecord['status'] =
+        nextCount >= existing.targetUseCount
+          ? 'mastered'
+          : existing.status === 'new'
+            ? 'learning'
+            : existing.status;
+      const updated: UserVocabWordRecord = {
+        ...existing,
+        usageCountInChat: nextCount,
+        status: nextStatus,
+        lastUsedAt: now,
+        updatedAt: now,
+      };
+      this.vocabWords.set(id, updated);
+      out.push(updated);
+    }
+    if (out.length > 0) this.onMutated();
+    return out;
+  }
+
+  public async getLearnerMemoryProfile(userId: string): Promise<UserMemoryProfileRecord | null> {
+    return this.memoryProfiles.get(userId) ?? null;
+  }
+
+  public async upsertLearnerMemoryProfile(
+    input: UpsertMemoryProfileInput,
+  ): Promise<UserMemoryProfileRecord> {
+    const now = new Date().toISOString();
+    const record: UserMemoryProfileRecord = {
+      userId: input.userId,
+      personaSummary: input.personaSummary,
+      knownFacts: input.knownFacts,
+      strengths: input.strengths,
+      weaknesses: input.weaknesses,
+      recurringInterests: input.recurringInterests,
+      recommendedFocus: input.recommendedFocus,
+      coachDirective: input.coachDirective,
+      summaryLocalized: input.summaryLocalized,
+      analyzedTurnsCount: input.analyzedTurnsCount,
+      lastAnalyzedAt: input.lastAnalyzedAt ?? now,
+      updatedAt: now,
+    };
+    this.memoryProfiles.set(input.userId, record);
+    this.onMutated();
+    return record;
+  }
 }
 
 interface PersistedSnapshot {
@@ -1083,6 +1512,8 @@ interface PersistedSnapshot {
   quotas: Array<[string, { accentTestsUsed: number; voiceSecUsed: number }]>;
   phonemeStats: Array<[string, PhonemeStatRecord[]]>;
   chatThreads: ChatThreadRecord[];
+  vocabWords?: UserVocabWordRecord[];
+  memoryProfiles?: UserMemoryProfileRecord[];
   waitlist: Array<[string, { id: string; desiredPlan: string; note?: string }]>;
 }
 
@@ -1138,6 +1569,12 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
       for (const thread of data.chatThreads ?? []) {
         this.chatThreads.set(thread.id, thread);
       }
+      for (const w of data.vocabWords ?? []) {
+        this.vocabWords.set(w.id, w);
+      }
+      for (const m of data.memoryProfiles ?? []) {
+        this.memoryProfiles.set(m.userId, m);
+      }
       for (const [uid, wl] of data.waitlist ?? []) {
         this.waitlist.set(uid, wl);
       }
@@ -1158,6 +1595,8 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
       quotas: Array.from(this.quotas.entries()),
       phonemeStats: Array.from(this.phonemeStats.entries()),
       chatThreads: Array.from(this.chatThreads.values()),
+      vocabWords: Array.from(this.vocabWords.values()),
+      memoryProfiles: Array.from(this.memoryProfiles.values()),
       waitlist: Array.from(this.waitlist.entries()),
     };
 

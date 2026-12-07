@@ -47,10 +47,11 @@
 ---
 
 ## 4. Kataloglar va Asosiy Fayllar Xaritasi
-* `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`)
+* `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `UserVocabWord`, `UserMemoryProfile`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`, `202612070003_vocab_and_memory`)
 * `apps/api/src/config/env.ts` — Zod env validatsiyasi va rol bo'yicha bitta Gemini kalit tanlash
 * `apps/api/src/auth/passwordAuth.ts` & `telegramAuth.ts` — `scrypt` parol xeshlash + Telegram `initData` HMAC-SHA256 + 30 kunlik HS256 JWT
-* `apps/api/src/domain/cefrProgress.ts` — Suhbatlar natijasi (`estimated_cefr`, `intelligibility_pct`, `fixed_and_continue`) asosida dinamik CEFR (`A1`..`C2`), ball va XP hisoblash motori
+* `apps/api/src/domain/cefrProgress.ts` & `vocabEngine.ts` — Suhbatlar asosida dinamik CEFR (`A1`..`C2`), kuniga 10 ta so'z va har so'zga 10 tadan gap tuzuvchi + chatda ishlatilishini aniqlovchi dvigatel
+* `apps/api/src/integrations/learnerMemoryAi.ts` — Chatlar, fonetik xatolar va lug'at asosida foydalanuvchi xotirasini (`UserMemoryProfile`, PII-tozalangan) tahlil qilib, keyingi barcha chatlarga uzatuvchi alohida AI agent
 * `apps/api/src/security/piiFilter.ts` — PII tozalovchi va anonim `sessionUuid`
 * `apps/api/src/domain/phonetics.ts` — Top-12 O'zbek L1 fonetik qoidalar (4 tilda) + 15 ta PoC gap
 * `apps/api/src/domain/uzbekAccentCalibration.ts` — 12 juft O'zbek-L1 akustik chalg'ish matritsasi (`UZ_L1_CONFUSION_MATRIX`), real-hayot suhbat kontekstlari, so'z qismi xatosini ko'rsatish (`pinpoint_fixes`), yangi variantlar (`alternative_variants`) va maqtovsiz tabiiy mentor prompti
@@ -65,7 +66,7 @@
 * `apps/api/src/integrations/sttRouter.ts`, `ttsRouter.ts`, `r2Cache.ts` — STT/TTS fallback (RAM kesh, `gemini-3.8-flash-lite-tts` <-> `gemini-3.8-flash-tts`, `401/403` cooldown) va Cloudflare R2 kesh
 * `apps/api/src/services/quotaGuard.ts`, `accountService.ts` & `b2bTeachers.ts` — Toshkent (`UTC+5`) kunlik kvota guard, akkaunt/profil/CEFR progression va seed PRO akkaunt (`samandar_pro`) hamda B2B CSV/Excel eksport
 * `apps/api/src/store/tiloraStore.ts` — `PrismaTiloraStore`, `InMemoryTiloraStore` va zero-DB dev uchun diskka matnli chat/profil saqlovchi `FileBackedTiloraStore`
-* `apps/api/src/server.ts` & `index.ts` — Fastify REST API serveri (`/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/account/me`, `/api/v1/account/profile`, `/api/v1/coach/conversations`, `/api/v1/coach/live-voice-turn`, `/api/v1/chat/voice-turn`, `/api/v1/bot/webhook`, `/api/v1/b2b/export.csv`)
+* `apps/api/src/server.ts` & `index.ts` — Fastify REST API serveri (`/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/account/me`, `/api/v1/account/profile`, `/api/v1/coach/conversations`, `/api/v1/vocab/daily`, `/api/v1/vocab/words/:id/examples`, `/api/v1/memory/profile`, `/api/v1/memory/analyze`, `/api/v1/coach/live-voice-turn`, `/api/v1/chat/voice-turn`, `/api/v1/bot/webhook`, `/api/v1/b2b/export.csv`)
 * `apps/api/src/poc/stressTest50.ts` — 50 parallel sessiyali `429` stress-testi
 * `apps/kokoro-tts/` — Self-hosted ONNX + Edge Neural (`uz-UZ-MadinaNeural`, `en-US-AriaNeural`, `en-GB-SoniaNeural`, `ru-RU-SvetlanaNeural`) ayol AI TTS servisi (`npm run dev:tts`, `:8001`)
 * `apps/voice-gateway/` — Go WebSocket RAM-only audio shlyuzi va Redis kvota guard
@@ -109,4 +110,10 @@ cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
   * API Endpointlar: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/account/me`, `PATCH /api/v1/account/profile` (avatar rasm yuklash), `GET/POST/DELETE /api/v1/coach/conversations`, hamda suhbatlardan `cefrProgress.ts` orqali dinamik CEFR o'sishi (`userProgress`).
   * `apps/tma-web`: `AccountModal.tsx` (ro'yxatdan o'tish, kirish, 220x220 rasm kesish/almashtirish, CEFR progress bar, Top-12 fonema statistikasi), brauzer yangilanganda ham token va faol chatni tiklab beruvchi `LiveVoiceCoach` + `RoleplayArena` saqlangan suhbatlar paneli (`Saqlangan suhbatlar` & `Davom ettirish`).
   * Tekshiruvlar: API `31/31`, TMA `2/2`, Python training `4/4`, Flutter `4/4` (`flutter analyze` 0 xato), `stress:50` `50/50` (`0 MB` disk), `py_compile` muvaffaqiyatli.
+* **[Yakunlandi] 8-Bosqich (Kunlik 10 ta Yangi So'z & 10 ta Gap, Chat-Lug'at Halqasi va Alohida Shaxsiy AI Xotira Tahlilchisi):**
+  * Backend & DB: `UserVocabWord` va `UserMemoryProfile` jadvallari/store metodlari qo'shildi (`202612070003_vocab_and_memory` hamda `FileBackedTiloraStore`).
+  * `vocabEngine.ts`: Foydalanuvchining joriy `cefrLevel` darajasi va `learningGoal`/mavzusiga qarab kuniga **10 ta yangi so'z** yaratadi (`GET /api/v1/vocab/daily`, `POST /api/v1/vocab/daily/generate`), har bir so'zni ochganda unga mos **10 ta gap** (`POST /api/v1/vocab/words/:id/examples`) tuzib saqlaydi, hamda suhbatlarda shu so'zlar ishlatilganini aniqlab (`usageCountInChat` + `+6 XP`) chatda qo'llashni rag'batlantiradi.
+  * `learnerMemoryAi.ts`: PII-tozalangan alohida AI agent barcha chatlar, fonetik xatolar va lug'atni tahlil qilib `UserMemoryProfile` (`personaSummary`, `knownFacts`, `strengths`, `weaknesses`, `recommendedFocus`, `coachDirective`) ni saqlaydi va yangi/davom etayotgan har bir chatga (`liveVoiceCoach` + `Roleplay`) avtomatik uzatadi (`GET /api/v1/memory/profile`, `POST /api/v1/memory/analyze`).
+  * `apps/tma-web`: 5-tabli navigatsiyaga `VocabularyLab.tsx` (`So'zlar` — 10 so'z, 10 ta gap, "Ovozli AI da mashq"), `LiveVoiceCoach.tsx` ichida AI Xotira + nishon so'zlar paneli va `AccountModal.tsx` ichida shaxsiy AI tahlil kartasi ulandi.
+  * Tekshiruvlar: API `33/33`, TMA `2/2`, `stress:50` `50/50` (`0 MB` disk audio).
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

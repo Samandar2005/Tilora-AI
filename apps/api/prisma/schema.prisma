@@ -62,10 +62,55 @@ model User {
 
   sessions        ConversationSession[]
   chatThreads     ChatThread[]
+  vocabWords      UserVocabWord[]
+  memoryProfile   UserMemoryProfile?
   phonemeStats    PhonemeStat[]
   subscriptions   Subscription[]
   dailyQuotas     DailyQuota[]
   waitlistEntries WaitlistEntry[]
+}
+
+model UserVocabWord {
+  id               String    @id @default(cuid())
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedDate     String    // "2026-12-07" (Toshkent UTC+5)
+  word             String
+  ipa              String    @default("")
+  partOfSpeech     String    @default("noun")
+  cefrLevel        String    @default("B1")
+  topic            String    @default("general")
+  meaningLocalized String
+  examplesJson     Json      @default("[]") // Array<{ english, localized }> (up to 10 sentences)
+  status           String    @default("new") // new | learning | mastered
+  usageCountInChat Int       @default(0)
+  targetUseCount   Int       @default(3)
+  easeFactor       Float     @default(2.5)
+  intervalDays     Int       @default(1)
+  lastUsedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@unique([userId, word])
+  @@index([userId, assignedDate])
+}
+
+model UserMemoryProfile {
+  id                     String    @id @default(cuid())
+  userId                 String    @unique
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  personaSummary         String    @default("")
+  knownFactsJson         Json      @default("[]")
+  strengthsJson          Json      @default("[]")
+  weaknessesJson         Json      @default("[]")
+  recurringInterestsJson Json      @default("[]")
+  recommendedFocusJson   Json      @default("[]")
+  coachDirective         String    @default("")
+  summaryLocalized       String    @default("")
+  analyzedTurnsCount     Int       @default(0)
+  lastAnalyzedAt         DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 }
 
 model ChatThread {

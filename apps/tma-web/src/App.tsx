@@ -7,10 +7,13 @@ import { PhoneticsLibrary } from './components/PhoneticsLibrary.tsx';
 import { ProWaitlistModal } from './components/ProWaitlistModal.tsx';
 import { RoleplayArena } from './components/RoleplayArena.tsx';
 import { ViralStoryCard } from './components/ViralStoryCard.tsx';
+import { VocabularyLab } from './components/VocabularyLab.tsx';
 import { LANG_LABELS, TRANSLATIONS } from './i18n/translations.ts';
 import {
   authenticateDevAccount,
   authenticateSession,
+  fetchDailyVocab,
+  fetchLearnerMemory,
   fetchPhoneticsAndRules,
   fetchScenarios,
 } from './lib/apiClient.ts';
@@ -18,7 +21,9 @@ import type {
   AccentAnalysisResult,
   AccentTarget,
   DailyQuota,
+  DailyVocabPayload,
   DiagnosticSentence,
+  LearnerMemoryProfile,
   PhonemeStat,
   PhoneticRule,
   ScenarioItem,
@@ -27,7 +32,7 @@ import type {
   UserProgressSnapshot,
 } from './types.ts';
 
-type TabKey = 'live' | 'xray' | 'phonetics' | 'roleplay';
+type TabKey = 'live' | 'vocab' | 'xray' | 'phonetics' | 'roleplay';
 
 export function App() {
   const [uiLang, setUiLang] = useState<UiLang>('uz_latn');
@@ -42,6 +47,11 @@ export function App() {
   const [stats, setStats] = useState<PhonemeStat[]>([]);
   const [sentences, setSentences] = useState<DiagnosticSentence[]>([]);
   const [scenarios, setScenarios] = useState<ScenarioItem[]>([]);
+  const [vocabPayload, setVocabPayload] = useState<DailyVocabPayload | null>(null);
+  const [learnerMemory, setLearnerMemory] = useState<LearnerMemoryProfile | null>(null);
+  const [practicePrompt, setPracticePrompt] = useState<{ sentence: string; word: string } | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [storyResult, setStoryResult] = useState<AccentAnalysisResult | null>(null);
@@ -51,14 +61,18 @@ export function App() {
   const t = TRANSLATIONS[uiLang];
 
   const loadUserCatalogs = async (activeToken: string) => {
-    const [phoneticsData, scenariosData] = await Promise.all([
+    const [phoneticsData, scenariosData, vocabData, memoryData] = await Promise.all([
       fetchPhoneticsAndRules(activeToken),
       fetchScenarios(activeToken),
+      fetchDailyVocab(activeToken).catch(() => null),
+      fetchLearnerMemory(activeToken).catch(() => ({ memory: null })),
     ]);
     setRules(phoneticsData.rules);
     setSentences(phoneticsData.diagnosticSentences);
     setStats(phoneticsData.stats);
     setScenarios(scenariosData);
+    setVocabPayload(vocabData);
+    setLearnerMemory(memoryData.memory);
   };
 
   useEffect(() => {
@@ -76,9 +90,11 @@ export function App() {
         setUiLang(auth.user.uiLang);
         setTargetAccent(auth.user.targetAccent);
 
-        const [phoneticsData, scenariosData] = await Promise.all([
+        const [phoneticsData, scenariosData, vocabData, memoryData] = await Promise.all([
           fetchPhoneticsAndRules(auth.token),
           fetchScenarios(auth.token),
+          fetchDailyVocab(auth.token).catch(() => null),
+          fetchLearnerMemory(auth.token).catch(() => ({ memory: null })),
         ]);
         if (!active) return;
 
@@ -86,6 +102,8 @@ export function App() {
         setSentences(phoneticsData.diagnosticSentences);
         setStats(phoneticsData.stats);
         setScenarios(scenariosData);
+        setVocabPayload(vocabData);
+        setLearnerMemory(memoryData.memory);
       } catch (err) {
         if (active) {
           setBootError(err instanceof Error ? err.message : 'Serverga ulanib bo‘lmadi');
@@ -135,7 +153,20 @@ export function App() {
       void fetchPhoneticsAndRules(token)
         .then((d) => setStats(d.stats))
         .catch(() => undefined);
+      void fetchLearnerMemory(token)
+        .then((res) => setLearnerMemory(res.memory))
+        .catch(() => undefined);
     }
+  };
+
+  const refreshVocabAndMemory = () => {
+    if (!token) return;
+    void fetchDailyVocab(token)
+      .then((d) => setVocabPayload(d))
+      .catch(() => undefined);
+    void fetchLearnerMemory(token)
+      .then((res) => setLearnerMemory(res.memory))
+      .catch(() => undefined);
   };
 
   const handleAuthenticated = async (payload: {
@@ -258,9 +289,30 @@ export function App() {
             targetAccent={targetAccent}
             onChangeAccent={setTargetAccent}
             sentences={sentences}
+            learnerMemory={learnerMemory}
+            targetVocab={vocabPayload?.targetForChat ?? []}
+            practicePrompt={practicePrompt}
+            onClearPracticePrompt={() => setPracticePrompt(null)}
+            onVocabUsedInChat={refreshVocabAndMemory}
+            onOpenAccount={() => setShowAccount(true)}
             onQuotaUpdated={setQuota}
             onProgressUpdated={handleProgressUpdated}
             onOpenWaitlist={() => setShowWaitlist(true)}
+          />
+        )}
+
+        {tab === 'vocab' && user && (
+          <VocabularyLab
+            token={token}
+            user={user}
+            uiLang={uiLang}
+            targetAccent={targetAccent}
+            vocab={vocabPayload}
+            onVocabUpdated={setVocabPayload}
+            onPracticeSentenceInChat={(sentence, word) => {
+              setPracticePrompt({ sentence, word });
+              setTab('live');
+            }}
           />
         )}
 
@@ -305,13 +357,20 @@ export function App() {
         )}
       </main>
 
-      <nav className="bottom-nav bottom-nav-4" aria-label="Primary navigation">
+      <nav className="bottom-nav bottom-nav-5" aria-label="Primary navigation">
         <button
           type="button"
           className={tab === 'live' ? 'nav-btn active' : 'nav-btn'}
           onClick={() => setTab('live')}
         >
           {t.navLiveCoach}
+        </button>
+        <button
+          type="button"
+          className={tab === 'vocab' ? 'nav-btn active' : 'nav-btn'}
+          onClick={() => setTab('vocab')}
+        >
+          {t.navVocab}
         </button>
         <button
           type="button"
@@ -361,6 +420,7 @@ export function App() {
           targetAccent={targetAccent}
           rules={rules}
           stats={stats}
+          memory={learnerMemory}
           authMode={authMode}
           onClose={() => setShowAccount(false)}
           onAuthenticated={(payload) => void handleAuthenticated(payload)}
@@ -369,6 +429,7 @@ export function App() {
             setQuota(updatedQuota);
             setTargetAccent(updatedUser.targetAccent);
           }}
+          onMemoryUpdated={setLearnerMemory}
         />
       )}
     </div>

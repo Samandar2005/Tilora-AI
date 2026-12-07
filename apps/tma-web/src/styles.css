@@ -722,6 +722,17 @@ button:disabled {
   grid-template-columns: repeat(4, 1fr);
 }
 
+.bottom-nav-5 {
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
+}
+
+.bottom-nav-5 .nav-btn {
+  font-size: 11px;
+  padding: 9px 3px;
+}
+
 .prompt-picker select {
   width: 100%;
   margin-top: 12px;
@@ -1594,4 +1605,293 @@ button:disabled {
 .pro-seed-meta span {
   font-size: 11px;
   color: var(--muted);
+}
+
+
+/* Connected AI Memory & Vocabulary Loop Inside Live Voice Coach */
+.memory-strip-btn {
+  margin-top: 8px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid #C8DCE8;
+  background: #F1F7FC;
+  color: var(--indigo);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 11px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.target-vocab-strip {
+  margin-top: 8px;
+  background: #F4F9F9;
+  border: 1px solid #CCE5E5;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.target-vocab-lbl {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--teal);
+  margin-bottom: 5px;
+}
+
+.target-vocab-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.vocab-chip {
+  border: 1px solid var(--border);
+  background: var(--white);
+  color: var(--indigo);
+  border-radius: 99px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.vocab-chip.used {
+  background: #E2F7EC;
+  border-color: #7AD9A8;
+  color: #0B6E43;
+}
+
+.vocab-used-banner {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #EEF8F7;
+  border: 1px solid var(--teal);
+  color: var(--teal);
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+}
+
+/* Vocabulary Lab Tab */
+.vocab-topic-row {
+  margin-top: 10px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.vocab-topic-row .context-input {
+  margin-top: 0;
+  flex: 1;
+}
+
+.vocab-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vocab-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.vocab-word-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.vocab-word-text {
+  font-size: 17px;
+  color: var(--indigo);
+}
+
+.vocab-ipa {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.vocab-meaning {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.vocab-badges {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.vocab-status-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+.vocab-status-pill.status-new {
+  background: #EDF3FA;
+  color: var(--indigo);
+}
+
+.vocab-status-pill.status-learning {
+  background: #FFF7E0;
+  color: #9A5B00;
+}
+
+.vocab-status-pill.status-mastered {
+  background: #E2F7EC;
+  color: #0B6E43;
+}
+
+.vocab-meta-bar {
+  margin-top: 8px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.vocab-chat-count {
+  color: var(--teal);
+  font-weight: 700;
+}
+
+.vocab-actions {
+  margin-top: 10px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vocab-sentences-box {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.vocab-sentences-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vocab-sentence-item {
+  background: #F6F9FD;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 10px;
+}
+
+.vocab-sentence-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.vocab-idx {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--teal);
+}
+
+.vocab-en {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.vocab-tr {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.btn-practice-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--teal);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* AI Memory Card inside Account Modal */
+.memory-card {
+  background: #F3F8FC;
+  border: 1px solid #C8DCE8;
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.memory-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--indigo);
+  font-size: 13px;
+}
+
+.memory-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.memory-summary-text {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--ink);
+  line-height: 1.4;
+}
+
+.memory-group-lbl {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.memory-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.memory-tag {
+  background: var(--white);
+  border: 1px solid var(--border);
+  color: var(--indigo);
+  padding: 3px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.memory-tag.warn {
+  background: #FFF9EE;
+  border-color: #F3E1BE;
+  color: #9A5B00;
+}
+
+.memory-focus-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: var(--ink);
 }

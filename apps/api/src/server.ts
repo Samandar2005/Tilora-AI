@@ -23,6 +23,16 @@ import {
 import { analyzeAccent, type AccentAnalysisResult } from './integrations/accentAnalyzer.js';
 import { isAzureF0Configured } from './integrations/azureF0.js';
 import {
+  detectLearnedWordsUsedInText,
+  generateDailyVocabularyBatch,
+  generateTenSentencesForWord,
+  selectActiveTargetVocabForChat,
+} from './domain/vocabEngine.js';
+import {
+  analyzeAndUpdateLearnerMemory,
+  triggerBackgroundMemoryAnalysis,
+} from './integrations/learnerMemoryAi.js';
+import {
   runDualVoiceCoachTurn,
   synthesizeLocalizedCoachVoice,
   type DualVoiceTurnResult,
@@ -40,8 +50,12 @@ import {
   serializePublicUser,
 } from './services/accountService.js';
 import { buildB2BStudentsCsv, type StudentSpeakingRow } from './services/b2bTeachers.js';
-import { QuotaExceededError, type QuotaGuard } from './services/quotaGuard.js';
-import type { TiloraStore } from './store/tiloraStore.js';
+import {
+  getTashkentDateKey,
+  QuotaExceededError,
+  type QuotaGuard,
+} from './services/quotaGuard.js';
+import type { TiloraStore, UserVocabWordRecord } from './store/tiloraStore.js';
 import { saveOptInTrainingSample } from './training/datasetCollector.js';
 
 export interface ServerDeps {
@@ -53,6 +67,7 @@ export interface ServerDeps {
   transcribeFn?: typeof transcribeWithFallback;
   synthesizeFn?: typeof synthesizeWithFallback;
   generateLlmFn?: typeof generateWithFallback;
+  analyzeMemoryFn?: typeof analyzeAndUpdateLearnerMemory;
 }
 
 declare module 'fastify' {
@@ -173,6 +188,63 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   const sttFn = deps.transcribeFn ?? transcribeWithFallback;
   const ttsFn = deps.synthesizeFn ?? synthesizeWithFallback;
   const llmFn = deps.generateLlmFn ?? generateWithFallback;
+  const memoryFn = deps.analyzeMemoryFn ?? analyzeAndUpdateLearnerMemory;
+
+  const scheduleMemoryRefresh = (userId: string) => {
+    if (deps.analyzeMemoryFn) {
+      void deps.analyzeMemoryFn(deps.store, userId).catch(() => null);
+      return;
+    }
+    if (process.env.VITEST !== 'true') {
+      triggerBackgroundMemoryAnalysis(deps.store, userId);
+    }
+  };
+
+  const loadChatPersonalization = async (userId: string) => {
+    const [memory, allWords] = await Promise.all([
+      deps.store.getLearnerMemoryProfile(userId),
+      deps.store.listVocabWords(userId),
+    ]);
+    const targetVocab = selectActiveTargetVocabForChat(allWords, 5);
+    return { memory, allWords, targetVocab };
+  };
+
+  const recordChatVocabUsage = async (
+    userId: string,
+    spokenText: string,
+    allWords: UserVocabWordRecord[],
+  ) => {
+    const matched = detectLearnedWordsUsedInText(spokenText, allWords);
+    const updated =
+      matched.length > 0
+        ? await deps.store.incrementVocabUsageInChat(
+            userId,
+            matched.map((w) => w.id),
+          )
+        : [];
+    scheduleMemoryRefresh(userId);
+    return updated;
+  };
+
+  const buildDailyVocabPayload = async (userId: string) => {
+    const todayKey = getTashkentDateKey();
+    const allWords = await deps.store.listVocabWords(userId);
+    const todayWords = allWords.filter((w) => w.assignedDate === todayKey);
+    const targetForChat = selectActiveTargetVocabForChat(allWords, 5);
+    return {
+      dateKey: todayKey,
+      todayWords,
+      allWords: allWords.slice(0, 60),
+      targetForChat,
+      stats: {
+        todayCount: todayWords.length,
+        dailyTarget: 10,
+        learnedCount: allWords.filter((w) => w.status === 'learning' || w.status === 'mastered').length,
+        masteredCount: allWords.filter((w) => w.status === 'mastered').length,
+        totalChatReuses: allWords.reduce((sum, w) => sum + w.usageCountInChat, 0),
+      },
+    };
+  };
 
   const requireAuth = async (req: FastifyRequest): Promise<TiloraTokenClaims> => {
     const token = extractBearer(req);
@@ -590,6 +662,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const targetAccent = body.targetAccent ?? user?.targetAccent ?? 'US';
     const uiLang = body.uiLang ?? user?.uiLang ?? claims.uiLang;
     const sessionUuid = createAnonymousSessionUuid();
+    const { memory, allWords, targetVocab } = await loadChatPersonalization(claims.sub);
 
     const isExam = scenario.mode === 'IELTS' || scenario.mode === 'DTM_CEFR';
     const promptPair = isExam
@@ -605,6 +678,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           scenarioTitle: scenario.titleJson.en ?? scenario.slug,
           scenarioTasks: scenario.missionTasks,
           userUtterance: body.userUtterance,
+          learnerMemorySummary: memory?.personaSummary,
+          targetVocabWords: targetVocab.map((w) => w.word),
         });
 
     const routingDecision = selectProAudioTier({
@@ -630,11 +705,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       feedbackJson: llmRes.data,
     });
 
+    const usedWords = await recordChatVocabUsage(claims.sub, body.userUtterance, allWords);
     const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
       estimatedCefr: scenario.cefrTarget,
       intelligibilityPct: 76,
       activeSpeechSec: body.activeSpeechSec,
       turnStatus: 'continue_chat',
+      vocabBonusCount: usedWords.length,
     });
 
     return {
@@ -644,6 +721,11 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       responseRaw: llmRes.data,
       quota,
       userProgress,
+      usedLearnedWords: usedWords.map((w) => ({
+        id: w.id,
+        word: w.word,
+        usageCountInChat: w.usageCountInChat,
+      })),
     };
   });
 
@@ -727,6 +809,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       audioBuffer.fill(0);
     }
 
+    const { memory, allWords, targetVocab } = await loadChatPersonalization(claims.sub);
     const isExam = scenario.mode === 'IELTS' || scenario.mode === 'DTM_CEFR';
     const promptPair = isExam
       ? buildExamExaminerPrompt({
@@ -741,6 +824,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           scenarioTitle: scenario.titleJson.en ?? scenario.slug,
           scenarioTasks: scenario.missionTasks,
           userUtterance: transcript || 'Hello!',
+          learnerMemorySummary: memory?.personaSummary,
+          targetVocabWords: targetVocab.map((w) => w.word),
         });
 
     const llmRes = await llmFn(promptPair.userPrompt, 'en_roleplay', {
@@ -759,11 +844,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       feedbackJson: { transcript, reply: llmRes.data },
     });
 
+    const usedWords = await recordChatVocabUsage(claims.sub, transcript, allWords);
     const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
       estimatedCefr: scenario.cefrTarget,
       intelligibilityPct: transcript ? 78 : 70,
       activeSpeechSec,
       turnStatus: 'continue_chat',
+      vocabBonusCount: usedWords.length,
     });
 
     return {
@@ -774,6 +861,11 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       responseRaw: llmRes.data,
       quota,
       userProgress,
+      usedLearnedWords: usedWords.map((w) => ({
+        id: w.id,
+        word: w.word,
+        usageCountInChat: w.usageCountInChat,
+      })),
     };
   });
 
@@ -900,6 +992,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       throw e;
     }
 
+    const { memory, allWords, targetVocab } = await loadChatPersonalization(claims.sub);
     const sessionUuid = createAnonymousSessionUuid();
     let result: DualVoiceTurnResult;
     try {
@@ -910,6 +1003,18 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         conversationContext: conversationContext || undefined,
         repairTarget: repairTarget || undefined,
         history,
+        learnerMemory: memory
+          ? {
+              personaSummary: memory.personaSummary,
+              knownFacts: memory.knownFacts,
+              weaknesses: memory.weaknesses,
+              coachDirective: memory.coachDirective,
+            }
+          : null,
+        targetVocab: targetVocab.map((w) => ({
+          word: w.word,
+          meaningLocalized: w.meaningLocalized,
+        })),
         targetAccent,
         uiLang,
         skipTts,
@@ -963,11 +1068,18 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       feedbackJson: result.analysis,
     });
 
+    const usedWords = await recordChatVocabUsage(
+      claims.sub,
+      `${result.analysis.heard_transcript} ${result.analysis.intended_english}`,
+      allWords,
+    );
+
     const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
       estimatedCefr: result.analysis.estimated_cefr,
       intelligibilityPct: result.analysis.intelligibility_pct,
       activeSpeechSec,
       turnStatus: result.analysis.turn_status,
+      vocabBonusCount: usedWords.length,
     });
 
     const savedThread = await appendLiveCoachTurnToThread(deps.store, {
@@ -983,6 +1095,18 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       ...result,
       quota,
       userProgress,
+      usedLearnedWords: usedWords.map((w) => ({
+        id: w.id,
+        word: w.word,
+        usageCountInChat: w.usageCountInChat,
+      })),
+      targetVocabWords: targetVocab.map((w) => ({
+        id: w.id,
+        word: w.word,
+        meaningLocalized: w.meaningLocalized,
+        usageCountInChat: w.usageCountInChat,
+      })),
+      memorySummary: memory?.personaSummary ?? '',
       thread: {
         id: savedThread.id,
         title: savedThread.title,
@@ -1196,6 +1320,184 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     reply.header('Content-Type', 'text/csv; charset=utf-8');
     reply.header('Content-Disposition', 'attachment; filename="tilora-b2b-report.csv"');
     return csv;
+  });
+
+  // 12) Daily Personalized Vocabulary (~10 words/day) + 10 Context Sentences + Chat Loop
+  app.get('/api/v1/vocab/daily', async (req) => {
+    const claims = await requireAuth(req);
+    const user = await deps.store.getUserById(claims.sub);
+    const query = z
+      .object({
+        topic: z.string().max(80).optional(),
+      })
+      .parse(req.query ?? {});
+
+    const todayKey = getTashkentDateKey();
+    const existing = await deps.store.listVocabWords(claims.sub);
+    const todayWords = existing.filter((w) => w.assignedDate === todayKey);
+
+    if (todayWords.length === 0 && user) {
+      const memory = await deps.store.getLearnerMemoryProfile(claims.sub);
+      const generated = await generateDailyVocabularyBatch({
+        cefrLevel: user.cefrLevel,
+        learningGoal: user.learningGoal,
+        customTopic: query.topic,
+        uiLang: user.uiLang,
+        existingWords: existing.map((w) => w.word),
+        memoryProfile: memory,
+        count: 10,
+        generateFn: llmFn,
+      });
+      for (const item of generated) {
+        await deps.store.upsertVocabWord({
+          userId: claims.sub,
+          assignedDate: todayKey,
+          word: item.word,
+          ipa: item.ipa,
+          partOfSpeech: item.partOfSpeech,
+          cefrLevel: item.cefrLevel,
+          topic: item.topic,
+          meaningLocalized: item.meaningLocalized,
+        });
+      }
+      scheduleMemoryRefresh(claims.sub);
+    }
+
+    return buildDailyVocabPayload(claims.sub);
+  });
+
+  app.post('/api/v1/vocab/daily/generate', async (req, reply) => {
+    const claims = await requireAuth(req);
+    const user = await deps.store.getUserById(claims.sub);
+    if (!user) {
+      return reply.status(404).send({ error: 'ACCOUNT_NOT_FOUND', message: 'Akkaunt topilmadi.' });
+    }
+    const body = z
+      .object({
+        topic: z.string().max(80).optional(),
+        count: z.coerce.number().int().min(1).max(15).default(10),
+      })
+      .parse(req.body ?? {});
+
+    const todayKey = getTashkentDateKey();
+    const existing = await deps.store.listVocabWords(claims.sub);
+    const memory = await deps.store.getLearnerMemoryProfile(claims.sub);
+
+    const generated = await generateDailyVocabularyBatch({
+      cefrLevel: user.cefrLevel,
+      learningGoal: user.learningGoal,
+      customTopic: body.topic,
+      uiLang: user.uiLang,
+      existingWords: existing.map((w) => w.word),
+      memoryProfile: memory,
+      count: body.count,
+      generateFn: llmFn,
+    });
+
+    for (const item of generated) {
+      await deps.store.upsertVocabWord({
+        userId: claims.sub,
+        assignedDate: todayKey,
+        word: item.word,
+        ipa: item.ipa,
+        partOfSpeech: item.partOfSpeech,
+        cefrLevel: item.cefrLevel,
+        topic: item.topic,
+        meaningLocalized: item.meaningLocalized,
+      });
+    }
+
+    scheduleMemoryRefresh(claims.sub);
+    return buildDailyVocabPayload(claims.sub);
+  });
+
+  app.post('/api/v1/vocab/words/:id/examples', async (req, reply) => {
+    const claims = await requireAuth(req);
+    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
+    const word = await deps.store.getVocabWordById(claims.sub, id);
+    if (!word) {
+      return reply.status(404).send({ error: 'WORD_NOT_FOUND', message: 'So‘z topilmadi.' });
+    }
+
+    if (word.examplesJson.length >= 10) {
+      return { word };
+    }
+
+    const user = await deps.store.getUserById(claims.sub);
+    const memory = await deps.store.getLearnerMemoryProfile(claims.sub);
+    const sentences = await generateTenSentencesForWord({
+      word: word.word,
+      partOfSpeech: word.partOfSpeech,
+      meaningLocalized: word.meaningLocalized,
+      cefrLevel: user?.cefrLevel ?? word.cefrLevel,
+      learningGoal: user?.learningGoal ?? word.topic,
+      uiLang: user?.uiLang ?? claims.uiLang,
+      memoryProfile: memory,
+      generateFn: llmFn,
+    });
+
+    const updated = await deps.store.upsertVocabWord({
+      userId: claims.sub,
+      assignedDate: word.assignedDate,
+      word: word.word,
+      ipa: word.ipa,
+      partOfSpeech: word.partOfSpeech,
+      cefrLevel: word.cefrLevel,
+      topic: word.topic,
+      meaningLocalized: word.meaningLocalized,
+      examplesJson: sentences,
+      status: word.status === 'new' ? 'learning' : word.status,
+    });
+    scheduleMemoryRefresh(claims.sub);
+    return { word: updated };
+  });
+
+  app.patch('/api/v1/vocab/words/:id', async (req, reply) => {
+    const claims = await requireAuth(req);
+    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
+    const word = await deps.store.getVocabWordById(claims.sub, id);
+    if (!word) {
+      return reply.status(404).send({ error: 'WORD_NOT_FOUND', message: 'So‘z topilmadi.' });
+    }
+
+    const body = z
+      .object({
+        status: z.enum(['new', 'learning', 'mastered']).optional(),
+        incrementChatUse: z.boolean().optional(),
+      })
+      .parse(req.body ?? {});
+
+    if (body.incrementChatUse) {
+      const [inc] = await deps.store.incrementVocabUsageInChat(claims.sub, [word.id]);
+      scheduleMemoryRefresh(claims.sub);
+      return { word: inc ?? word };
+    }
+
+    const updated = await deps.store.upsertVocabWord({
+      userId: claims.sub,
+      assignedDate: word.assignedDate,
+      word: word.word,
+      meaningLocalized: word.meaningLocalized,
+      status: body.status ?? word.status,
+    });
+    scheduleMemoryRefresh(claims.sub);
+    return { word: updated };
+  });
+
+  // 13) Dedicated Cross-App Learner Memory & Analysis AI Endpoints
+  app.get('/api/v1/memory/profile', async (req) => {
+    const claims = await requireAuth(req);
+    let memory = await deps.store.getLearnerMemoryProfile(claims.sub);
+    if (!memory) {
+      memory = await memoryFn(deps.store, claims.sub, { generateFn: llmFn });
+    }
+    return { memory };
+  });
+
+  app.post('/api/v1/memory/analyze', async (req) => {
+    const claims = await requireAuth(req);
+    const memory = await memoryFn(deps.store, claims.sub, { generateFn: llmFn });
+    return { memory };
   });
 
   return app;

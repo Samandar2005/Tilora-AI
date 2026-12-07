@@ -6,13 +6,16 @@ import type {
   ChatTurnItem,
   ChatTurnResponse,
   DailyQuota,
+  DailyVocabPayload,
   DiagnosticSentence,
+  LearnerMemoryProfile,
   LiveVoiceCoachResponse,
   PhonemeStat,
   PhoneticRule,
   ScenarioItem,
   UiLang,
   UserProfile,
+  UserVocabWord,
   WaitlistResult,
 } from '../types.ts';
 
@@ -480,4 +483,59 @@ export async function joinProWaitlist(params: {
     },
     params.token,
   );
+}
+
+export async function fetchDailyVocab(token: string, topic?: string): Promise<DailyVocabPayload> {
+  const q = topic?.trim() ? `?topic=${encodeURIComponent(topic.trim())}` : '';
+  return apiRequest(`/api/v1/vocab/daily${q}`, { method: 'GET' }, token);
+}
+
+export async function generateMoreDailyVocab(
+  token: string,
+  topic?: string,
+  count = 10,
+): Promise<DailyVocabPayload> {
+  return apiRequest(
+    '/api/v1/vocab/daily/generate',
+    {
+      method: 'POST',
+      body: JSON.stringify({ topic: topic?.trim() || undefined, count }),
+    },
+    token,
+  );
+}
+
+export async function fetchTenWordSentences(
+  token: string,
+  wordId: string,
+): Promise<{ word: UserVocabWord }> {
+  return apiRequest(
+    `/api/v1/vocab/words/${encodeURIComponent(wordId)}/examples`,
+    { method: 'POST', body: JSON.stringify({}) },
+    token,
+  );
+}
+
+export async function updateVocabWordStatus(
+  token: string,
+  wordId: string,
+  status: 'new' | 'learning' | 'mastered',
+): Promise<{ word: UserVocabWord }> {
+  return apiRequest(
+    `/api/v1/vocab/words/${encodeURIComponent(wordId)}`,
+    { method: 'PATCH', body: JSON.stringify({ status }) },
+    token,
+  );
+}
+
+export async function fetchLearnerMemory(
+  token: string,
+): Promise<{ memory: LearnerMemoryProfile | null }> {
+  return apiRequest('/api/v1/memory/profile', { method: 'GET' }, token);
+}
+
+export async function refreshLearnerMemory(
+  token: string,
+): Promise<{ memory: LearnerMemoryProfile | null }> {
+  return apiRequest('/api/v1/memory/analyze', { method: 'POST', body: JSON.stringify({}) }, token);
 }

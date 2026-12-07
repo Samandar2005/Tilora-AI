@@ -111,6 +111,7 @@ export function computeNextUserProgress(
     intelligibilityPct?: number;
     activeSpeechSec?: number;
     turnStatus?: 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
+    vocabBonusCount?: number;
   },
 ): UserProgressSnapshot {
   const prevScore =
@@ -130,6 +131,9 @@ export function computeNextUserProgress(
     samplePerformance += 3.5;
   } else if (turn.turnStatus === 'continue_chat' && intell >= 80) {
     samplePerformance += 1.5;
+  }
+  if (turn.vocabBonusCount && turn.vocabBonusCount > 0) {
+    samplePerformance += Math.min(4, turn.vocabBonusCount * 1.2);
   }
 
   let nextScore = prevScore;
@@ -152,6 +156,7 @@ export function computeNextUserProgress(
     10 +
     Math.round(intell / 10) +
     (turn.turnStatus === 'fixed_and_continue' ? 8 : 0) +
+    Math.min(18, (turn.vocabBonusCount ?? 0) * 6) +
     Math.min(12, Math.floor((turn.activeSpeechSec ?? 8) / 5));
 
   const nextSessionsCount = current.sessionsCount + 1;

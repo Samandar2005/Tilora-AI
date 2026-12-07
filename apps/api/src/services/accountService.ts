@@ -125,6 +125,7 @@ export async function applyUserTurnProgression(
     intelligibilityPct?: number;
     activeSpeechSec?: number;
     turnStatus?: 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
+    vocabBonusCount?: number;
   },
 ): Promise<UserProgressSnapshot | null> {
   const user = await store.getUserById(userId);

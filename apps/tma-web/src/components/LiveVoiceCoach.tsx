@@ -25,10 +25,12 @@ import type {
   ChatTurnItem,
   DailyQuota,
   DiagnosticSentence,
+  LearnerMemoryProfile,
   LiveVoiceCoachResponse,
   UiLang,
   UserProfile,
   UserProgressSnapshot,
+  UserVocabWord,
 } from '../types.ts';
 
 interface LiveVoiceCoachProps {
@@ -38,6 +40,12 @@ interface LiveVoiceCoachProps {
   targetAccent: AccentTarget;
   onChangeAccent: (accent: AccentTarget) => void;
   sentences: DiagnosticSentence[];
+  learnerMemory: LearnerMemoryProfile | null;
+  targetVocab: UserVocabWord[];
+  practicePrompt: { sentence: string; word: string } | null;
+  onClearPracticePrompt: () => void;
+  onVocabUsedInChat: () => void;
+  onOpenAccount: () => void;
   onQuotaUpdated: (q: DailyQuota) => void;
   onProgressUpdated: (p: UserProgressSnapshot) => void;
   onOpenWaitlist: () => void;
@@ -158,7 +166,8 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
   const utteranceHandlerRef = useRef<(blob: Blob, sec: number) => Promise<void>>(async () => {});
 
   const expectedText =
-    selectedPromptIdx >= 0 ? props.sentences[selectedPromptIdx]?.text ?? '' : '';
+    props.practicePrompt?.sentence ||
+    (selectedPromptIdx >= 0 ? props.sentences[selectedPromptIdx]?.text ?? '' : '');
 
   const contextOptions: Array<{ id: ContextPreset; label: string }> = [
     { id: 'daily_life', label: t.ctxDaily },
@@ -338,6 +347,9 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
         void fetchChatThreads(props.token, 'live_coach')
           .then((list) => setThreads(list))
           .catch(() => undefined);
+      }
+      if (res.usedLearnedWords && res.usedLearnedWords.length > 0) {
+        props.onVocabUsedInChat();
       }
       triggerHaptic('success');
 
@@ -618,6 +630,37 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
           </div>
         )}
 
+        {props.learnerMemory && (
+          <button
+            type="button"
+            className="memory-strip-btn"
+            onClick={props.onOpenAccount}
+            title={t.memoryTitle}
+          >
+            <strong>🧠 {t.liveMemoryActiveLabel}</strong>{' '}
+            <span>{props.learnerMemory.personaSummary}</span>
+          </button>
+        )}
+
+        {props.targetVocab.length > 0 && (
+          <div className="target-vocab-strip">
+            <span className="target-vocab-lbl">🎯 {t.liveTargetVocabTitle}</span>
+            <div className="target-vocab-chips">
+              {props.targetVocab.map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  className={w.usageCountInChat > 0 ? 'vocab-chip used' : 'vocab-chip'}
+                  onClick={() => void listenPhrase(w.word)}
+                  title={w.meaningLocalized}
+                >
+                  {w.word} <small>{w.usageCountInChat}/{w.targetUseCount}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="filter-pills context-pills">
           {contextOptions.map((opt) => (
             <button
@@ -682,6 +725,18 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
 
         {expectedText && (
           <div className="sentence-box">
+            {props.practicePrompt && (
+              <div className="repair-top">
+                <strong>📚 {props.practicePrompt.word}</strong>
+                <button
+                  type="button"
+                  className="btn-skip-repair"
+                  onClick={props.onClearPracticePrompt}
+                >
+                  ×
+                </button>
+              </div>
+            )}
             <p className="sentence-text">“{expectedText}”</p>
           </div>
         )}
@@ -739,6 +794,13 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
         <div className="result-card">
           {lastTurn.analysis.turn_status === 'fixed_and_continue' && (
             <div className="fixed-banner">{t.liveFixedBanner}</div>
+          )}
+
+          {lastTurn.usedLearnedWords && lastTurn.usedLearnedWords.length > 0 && (
+            <div className="vocab-used-banner">
+              🎯 {t.liveVocabUsedBanner}{' '}
+              {lastTurn.usedLearnedWords.map((w) => `${w.word} (${w.usageCountInChat})`).join(', ')}
+            </div>
           )}
 
           <div className="metrics-grid">
