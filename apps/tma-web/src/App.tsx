@@ -8,6 +8,7 @@ import { RoleplayArena } from './components/RoleplayArena.tsx';
 import { ViralStoryCard } from './components/ViralStoryCard.tsx';
 import { LANG_LABELS, TRANSLATIONS } from './i18n/translations.ts';
 import {
+  authenticateDevAccount,
   authenticateSession,
   fetchPhoneticsAndRules,
   fetchScenarios,
@@ -31,6 +32,8 @@ export function App() {
   const [targetAccent, setTargetAccent] = useState<AccentTarget>('US');
   const [tab, setTab] = useState<TabKey>('live');
   const [token, setToken] = useState<string | null>(null);
+  const [authMode, setAuthMode] = useState<'telegram' | 'dev_preview'>('dev_preview');
+  const [switchingTier, setSwitchingTier] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [quota, setQuota] = useState<DailyQuota | null>(null);
   const [rules, setRules] = useState<PhoneticRule[]>([]);
@@ -53,6 +56,7 @@ export function App() {
         if (!active) return;
 
         setToken(auth.token);
+        setAuthMode(auth.mode);
         setUser(auth.user);
         setQuota(auth.quota);
         setUiLang(auth.user.uiLang);
@@ -82,6 +86,28 @@ export function App() {
       active = false;
     };
   }, []);
+
+  const handleToggleDevPro = async () => {
+    if (authMode !== 'dev_preview' || switchingTier) return;
+    setSwitchingTier(true);
+    try {
+      const nextPro = !(user?.isPro ?? false);
+      const auth = await authenticateDevAccount(uiLang, nextPro);
+      setToken(auth.token);
+      setUser(auth.user);
+      setQuota(auth.quota);
+      const [phoneticsData, scenariosData] = await Promise.all([
+        fetchPhoneticsAndRules(auth.token),
+        fetchScenarios(auth.token),
+      ]);
+      setRules(phoneticsData.rules);
+      setSentences(phoneticsData.diagnosticSentences);
+      setStats(phoneticsData.stats);
+      setScenarios(scenariosData);
+    } finally {
+      setSwitchingTier(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -114,13 +140,26 @@ export function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            className="btn-pro-pill"
-            onClick={() => setShowWaitlist(true)}
-          >
-            {t.proCta}
-          </button>
+          <div className="brand-actions">
+            {authMode === 'dev_preview' && (
+              <button
+                type="button"
+                className="btn-dev-switch"
+                disabled={switchingTier}
+                onClick={() => void handleToggleDevPro()}
+                title="Dev QA: PRO / Free almashtirish"
+              >
+                {user?.isPro ? 'PRO QA ⇄ Free' : 'Free ⇄ PRO QA'}
+              </button>
+            )}
+            <button
+              type="button"
+              className={user?.isPro ? 'btn-pro-pill is-active-pro' : 'btn-pro-pill'}
+              onClick={() => setShowWaitlist(true)}
+            >
+              {user?.isPro ? '✓ PRO QA ∞' : t.proCta}
+            </button>
+          </div>
         </div>
 
         <div className="meta-row">

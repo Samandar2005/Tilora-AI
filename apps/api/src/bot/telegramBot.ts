@@ -125,7 +125,7 @@ function buildMainKeyboard(lang: UiLang, tmaUrl?: string): Record<string, unknow
  */
 export async function handleTelegramUpdate(
   update: TelegramUpdate,
-  deps: { store: TiloraStore; quotaGuard: QuotaGuard; tmaWebUrl?: string },
+  deps: { store: TiloraStore; quotaGuard: QuotaGuard; tmaWebUrl?: string; allowDevPro?: boolean },
 ): Promise<BotReplyAction[]> {
   const actions: BotReplyAction[] = [];
 
@@ -215,6 +215,24 @@ export async function handleTelegramUpdate(
   });
   const text = msg.text.trim();
 
+  if (deps.allowDevPro && text.startsWith('/devpro')) {
+    await deps.store.setUserPro?.(user.id, true);
+    const updatedUser = (await deps.store.getUserById(user.id)) ?? { ...user, isPro: true };
+    const q = await deps.quotaGuard.getQuotaState(updatedUser.id, updatedUser.isPro);
+    actions.push({
+      method: 'sendMessage',
+      payload: {
+        chat_id: msg.chat.id,
+        text: BOT_COPY[updatedUser.uiLang].quotaText(
+          q.accentTestsRemaining,
+          q.voiceSecRemaining,
+          q.isPro,
+        ),
+      },
+    });
+    return actions;
+  }
+
   if (text.startsWith('/quota')) {
     const q = await deps.quotaGuard.getQuotaState(user.id, user.isPro);
     actions.push({
@@ -295,6 +313,7 @@ export async function startTelegramPolling(params: {
   store: TiloraStore;
   quotaGuard: QuotaGuard;
   tmaWebUrl?: string;
+  allowDevPro?: boolean;
   signal: AbortSignal;
 }): Promise<void> {
   if (!params.botToken.trim()) return;
@@ -330,6 +349,7 @@ export async function startTelegramPolling(params: {
             store: params.store,
             quotaGuard: params.quotaGuard,
             tmaWebUrl: params.tmaWebUrl,
+            allowDevPro: params.allowDevPro,
           });
           await dispatchTelegramActions(params.botToken, actions);
         }

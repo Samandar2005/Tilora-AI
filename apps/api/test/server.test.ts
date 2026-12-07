@@ -201,7 +201,7 @@ describe('Tilora Fastify API Endpoints', () => {
     expect(gwRes.json().ttsProvider).toBe('kokoro-82m');
     expect(gwRes.json().sttProvider).toBe('groq-whisper');
 
-    // Dev auth works in development, disabled (404) in production
+    // Dev auth works in development (including Pro QA account 7777), disabled (404) in production
     const prevEnv = env.APP_ENV;
     env.APP_ENV = 'development';
     const devAuth = await app.inject({
@@ -211,6 +211,29 @@ describe('Tilora Fastify API Endpoints', () => {
     });
     expect(devAuth.statusCode).toBe(200);
     expect(devAuth.json().user.uiLang).toBe('uz_cyrl');
+    expect(devAuth.json().user.isPro).toBe(false);
+
+    const proDevAuth = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/dev',
+      payload: { uiLang: 'uz_latn', demoUserNumber: 7777, isPro: true },
+    });
+    expect(proDevAuth.statusCode).toBe(200);
+    expect(proDevAuth.json().user.isPro).toBe(true);
+    expect(proDevAuth.json().quota.accentTestsRemaining).toBe(999);
+    expect(proDevAuth.json().quota.voiceSecRemaining).toBe(999999);
+
+    const proUnlockedScenario = await app.inject({
+      method: 'POST',
+      url: '/api/v1/chat/turn',
+      headers: { authorization: `Bearer ${proDevAuth.json().token}` },
+      payload: {
+        scenarioSlug: 'visa-us-f1-student',
+        userUtterance: 'I am studying computer science at TUIT.',
+        activeSpeechSec: 15,
+      },
+    });
+    expect(proUnlockedScenario.statusCode).toBe(200);
 
     env.APP_ENV = 'production';
     const prodBlocked = await app.inject({

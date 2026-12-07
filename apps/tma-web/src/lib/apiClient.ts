@@ -91,6 +91,35 @@ async function apiRequest<T>(
   return (await res.json()) as T;
 }
 
+export function readDevTierPreference(): boolean {
+  if (typeof window === 'undefined') return true;
+  const params = new URLSearchParams(window.location.search);
+  const tier = params.get('tier')?.toLowerCase();
+  const pro = params.get('pro')?.toLowerCase();
+  if (tier === 'free' || pro === '0' || pro === 'false') return false;
+  return true;
+}
+
+export async function authenticateDevAccount(
+  preferredLang: UiLang,
+  isPro: boolean,
+): Promise<{
+  token: string;
+  user: UserProfile;
+  quota: DailyQuota;
+  mode: 'dev_preview';
+}> {
+  const demoUserNumber = isPro ? 7777 : 1001;
+  const devRes = await apiRequest<{ token: string; user: UserProfile; quota: DailyQuota }>(
+    '/api/v1/auth/dev',
+    {
+      method: 'POST',
+      body: JSON.stringify({ uiLang: preferredLang, demoUserNumber, isPro }),
+    },
+  );
+  return { ...devRes, mode: 'dev_preview' };
+}
+
 export async function authenticateSession(preferredLang: UiLang): Promise<{
   token: string;
   user: UserProfile;
@@ -112,15 +141,7 @@ export async function authenticateSession(preferredLang: UiLang): Promise<{
     return { ...res, mode: 'telegram' };
   }
 
-  // Fallback for local browser testing during development
-  const devRes = await apiRequest<{ token: string; user: UserProfile; quota: DailyQuota }>(
-    '/api/v1/auth/dev',
-    {
-      method: 'POST',
-      body: JSON.stringify({ uiLang: preferredLang, demoUserNumber: 1001 }),
-    },
-  );
-  return { ...devRes, mode: 'dev_preview' };
+  return authenticateDevAccount(preferredLang, readDevTierPreference());
 }
 
 export async function fetchPhoneticsAndRules(token?: string | null): Promise<{

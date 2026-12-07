@@ -211,14 +211,21 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       .object({
         uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).default('uz_latn'),
         demoUserNumber: z.coerce.number().int().min(1).max(999999).default(1001),
+        isPro: z.boolean().optional(),
       })
       .parse(req.body ?? {});
 
     const tgId = BigInt(999_000_000 + body.demoUserNumber);
-    const user = await deps.store.upsertTelegramUser({
+    let user = await deps.store.upsertTelegramUser({
       telegramId: tgId,
       uiLang: body.uiLang,
     });
+    const targetPro = body.isPro ?? body.demoUserNumber === 7777;
+    if (body.isPro !== undefined || body.demoUserNumber === 7777) {
+      await deps.store.setUserPro?.(user.id, targetPro);
+      user = (await deps.store.getUserById(user.id)) ?? { ...user, isPro: targetPro };
+    }
+
     const quota = await deps.quotaGuard.getQuotaState(user.id, user.isPro);
     const token = signTiloraToken(
       {
@@ -853,6 +860,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       store: deps.store,
       quotaGuard: deps.quotaGuard,
       tmaWebUrl: env.TMA_WEB_URL,
+      allowDevPro: env.APP_ENV === 'development',
     });
 
     if (env.TELEGRAM_BOT_TOKEN.trim() && process.env.VITEST !== 'true') {

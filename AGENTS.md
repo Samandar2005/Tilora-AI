@@ -65,7 +65,7 @@
 * `apps/api/src/integrations/sttRouter.ts`, `ttsRouter.ts`, `r2Cache.ts` — STT/TTS fallback va Cloudflare R2 kesh
 * `apps/api/src/services/quotaGuard.ts` & `b2bTeachers.ts` — Toshkent (`UTC+5`) kunlik kvota guard + B2B CSV/Excel eksport
 * `apps/api/src/store/tiloraStore.ts` — `PrismaTiloraStore` + testlar uchun `InMemoryTiloraStore`
-* `apps/api/src/server.ts` & `index.ts` — Fastify REST API serveri (`POST /api/v1/coach/live-voice-turn`, `/api/v1/chat/voice-turn`, `/api/v1/bot/webhook`, `/api/v1/b2b/export.csv`)
+* `apps/api/src/server.ts` & `index.ts` — Fastify REST API serveri (`POST /api/v1/auth/dev` dev PRO QA akkaunt `demoUserNumber: 7777` / `isPro: true` qo'llab-quvvatlashi bilan, `/api/v1/coach/live-voice-turn`, `/api/v1/chat/voice-turn`, `/api/v1/bot/webhook` `/devpro`, `/api/v1/b2b/export.csv`)
 * `apps/api/src/poc/stressTest50.ts` — 50 parallel sessiyali `429` stress-testi
 * `apps/kokoro-tts/` — Self-hosted ONNX TTS Docker servisi
 * `apps/voice-gateway/` — Go WebSocket RAM-only audio shlyuzi va Redis kvota guard

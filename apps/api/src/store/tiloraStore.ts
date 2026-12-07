@@ -54,6 +54,7 @@ export interface TiloraStore extends QuotaPersistenceAdapter {
     uiLang?: UiLang;
   }): Promise<UserRecord>;
   getUserById(userId: string): Promise<UserRecord | null>;
+  setUserPro?(userId: string, isPro: boolean): Promise<void> | void;
   listScenarios(mode?: SessionMode): Promise<ScenarioRecord[]>;
   getScenarioBySlug(slug: string): Promise<ScenarioRecord | null>;
   listPhonemeStats(userId: string): Promise<PhonemeStatRecord[]>;
@@ -129,6 +130,30 @@ export class PrismaTiloraStore implements TiloraStore {
       totalXp: user.totalXp,
       isPro,
     };
+  }
+
+  public async setUserPro(userId: string, isPro: boolean): Promise<void> {
+    if (!isPro) {
+      await this.prisma.subscription.updateMany({
+        where: { userId, status: 'ACTIVE' },
+        data: { status: 'CANCELLED' },
+      });
+      return;
+    }
+
+    const active = await this.hasActiveSubscription(userId);
+    if (active) return;
+
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    await this.prisma.subscription.create({
+      data: {
+        userId,
+        provider: 'B2B_INVOICE',
+        planCode: 'UZ_MONTHLY',
+        status: 'ACTIVE',
+        expiresAt,
+      },
+    });
   }
 
   public async listScenarios(mode?: SessionMode): Promise<ScenarioRecord[]> {

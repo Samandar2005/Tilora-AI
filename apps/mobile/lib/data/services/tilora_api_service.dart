@@ -70,14 +70,18 @@ class TiloraApiService {
     );
   }
 
-  Future<String> ensureDevToken(String uiLangCode) async {
+  Future<String> ensureDevToken(String uiLangCode, {bool devPro = true}) async {
     if (_token != null) return _token!;
     final uri = Uri.parse('${baseUrl.replaceAll(RegExp(r'/+$'), '')}/api/v1/auth/dev');
     final res = await _client
         .post(
           uri,
           headers: {'Content-Type': 'application/json; charset=UTF-8'},
-          body: jsonEncode({'uiLang': uiLangCode, 'demoUserNumber': 2001}),
+          body: jsonEncode({
+            'uiLang': uiLangCode,
+            'demoUserNumber': devPro ? 7777 : 2001,
+            'isPro': devPro,
+          }),
         )
         .timeout(const Duration(seconds: 6));
 

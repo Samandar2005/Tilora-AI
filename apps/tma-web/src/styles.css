@@ -87,6 +87,23 @@ body {
   color: var(--muted);
 }
 
+.brand-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-dev-switch {
+  background: #EDF3FA;
+  color: var(--indigo);
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .btn-pro-pill {
   background: linear-gradient(135deg, var(--indigo), var(--teal));
   color: var(--white);
@@ -96,6 +113,11 @@ body {
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+}
+
+.btn-pro-pill.is-active-pro {
+  background: linear-gradient(135deg, #0D7377, #14967F);
+  box-shadow: 0 2px 10px rgba(13, 115, 119, 0.28);
 }
 
 .meta-row {

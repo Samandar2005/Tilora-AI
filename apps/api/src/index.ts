@@ -61,6 +61,7 @@ async function bootstrap(): Promise<void> {
       store,
       quotaGuard,
       tmaWebUrl: env.TMA_WEB_URL,
+      allowDevPro: env.APP_ENV === 'development',
       signal: botAbort.signal,
     });
   }
