@@ -111,12 +111,30 @@ async function synthesizeWithDeepgramAura(
   }
 }
 
-async function synthesizeWithGeminiTts(
-  text: string,
-  targetAccent: AccentTarget,
-  timeoutMs: number,
-  preferSecondaryModel = false,
-): Promise<{ buffer: Buffer; mimeType: string }> {
+export interface GeminiInteractionTtsResult {
+  buffer: Buffer;
+  mimeType: string;
+  provider: string;
+}
+
+/**
+ * Shared fail-fast Gemini 3.8 TTS caller (`attempts: 1`, `maxRetries: 0`) so an exhausted
+ * daily/per-minute Free Tier model (e.g. `gemini-3.8-flash-lite-tts` 10 RPD) fails in
+ * ~250ms and enters per-model cooldown rather than blocking 34s in SDK backoff retries.
+ */
+export async function synthesizeGeminiTtsAudio(params: {
+  text: string;
+  style: string;
+  voice?: 'Kore' | 'Fenrir';
+  cacheKey: string;
+  timeoutMs?: number;
+  preferModels?: string[];
+}): Promise<GeminiInteractionTtsResult> {
+  const cached = readRamTtsCache(params.cacheKey);
+  if (cached) {
+    return { buffer: cached.buffer, mimeType: cached.mimeType, provider: 'memory-cache' };
+  }
+
   const { key } = getActiveGeminiKey(env);
   if (!key) {
     throw new ProviderNotConfiguredError('gemini-tts');
@@ -124,70 +142,112 @@ async function synthesizeWithGeminiTts(
 
   const ai = new GoogleGenAI({
     apiKey: key,
-    httpOptions: { apiVersion: 'v1beta', timeout: timeoutMs },
+    httpOptions: {
+      apiVersion: 'v1beta',
+      timeout: params.timeoutMs ?? 12_000,
+      retryOptions: { attempts: 1 },
+    },
   });
 
-  const accentStyle =
-    targetAccent === 'UK'
-      ? 'clear British RP English accent, natural pacing'
-      : 'clear General American English accent, natural pacing';
+  const candidates = Array.from(
+    new Set(
+      (
+        params.preferModels ?? [
+          'gemini-3.8-flash-tts',
+          env.GEMINI_TTS_MODEL,
+          'gemini-3.8-flash-lite-tts',
+        ]
+      ).filter(Boolean),
+    ),
+  );
 
-  const candidates = preferSecondaryModel
-    ? ['gemini-3.8-flash-tts', env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-lite-tts']
-    : [env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
-  const uniqueModels = Array.from(new Set(candidates.filter(Boolean)));
+  const activeModels = candidates.filter(
+    (m) => !audioProviderCooldown.isCoolingDown(`tts:gemini-model:${m}`),
+  );
+  if (activeModels.length === 0) {
+    throw new ProviderUnavailableError('All Gemini TTS models on cooldown', { status: 429 });
+  }
 
   let lastErr: unknown;
-  for (let i = 0; i < uniqueModels.length; i += 1) {
-    const model = uniqueModels[i];
+  for (let i = 0; i < activeModels.length; i += 1) {
+    const model = activeModels[i];
     try {
-      const interaction = await ai.interactions.create({
-        model,
-        store: false,
-        input: [
-          {
-            type: 'user_input',
-            content: [
-              {
-                type: 'text',
-                text,
-                annotations: [
-                  {
-                    type: 'speech_metadata',
-                    style: accentStyle,
-                  },
-                ],
-              },
-            ],
+      const interaction = await ai.interactions.create(
+        {
+          model,
+          store: false,
+          input: [
+            {
+              type: 'user_input',
+              content: [
+                {
+                  type: 'text',
+                  text: params.text,
+                  annotations: [{ type: 'speech_metadata', style: params.style }],
+                },
+              ],
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [{ voice: params.voice ?? 'Kore' }],
           },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [{ voice: targetAccent === 'UK' ? 'Fenrir' : 'Kore' }],
         },
-      });
+        { maxRetries: 0 },
+      );
 
       const data = interaction.output_audio?.data;
       if (data) {
-        return {
-          buffer: Buffer.from(data, 'base64'),
-          mimeType: interaction.output_audio?.mime_type ?? 'audio/wav',
-        };
+        const buffer = Buffer.from(data, 'base64');
+        const mimeType = interaction.output_audio?.mime_type ?? 'audio/wav';
+        writeRamTtsCache(params.cacheKey, buffer, mimeType);
+        return { buffer, mimeType, provider: model };
       }
       lastErr = new ProviderUnavailableError(`Empty audio output from ${model}`, { status: 502 });
     } catch (err) {
       lastErr = err;
-      const { eligible } = isFallbackEligibleError(err);
-      if (!eligible || i === uniqueModels.length - 1) {
+      const { eligible, code } = isFallbackEligibleError(err);
+      if (code === 429 || code === 401 || code === 403) {
+        audioProviderCooldown.markCooldown(
+          `tts:gemini-model:${model}`,
+          15 * 60_000,
+          `HTTP ${code}`,
+        );
+      }
+      if (!eligible || i === activeModels.length - 1) {
         throw err;
       }
-      await new Promise((r) => setTimeout(r, 150));
     }
   }
 
   throw lastErr instanceof Error
     ? lastErr
     : new ProviderUnavailableError('Gemini TTS models unavailable', { status: 429 });
+}
+
+async function synthesizeWithGeminiTts(
+  text: string,
+  targetAccent: AccentTarget,
+  timeoutMs: number,
+  preferSecondaryModel = false,
+): Promise<{ buffer: Buffer; mimeType: string }> {
+  const accentStyle =
+    targetAccent === 'UK'
+      ? 'clear British RP English accent, natural pacing'
+      : 'clear General American English accent, natural pacing';
+  const preferModels = preferSecondaryModel
+    ? ['gemini-3.8-flash-tts', env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-lite-tts']
+    : [env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
+
+  const res = await synthesizeGeminiTtsAudio({
+    text,
+    style: accentStyle,
+    voice: targetAccent === 'UK' ? 'Fenrir' : 'Kore',
+    cacheKey: `${targetAccent}:${text.trim()}`,
+    timeoutMs,
+    preferModels,
+  });
+  return { buffer: res.buffer, mimeType: res.mimeType };
 }
 
 /**

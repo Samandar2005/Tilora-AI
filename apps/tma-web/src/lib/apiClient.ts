@@ -230,6 +230,7 @@ export async function sendLiveVoiceCoachTurn(params: {
   targetAccent: AccentTarget;
   uiLang: UiLang;
   optInDataset: boolean;
+  skipTts?: boolean;
 }): Promise<LiveVoiceCoachResponse> {
   const form = new FormData();
   form.append('audio', params.audioBlob, 'coach.wav');
@@ -243,8 +244,24 @@ export async function sendLiveVoiceCoachTurn(params: {
   form.append('targetAccent', params.targetAccent);
   form.append('uiLang', params.uiLang);
   form.append('optInDataset', String(params.optInDataset));
+  if (params.skipTts) form.append('skipTts', 'true');
 
   return apiRequest('/api/v1/coach/live-voice-turn', { method: 'POST', body: form }, params.token);
+}
+
+export async function synthesizeUzbekCoachSpeech(params: {
+  token: string;
+  text: string;
+  uiLang: UiLang;
+}): Promise<{ audioBase64: string; mimeType: string; provider: string }> {
+  return apiRequest(
+    '/api/v1/coach/speak-uz',
+    {
+      method: 'POST',
+      body: JSON.stringify({ text: params.text, uiLang: params.uiLang }),
+    },
+    params.token,
+  );
 }
 
 export async function synthesizeSpeechBlob(params: {

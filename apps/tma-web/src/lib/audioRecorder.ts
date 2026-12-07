@@ -138,8 +138,8 @@ export async function startHandsFreeVadCapture(params: {
   const processor = audioCtx.createScriptProcessor(2048, 1, 1);
 
   const threshold = params.rmsThreshold ?? 0.022;
-  const silenceLimit = params.silenceTimeoutMs ?? 1100;
-  const minSpeech = params.minSpeechMs ?? 450;
+  const silenceLimit = params.silenceTimeoutMs ?? 700;
+  const minSpeech = params.minSpeechMs ?? 350;
 
   let paused = false;
   let speaking = false;

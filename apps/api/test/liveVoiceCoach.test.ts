@@ -216,4 +216,70 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
     expect(result.uzbekFeedbackAudioBase64).toBe('');
     expect(result.englishDemoAudioBase64).toBe('');
   });
+
+  it('supports skipTts=true fast path in runDualVoiceCoachTurn and POST /api/v1/coach/speak-uz fallback', async () => {
+    let feedbackCalls = 0;
+    let englishCalls = 0;
+    const fastRes = await runDualVoiceCoachTurn({
+      audioBuffer: Buffer.from('RIFFfastWAV'),
+      mimeType: 'audio/wav',
+      targetAccent: 'US',
+      uiLang: 'uz_latn',
+      skipTts: true,
+      analyzeAudioFn: async () => ({
+        heard_transcript: 'Hello my name is Ali',
+        intended_english: 'Hello, my name is Ali.',
+        better_native_variant: "Hi, I'm Ali.",
+        upgrade_reason_uz: "Qisqa va tabiiy tanishuv.",
+        intelligibility_pct: 92,
+        accent_influence: 'Past',
+        estimated_cefr: 'B2',
+        words: [],
+        turn_status: 'continue_chat',
+        retry_target: '',
+        ai_partner_reply: 'Great to meet you Ali! How is your day going?',
+        next_reply_ideas: [],
+        spoken_feedback_localized: 'Juda yaxshi chiqdi!',
+        native_demo_phrase: 'Great to meet you Ali! How is your day going?',
+        followup_question_en: 'How is your day going?',
+      }),
+      synthesizeFeedbackFn: async () => {
+        feedbackCalls += 1;
+        return { buffer: Buffer.from('x'), mimeType: 'audio/wav', provider: 'mock' };
+      },
+      synthesizeEnglishFn: async () => {
+        englishCalls += 1;
+        return { audioBuffer: Buffer.from('x'), mimeType: 'audio/wav', provider: 'gemini-tts', latencyMs: 1 };
+      },
+    });
+
+    expect(feedbackCalls).toBe(0);
+    expect(englishCalls).toBe(0);
+    expect(fastRes.providers.feedbackTts).toBe('deferred');
+    expect(fastRes.analysis.ai_partner_reply).toContain('Ali');
+
+    const store = new InMemoryTiloraStore();
+    const app = await buildApp({
+      store,
+      quotaGuard: new QuotaGuard(store, null),
+      synthesizeUzFn: async () => {
+        throw new Error('429 daily limit');
+      },
+    });
+    const auth = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/dev',
+      payload: { uiLang: 'uz_latn', demoUserNumber: 7777, isPro: true },
+    });
+    const speakRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/coach/speak-uz',
+      headers: { authorization: `Bearer ${auth.json().token}` },
+      payload: { text: 'Barakalla!', uiLang: 'uz_latn' },
+    });
+    expect(speakRes.statusCode).toBe(200);
+    expect(speakRes.json().provider).toBe('text-fallback');
+    expect(speakRes.json().audioBase64).toBe('');
+    await app.close();
+  });
 });

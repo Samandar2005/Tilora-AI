@@ -139,7 +139,7 @@ CRITICAL ACOUSTIC & GROWTH RULES (NO AUTO-CORRECTION):
 3. ALWAYS provide a "better_native_variant" (a smoother, more natural everyday or B2/C1 native phrasing of what the learner meant — even when their pronunciation was already good, help them level up!) and "upgrade_reason_uz" in ${feedbackLanguage}.
 4. ${repairBlock}
 5. Provide 2-3 "next_reply_ideas" in JSON to help the learner continue speaking right away (each with "label_localized", "english", and "level" like "Oson A2", "Tabiiy B1/B2", "C1 + Savol").
-6. Color rule: green (>=80), yellow (60-79), red (<60). Keep "spoken_feedback_localized" concise (<45 words) so TTS sounds fast and conversational.
+6. Color rule: green (>=80), yellow (60-79), red (<60). Keep "spoken_feedback_localized" VERY concise (1-2 warm spoken sentences, <=22 words!) so TTS synthesizes in ~1.5s without dragging.
 
 Return ONLY valid JSON:
 {

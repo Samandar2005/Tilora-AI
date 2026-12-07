@@ -25,6 +25,7 @@ import { analyzeAccent, type AccentAnalysisResult } from './integrations/accentA
 import { isAzureF0Configured } from './integrations/azureF0.js';
 import {
   runDualVoiceCoachTurn,
+  synthesizeLocalizedCoachVoice,
   type DualVoiceTurnResult,
 } from './integrations/liveVoiceCoach.js';
 import { selectProAudioTier } from './integrations/smartCostRouter.js';
@@ -43,6 +44,7 @@ export interface ServerDeps {
   quotaGuard: QuotaGuard;
   analyzeAccentFn?: typeof analyzeAccent;
   runDualVoiceCoachFn?: typeof runDualVoiceCoachTurn;
+  synthesizeUzFn?: typeof synthesizeLocalizedCoachVoice;
   transcribeFn?: typeof transcribeWithFallback;
   synthesizeFn?: typeof synthesizeWithFallback;
   generateLlmFn?: typeof generateWithFallback;
@@ -99,6 +101,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   const analyzeFn = deps.analyzeAccentFn ?? analyzeAccent;
   const dualCoachFn = deps.runDualVoiceCoachFn ?? runDualVoiceCoachTurn;
+  const uzVoiceFn = deps.synthesizeUzFn ?? synthesizeLocalizedCoachVoice;
   const sttFn = deps.transcribeFn ?? transcribeWithFallback;
   const ttsFn = deps.synthesizeFn ?? synthesizeWithFallback;
   const llmFn = deps.generateLlmFn ?? generateWithFallback;
@@ -599,6 +602,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     let targetAccent: AccentTarget = user?.targetAccent ?? 'US';
     let uiLang: UiLang = user?.uiLang ?? claims.uiLang;
     let optInDataset = false;
+    let skipTts = false;
 
     const HistoryItemSchema = z.array(
       z.object({
@@ -640,6 +644,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           if (part.fieldname === 'optInDataset') {
             optInDataset = String(part.value) === 'true';
           }
+          if (part.fieldname === 'skipTts') {
+            skipTts = String(part.value) === 'true';
+          }
         }
       }
     } else {
@@ -655,6 +662,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           targetAccent: z.enum(['US', 'UK']).optional(),
           uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
           optInDataset: z.boolean().optional().default(false),
+          skipTts: z.boolean().optional().default(false),
         })
         .parse(req.body);
 
@@ -668,6 +676,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       if (jsonBody.targetAccent) targetAccent = jsonBody.targetAccent;
       if (jsonBody.uiLang) uiLang = jsonBody.uiLang;
       optInDataset = jsonBody.optInDataset;
+      skipTts = jsonBody.skipTts;
     }
 
     if (!audioBuffer || audioBuffer.byteLength === 0) {
@@ -696,6 +705,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         history,
         targetAccent,
         uiLang,
+        skipTts,
         sessionUuid,
       });
 
@@ -750,6 +760,35 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       ...result,
       quota,
     };
+  });
+
+  // 6d) Progressive Uzbek Coaching Voice Endpoint (non-fatal on 429 so fast two-phase UX never stalls)
+  app.post('/api/v1/coach/speak-uz', async (req) => {
+    await requireAuth(req);
+    const body = z
+      .object({
+        text: z.string().min(1).max(400),
+        uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).default('uz_latn'),
+      })
+      .parse(req.body ?? {});
+
+    try {
+      const voice = await uzVoiceFn({
+        text: body.text,
+        uiLang: body.uiLang,
+      });
+      return {
+        audioBase64: voice.buffer.toString('base64'),
+        mimeType: voice.mimeType,
+        provider: voice.provider,
+      };
+    } catch {
+      return {
+        audioBase64: '',
+        mimeType: 'audio/wav',
+        provider: 'text-fallback',
+      };
+    }
   });
 
   // 7) Internal Voice Gateway Pipeline (called by Go WS Gateway over private Docker network)

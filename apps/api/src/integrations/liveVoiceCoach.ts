@@ -10,8 +10,7 @@ import {
 import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
 import { isAzureF0Configured } from './azureF0.js';
 import { scoreToColor } from './accentAnalyzer.js';
-import { synthesizeWithFallback } from './ttsRouter.js';
-import { isFallbackEligibleError } from './zeroBudgetRouter.js';
+import { synthesizeGeminiTtsAudio, synthesizeWithFallback } from './ttsRouter.js';
 
 const UzRuleIdSchema = z.preprocess((val) => {
   if (val === null || val === undefined || val === '' || val === 0 || val === '0' || val === 'correct') {
@@ -151,11 +150,9 @@ function parseJsonClean(raw: string): unknown {
   return Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
 }
 
-const uzbekTtsRamCache = new Map<string, { buffer: Buffer; mimeType: string; provider: string }>();
-
 /**
  * Synthesizes Northern Uzbek / Russian / English spoken coaching feedback
- * using Gemini 3.8 TTS (falls back cleanly from flash-lite-tts -> flash-tts on 429).
+ * using Gemini 3.8 TTS (reuses fail-fast helper with per-model 429 cooldown).
  */
 export async function synthesizeLocalizedCoachVoice(params: {
   text: string;
@@ -171,82 +168,19 @@ export async function synthesizeLocalizedCoachVoice(params: {
     return { buffer: res.audioBuffer, mimeType: res.mimeType, provider: res.provider };
   }
 
-  const cacheKey = `${params.uiLang}:${params.text.trim()}`;
-  const hit = uzbekTtsRamCache.get(cacheKey);
-  if (hit) {
-    return { ...hit, provider: 'memory-cache' };
-  }
-
-  const { key } = getActiveGeminiKey(env);
-  if (!key) {
-    throw new Error('Gemini API key missing for Uzbek TTS');
-  }
-
-  const ai = new GoogleGenAI({
-    apiKey: key,
-    httpOptions: { apiVersion: 'v1beta', timeout: params.timeoutMs ?? 20_000 },
-  });
-
   const style =
     params.uiLang === 'ru'
       ? 'warm, clear Russian English pronunciation teacher'
       : 'warm, clear Northern Uzbek English teacher speaking natural Uzbek';
 
-  const models = Array.from(
-    new Set([env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'].filter(Boolean)),
-  );
-
-  let lastErr: unknown;
-  for (let i = 0; i < models.length; i += 1) {
-    const model = models[i];
-    try {
-      const interaction = await ai.interactions.create({
-        model,
-        store: false,
-        input: [
-          {
-            type: 'user_input',
-            content: [
-              {
-                type: 'text',
-                text: params.text,
-                annotations: [{ type: 'speech_metadata', style }],
-              },
-            ],
-          },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [{ voice: 'Kore' }],
-        },
-      });
-
-      const data = interaction.output_audio?.data;
-      if (data) {
-        const result = {
-          buffer: Buffer.from(data, 'base64'),
-          mimeType: interaction.output_audio?.mime_type ?? 'audio/wav',
-          provider: model,
-        };
-        if (uzbekTtsRamCache.size >= 80) {
-          const oldest = uzbekTtsRamCache.keys().next().value;
-          if (oldest) uzbekTtsRamCache.delete(oldest);
-        }
-        uzbekTtsRamCache.set(cacheKey, result);
-        return result;
-      }
-      lastErr = new Error(`Empty audio returned from ${model}`);
-    } catch (err) {
-      lastErr = err;
-      const { eligible } = isFallbackEligibleError(err);
-      if (!eligible || i === models.length - 1) {
-        throw err;
-      }
-      await new Promise((r) => setTimeout(r, 150));
-    }
-  }
-
-  throw lastErr instanceof Error ? lastErr : new Error('Uzbek TTS unavailable');
+  return synthesizeGeminiTtsAudio({
+    text: params.text,
+    style,
+    voice: 'Kore',
+    cacheKey: `coach:${params.uiLang}:${params.text.trim()}`,
+    timeoutMs: params.timeoutMs ?? 12_000,
+    preferModels: ['gemini-3.8-flash-tts', env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-lite-tts'],
+  });
 }
 
 /**
@@ -263,6 +197,7 @@ export async function runDualVoiceCoachTurn(params: {
   history?: LiveCoachTurnMessage[];
   targetAccent: AccentTarget;
   uiLang: UiLang;
+  skipTts?: boolean;
   sessionUuid?: string;
   analyzeAudioFn?: (input: {
     promptText: string;
@@ -320,29 +255,36 @@ export async function runDualVoiceCoachTurn(params: {
 
     const ai = new GoogleGenAI({
       apiKey: key,
-      httpOptions: { apiVersion: 'v1beta', timeout: 25_000 },
+      httpOptions: {
+        apiVersion: 'v1beta',
+        timeout: 14_000,
+        retryOptions: { attempts: 2 },
+      },
     });
 
-    const interaction = await ai.interactions.create({
-      model: env.GEMINI_FLASH_MODEL,
-      store: false,
-      input: [
-        { type: 'text', text: promptText },
-        {
-          type: 'audio',
-          data: params.audioBuffer.toString('base64'),
-          mime_type: normalizedMime,
+    const interaction = await ai.interactions.create(
+      {
+        model: env.GEMINI_FLASH_MODEL,
+        store: false,
+        input: [
+          { type: 'text', text: promptText },
+          {
+            type: 'audio',
+            data: params.audioBuffer.toString('base64'),
+            mime_type: normalizedMime,
+          },
+        ],
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: LIVE_COACH_SCHEMA,
         },
-      ],
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: LIVE_COACH_SCHEMA,
+        generation_config: {
+          temperature: 0.2,
+        },
       },
-      generation_config: {
-        temperature: 0.2,
-      },
-    });
+      { maxRetries: 1 },
+    );
 
     const rawText = interaction.output_text;
     if (!rawText) {
@@ -410,6 +352,23 @@ export async function runDualVoiceCoachTurn(params: {
 
   // Run in parallel only when a separate English TTS engine (Kokoro/Azure) is active;
   // otherwise run sequentially across primary + secondary Gemini TTS models to prevent free-tier 429 spikes.
+  if (params.skipTts) {
+    return {
+      analysis,
+      uzbekFeedbackAudioBase64: '',
+      uzbekFeedbackMimeType: 'audio/wav',
+      englishDemoAudioBase64: '',
+      englishDemoMimeType: 'audio/wav',
+      providers: {
+        analyzer: env.GEMINI_FLASH_MODEL,
+        feedbackTts: 'deferred',
+        englishDemoTts: 'browser-tts',
+      },
+      sessionUuid,
+      latencyMs: Math.round(performance.now() - start),
+    };
+  }
+
   let uzFeedbackAudio: { buffer: Buffer; mimeType: string; provider: string };
   let enDemoAudio: { audioBuffer: Buffer; mimeType: string; provider: string };
 

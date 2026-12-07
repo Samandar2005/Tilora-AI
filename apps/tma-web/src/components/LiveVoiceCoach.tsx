@@ -3,6 +3,7 @@ import { TRANSLATIONS } from '../i18n/translations.ts';
 import {
   ApiError,
   sendLiveVoiceCoachTurn,
+  synthesizeUzbekCoachSpeech,
   triggerHaptic,
 } from '../lib/apiClient.ts';
 import { startHandsFreeVadCapture, type HandsFreeVadController } from '../lib/audioRecorder.ts';
@@ -84,6 +85,7 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
   const [customContext, setCustomContext] = useState('');
   const [selectedPromptIdx, setSelectedPromptIdx] = useState<number>(-1); // -1 = Conversational mode
   const [optInDataset, setOptInDataset] = useState(false);
+  const [fastMode, setFastMode] = useState(true);
 
   const [pendingRepair, setPendingRepair] = useState('');
   const [chatHistory, setChatHistory] = useState<Array<{ role: 'user' | 'ai'; text: string }>>([]);
@@ -163,6 +165,7 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
         targetAccent: props.targetAccent,
         uiLang: props.uiLang,
         optInDataset,
+        skipTts: fastMode,
       });
 
       const a = res.analysis;
@@ -208,9 +211,33 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
         },
       ]);
 
-      if (res.uzbekFeedbackAudioBase64) {
+      let uzBase64 = res.uzbekFeedbackAudioBase64;
+      let uzMime = res.uzbekFeedbackMimeType;
+
+      if (!uzBase64 && fastMode && a.spoken_feedback_localized) {
+        try {
+          const uzSpeech = await synthesizeUzbekCoachSpeech({
+            token: props.token,
+            text: a.spoken_feedback_localized,
+            uiLang: props.uiLang,
+          });
+          if (uzSpeech.audioBase64) {
+            uzBase64 = uzSpeech.audioBase64;
+            uzMime = uzSpeech.mimeType;
+            setLastTurn((prev) =>
+              prev
+                ? { ...prev, uzbekFeedbackAudioBase64: uzBase64, uzbekFeedbackMimeType: uzMime }
+                : prev,
+            );
+          }
+        } catch {
+          // Non-fatal fallback: continue directly to English voice
+        }
+      }
+
+      if (uzBase64) {
         setPhase('playing_uz');
-        await playBase64Audio(res.uzbekFeedbackAudioBase64, res.uzbekFeedbackMimeType);
+        await playBase64Audio(uzBase64, uzMime);
       }
 
       const englishText =
@@ -325,6 +352,14 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
           <span>💬 {turnCards.length}</span>
           <span>✨ +{upgradesCount}</span>
           <span>✓ {repairsFixedCount}</span>
+          <button
+            type="button"
+            className={fastMode ? 'pill active btn-compact' : 'pill btn-compact'}
+            onClick={() => setFastMode((v) => !v)}
+            title="Tezkor 2-bosqichli javob rejimi (~2s)"
+          >
+            {fastMode ? '⚡ Tezkor (~2s)' : 'HD Ovoz'}
+          </button>
           {turnCards.length > 0 && (
             <button type="button" className="btn-reset-chat" onClick={resetConversation}>
               ↺ {t.liveResetChat}
@@ -535,13 +570,23 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
             <button
               type="button"
               className="btn-primary"
-              disabled={!lastTurn.uzbekFeedbackAudioBase64}
-              onClick={() =>
-                void playBase64Audio(
-                  lastTurn.uzbekFeedbackAudioBase64,
-                  lastTurn.uzbekFeedbackMimeType,
-                )
-              }
+              onClick={async () => {
+                if (lastTurn.uzbekFeedbackAudioBase64) {
+                  await playBase64Audio(
+                    lastTurn.uzbekFeedbackAudioBase64,
+                    lastTurn.uzbekFeedbackMimeType,
+                  );
+                  return;
+                }
+                const speech = await synthesizeUzbekCoachSpeech({
+                  token: props.token,
+                  text: lastTurn.analysis.spoken_feedback_localized,
+                  uiLang: props.uiLang,
+                });
+                if (speech.audioBase64) {
+                  await playBase64Audio(speech.audioBase64, speech.mimeType);
+                }
+              }}
             >
               🇺🇿 {t.liveReplayUz}
             </button>
