@@ -1,0 +1,86 @@
+# Tilora AI — AI Dasturlash Agentlari Uchun Loyiha Yo'riqnomasi (`AGENTS.md`)
+
+> **Maqsad:** Ushbu hujjat `Tilora-AI` repozitoriyasida ishlaydigan har qanday AI assistent uchun yagona kontekst, qat'iy texnik/xavfsizlik qoidalari va joriy holat xaritasidir. Har bir bosqich yoki muhim o'zgarishdan keyin ushbu fayl yangilanishi va GitHub'ga push qilinishi shart.
+
+---
+
+## 1. Loyiha Maqsadi va Manba Hujjat
+* **Asosiy texnik-biznes spetsifikatsiya:** `Tilora_AI_Loyiha_Instruksiyasi-v4.docx`
+* **Telegram Bot:** `@tiloraAi_bot`
+* **Qo'llab-quvvatlanadigan tillar (`UiLang`):** `uz_latn`, `uz_cyrl`, `ru`, `en`
+* **Aksent standartlari (`AccentTarget`):** `US`, `UK`
+* **Segmentlar:** DTM Milliy Sertifikat (B2/C1), IELTS Speaking, US Logistics/Dispatch, Elchixona Viza (F1/J1/B1/B2), IT/Upwork/Turizm, B2B O'quv Markazlari.
+
+---
+
+## 2. Qat'iy Qoidalar (Hech Qachon Buzilmasin!)
+1. **Maxfiylik va Sirlar (Git Safety):**
+   * `.env` fayllari va hech qanday API kalit/token Gitga qo'shilmaydi (`.gitignore` + CI `secret-guard`).
+   * Har bir commit/push dan oldin `git diff --cached` va `git grep --cached` bilan sirlar yo'qligini tekshiring.
+2. **Gemini Kalitlarini Rotatsiya Qilmaslik (`3.3`-bo'lim):**
+   * `APP_ENV` (`development`, `staging`, `production`, `content`) ga qarab `getActiveGeminiKey()` faqat bitta kalitni tanlaydi.
+   * Production'da `429` xatosi chiqqanda boshqa Gemini kalitga emas, boshqa provayderlarga (`Groq -> Cerebras -> OpenRouter`) o'tiladi.
+3. **PII Filtri va O'RQ-547 (`6.2`-bo'lim):**
+   * Tashqi bepul AI API larga foydalanuvchining ismi, telefoni, emaili yoki `telegramId` si **ASLO yuborilmaydi** — `apps/api/src/security/piiFilter.ts` orqali tozalanib, faqat anonim `sessionUuid` uzatiladi.
+   * Gemini so'rovlarida `store: false` belgilanadi.
+4. **RAM-Only Audio (`4.3`-bo'lim):**
+   * Foydalanuvchi ovoz fayllari diskka yoki bulutga saqlanmaydi; faqat RAM/`tmpfs` da ishlanib darhol tozalanadi (`Buffer.fill(0)` / Go `clear(raw)`).
+5. **Ommaviy `README.md` Qoidasi:**
+   * `README.md` da loyihaning ichki "zero-budget / $0 start" moliyaviy strategiyasi haqida yozilmasin — `README.md` faqat texnik arxitektura va ishga tushirish hujjati sifatida yuritiladi.
+6. **GitHub Auto-Push va Hujjatni Yangilash:**
+   * Har bir tasdiqlangan o'zgarishdan keyin `typecheck`, `build` va `test` ni yurgizing, ushbu `AGENTS.md` dagi joriy holatni yangilang, commit qiling va `origin master` (`https://github.com/Samandar2005/Tilora-AI.git`) ga push qiling.
+
+---
+
+## 3. Hozirgi Texnik Stek va Faol Modellar
+* **Monorepo:** npm workspaces (`apps/api`, keyingi bosqichlarda `apps/tma-web`, `apps/mobile`) + Go (`apps/voice-gateway`) + Python (`apps/kokoro-tts`) + `infra/`.
+* **Backend API (`apps/api`):** Node.js 22/24, TypeScript, Fastify v5, Prisma v6 (PostgreSQL), ioredis, `@google/genai` v3.7.0, Zod, Vitest.
+* **Faol LLM/Audio Modellar (`.env.example` & `env.ts`):**
+  * Gemini LLM: `gemini-3.5-flash-lite` | STT: `gemini-3.5-transcribe` | TTS: `gemini-3.8-flash-lite-tts`
+  * Groq LLM: `openai/gpt-oss-120b` | STT: `whisper-large-v3-turbo`
+  * Cerebras LLM: `gpt-oss-120b`
+  * OpenRouter LLM: `nvidia/nemotron-3.5-lightning:free`
+  * Self-Hosted TTS: `Kokoro-82M` (`kokoro-onnx`, ARM64/x86_64 Docker)
+
+---
+
+## 4. Kataloglar va Asosiy Fayllar Xaritasi
+* `apps/api/prisma/schema.prisma` — `User`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry`
+* `apps/api/prisma/migrations/202612070001_init/migration.sql` — Boshlang'ich PostgreSQL migratsiyasi
+* `apps/api/src/config/env.ts` — Zod env validatsiyasi va rol bo'yicha bitta Gemini kalit tanlash
+* `apps/api/src/auth/telegramAuth.ts` — Telegram `initData` HMAC-SHA256 + HS256 JWT
+* `apps/api/src/security/piiFilter.ts` — PII tozalovchi va anonim `sessionUuid`
+* `apps/api/src/domain/phonetics.ts` — Top-12 O'zbek L1 fonetik qoidalar (4 tilda) + 15 ta PoC gap
+* `apps/api/src/domain/scenarios.ts` & `seedScenarios.ts` — 14 ta mahalliylashtirilgan ssenariy
+* `apps/api/src/prompts/tiloraPrompts.ts` — 4 ta System Prompt (Roleplay, DTM/IELTS, Azure Coach, Gemini Native Audio)
+* `apps/api/src/integrations/zeroBudgetRouter.ts` — Multi-provider LLM fallback router
+* `apps/api/src/integrations/azureF0.ts` & `accentAnalyzer.ts` — Azure F0 (85% chegarada Gemini Native Audio ga o'tadi)
+* `apps/api/src/integrations/sttRouter.ts`, `ttsRouter.ts`, `r2Cache.ts` — STT/TTS fallback va Cloudflare R2 kesh
+* `apps/api/src/services/quotaGuard.ts` — Toshkent (`UTC+5`) kunlik kvota guard (`1` test + `180s` suhbat)
+* `apps/api/src/store/tiloraStore.ts` — `PrismaTiloraStore` + testlar uchun `InMemoryTiloraStore`
+* `apps/api/src/server.ts` & `index.ts` — Fastify REST API serveri
+* `apps/kokoro-tts/` — Self-hosted ONNX TTS Docker servisi
+* `apps/voice-gateway/` — Go WebSocket RAM-only audio shlyuzi va Redis kvota guard
+* `infra/docker-compose.oracle.yml` — Oracle VM uchun yagona Docker Compose steki
+* `.github/workflows/ci.yml` & `deploy.yml` — CI/CD pipeline'lar
+
+---
+
+## 5. Tekshiruv Buyruqlari
+```bash
+npm --workspace @tilora/api run prisma:generate
+npm run typecheck
+npm run build
+npm test
+python -m py_compile apps/kokoro-tts/app.py
+```
+
+---
+
+## 6. Bosqichlar Holati va Tarix
+* **[Yakunlandi] 0-Bosqich:** Loyiha tahlili, monorepo karkasi, PII filtri, Top-12 fonetika, 4 ta System Prompt, Multi-provider LLM/STT/TTS/Accent routerlari, jonli API PoC (`poc:verify`, `poc:recorder`), GitHub CI/CD.
+* **[Yakunlandi] 1-Bosqich:** Prisma sxemasi (`PhonemeStat`, `Scenario`, `WaitlistEntry` qo'shildi) va SQL migratsiya, 14 ta ssenariy seed, Telegram `initData` Auth + JWT, Toshkent (`UTC+5`) QuotaGuard, R2 kesh, Fastify API serveri, Kokoro-82M TTS konteyneri, Go Voice Gateway, `infra/docker-compose.oracle.yml` va `14/14` Vitest testlari.
+* **[Navbatda] 2-Bosqich:** WebM/Opus -> WAV RAM transkodlash qatlami + `50` parallel sessiyali `429` stress-testi.
+* **[Rejada] 3-Bosqich:** `apps/tma-web` (React + Vite Telegram Mini App — 60s Aksent Rentgeni, 9:16 Viral Stories kartasi, 4 alifbo, Roleplay va Waitlist).
+* **[Rejada] 4-Bosqich:** Payme/Click/Uzum + OFD (Web-to-App), O'RQ-547 Toshkent VPS DB migratsiyasi va `apps/mobile` (Flutter ilova).
+* **[Rejada] 5-Bosqich:** Smart Cost Router, RevenueCat IAP bilan do'konlarga reliz, Tilora Teachers B2B paneli va IT Park.
