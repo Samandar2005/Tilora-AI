@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "build": "npm --workspace @tilora/api run build && npm --workspace @tilora/tma-web run build",
+    "bot:poll": "npm --workspace @tilora/api run bot:poll",
     "dev:api": "npm --workspace @tilora/api run dev",
     "dev:tma": "npm --workspace @tilora/tma-web run dev",
     "poc:verify": "npm --workspace @tilora/api run poc:verify",

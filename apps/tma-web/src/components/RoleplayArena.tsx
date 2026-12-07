@@ -1,6 +1,13 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { TRANSLATIONS } from '../i18n/translations.ts';
-import { ApiError, sendRoleplayTurn, synthesizeSpeechBlob } from '../lib/apiClient.ts';
+import {
+  ApiError,
+  sendRoleplayTurn,
+  sendRoleplayVoiceTurn,
+  synthesizeSpeechBlob,
+  triggerHaptic,
+} from '../lib/apiClient.ts';
+import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import type {
   AccentTarget,
   DailyQuota,
@@ -9,10 +16,18 @@ import type {
   UiLang,
 } from '../types.ts';
 
+interface ExamEvaluation {
+  estimated_score: string;
+  criteria?: { fluency?: number; lexical?: number; grammar?: number; pronunciation?: number };
+  strong_points?: string[];
+  top_3_upgrades?: Array<{ you_said: string; c1_upgrade: string; reason: string }>;
+}
+
 interface ChatTurnItem {
   role: 'user' | 'ai';
   text: string;
   hints?: { easy?: string; medium?: string; native?: string };
+  examEval?: ExamEvaluation;
 }
 
 interface RoleplayArenaProps {
@@ -41,8 +56,11 @@ export function RoleplayArena(props: RoleplayArenaProps) {
   const [turns, setTurns] = useState<ChatTurnItem[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [recording, setRecording] = useState(false);
   const [showHints, setShowHints] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const micRef = useRef<ActiveMicSession | null>(null);
 
   const visibleScenarios = props.scenarios.filter((s) =>
     filter === 'ALL' ? true : s.mode === filter,
@@ -63,6 +81,48 @@ export function RoleplayArena(props: RoleplayArenaProps) {
     ]);
   };
 
+  const appendAiPayload = (raw: string) => {
+    let reply = raw;
+    let hints: ChatTurnItem['hints'];
+    let examEval: ExamEvaluation | undefined;
+    try {
+      const parsed = JSON.parse(raw) as {
+        reply?: string;
+        hints?: ChatTurnItem['hints'];
+        estimated_score?: string;
+        criteria?: ExamEvaluation['criteria'];
+        strong_points?: string[];
+        top_3_upgrades?: ExamEvaluation['top_3_upgrades'];
+      };
+      if (parsed.reply) {
+        reply = parsed.reply;
+        hints = parsed.hints;
+      } else if (parsed.estimated_score) {
+        reply = parsed.estimated_score;
+        examEval = {
+          estimated_score: parsed.estimated_score,
+          criteria: parsed.criteria,
+          strong_points: parsed.strong_points,
+          top_3_upgrades: parsed.top_3_upgrades,
+        };
+      }
+    } catch {
+      // Plain text reply
+    }
+    setTurns((prev) => [...prev, { role: 'ai', text: reply, hints, examEval }]);
+  };
+
+  const handleApiError = (err: unknown) => {
+    if (err instanceof ApiError && err.status === 429) {
+      setErrorMsg(t.quotaReachedBody);
+      props.onOpenWaitlist();
+    } else if (err instanceof ApiError && err.status === 403) {
+      props.onOpenWaitlist();
+    } else {
+      setErrorMsg(err instanceof Error ? err.message : 'Xato yuz berdi');
+    }
+  };
+
   const handleSend = async () => {
     if (!activeScenario || !draft.trim() || sending) return;
     const text = draft.trim();
@@ -80,35 +140,55 @@ export function RoleplayArena(props: RoleplayArenaProps) {
         targetAccent: props.targetAccent,
         uiLang: props.uiLang,
       });
-
       props.onQuotaUpdated(res.quota);
-      let reply = res.responseRaw;
-      let hints: ChatTurnItem['hints'];
-      try {
-        const parsed = JSON.parse(res.responseRaw) as {
-          reply?: string;
-          estimated_score?: string;
-          hints?: ChatTurnItem['hints'];
-        };
-        if (parsed.reply) {
-          reply = parsed.reply;
-          hints = parsed.hints;
-        } else if (parsed.estimated_score) {
-          reply = `${parsed.estimated_score}\n${res.responseRaw}`;
-        }
-      } catch {
-        // Keep plain reply
-      }
-      setTurns((prev) => [...prev, { role: 'ai', text: reply, hints }]);
+      appendAiPayload(res.responseRaw);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 429) {
-        setErrorMsg(t.quotaReachedBody);
-        props.onOpenWaitlist();
-      } else if (err instanceof ApiError && err.status === 403) {
-        props.onOpenWaitlist();
-      } else {
-        setErrorMsg(err instanceof Error ? err.message : 'Xato yuz berdi');
+      handleApiError(err);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleToggleVoice = async () => {
+    if (!activeScenario || sending) return;
+    if (!recording) {
+      try {
+        setErrorMsg(null);
+        triggerHaptic('light');
+        micRef.current = await startMicRecording();
+        setRecording(true);
+      } catch {
+        setErrorMsg(t.micPermissionErr);
       }
+      return;
+    }
+
+    const session = micRef.current;
+    micRef.current = null;
+    setRecording(false);
+    if (!session) return;
+
+    setSending(true);
+    try {
+      const { blob, durationSec } = await session.stop();
+      const res = await sendRoleplayVoiceTurn({
+        token: props.token,
+        scenarioSlug: activeScenario.slug,
+        audioBlob: blob,
+        activeSpeechSec: durationSec,
+        targetAccent: props.targetAccent,
+        uiLang: props.uiLang,
+      });
+      setTurns((prev) => [
+        ...prev,
+        { role: 'user', text: res.transcript || '(Ovozli javob)' },
+      ]);
+      props.onQuotaUpdated(res.quota);
+      appendAiPayload(res.responseRaw);
+      triggerHaptic('success');
+    } catch (err) {
+      triggerHaptic('warning');
+      handleApiError(err);
     } finally {
       setSending(false);
     }
@@ -148,6 +228,24 @@ export function RoleplayArena(props: RoleplayArenaProps) {
           {turns.map((turn, idx) => (
             <div key={idx} className={`chat-bubble ${turn.role}`}>
               <p>{turn.text}</p>
+              {turn.examEval && (
+                <div className="exam-eval-box">
+                  {turn.examEval.criteria && (
+                    <div className="criteria-row">
+                      <span>Fluency: {turn.examEval.criteria.fluency ?? '-'}</span>
+                      <span>Lexical: {turn.examEval.criteria.lexical ?? '-'}</span>
+                      <span>Grammar: {turn.examEval.criteria.grammar ?? '-'}</span>
+                      <span>Pron: {turn.examEval.criteria.pronunciation ?? '-'}</span>
+                    </div>
+                  )}
+                  {turn.examEval.top_3_upgrades?.slice(0, 3).map((u, ui) => (
+                    <div key={ui} className="upgrade-item">
+                      <small>"{u.you_said}" → </small>
+                      <strong>{u.c1_upgrade}</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
               {turn.role === 'ai' && (
                 <button
                   type="button"
@@ -195,6 +293,15 @@ export function RoleplayArena(props: RoleplayArenaProps) {
         {errorMsg && <div className="error-banner">{errorMsg}</div>}
 
         <div className="chat-composer">
+          <button
+            type="button"
+            className={recording ? 'btn-danger' : 'btn-teal'}
+            disabled={sending}
+            onClick={() => void handleToggleVoice()}
+            title="Ovozli javob"
+          >
+            {recording ? 'Stop' : 'Mic'}
+          </button>
           <input
             type="text"
             value={draft}
@@ -207,7 +314,7 @@ export function RoleplayArena(props: RoleplayArenaProps) {
           <button
             type="button"
             className="btn-primary"
-            disabled={sending || !draft.trim()}
+            disabled={sending || !draft.trim() || recording}
             onClick={() => void handleSend()}
           >
             {sending ? '...' : t.sendMessage}

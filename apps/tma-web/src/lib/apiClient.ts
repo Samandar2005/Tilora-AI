@@ -179,6 +179,24 @@ export async function sendRoleplayTurn(params: {
   );
 }
 
+export async function sendRoleplayVoiceTurn(params: {
+  token: string;
+  scenarioSlug: string;
+  audioBlob: Blob;
+  activeSpeechSec: number;
+  targetAccent: AccentTarget;
+  uiLang: UiLang;
+}): Promise<ChatTurnResponse & { transcript: string; sttProvider: string }> {
+  const form = new FormData();
+  form.append('audio', params.audioBlob, 'roleplay.wav');
+  form.append('scenarioSlug', params.scenarioSlug);
+  form.append('activeSpeechSec', String(params.activeSpeechSec));
+  form.append('targetAccent', params.targetAccent);
+  form.append('uiLang', params.uiLang);
+
+  return apiRequest('/api/v1/chat/voice-turn', { method: 'POST', body: form }, params.token);
+}
+
 export async function synthesizeSpeechBlob(params: {
   token: string;
   text: string;

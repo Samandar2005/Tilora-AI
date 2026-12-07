@@ -14,7 +14,8 @@
     "prisma:seed": "tsx prisma/runSeed.ts",
     "poc:verify": "tsx src/poc/runPoc.ts",
     "poc:recorder": "tsx src/poc/webRecorder.ts",
-    "stress:50": "tsx src/poc/stressTest50.ts"
+    "stress:50": "tsx src/poc/stressTest50.ts",
+    "bot:poll": "tsx src/bot/runPolling.ts"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.2",

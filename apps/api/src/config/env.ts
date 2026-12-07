@@ -41,6 +41,8 @@ const EnvSchema = z.object({
 
   TELEGRAM_BOT_USERNAME: z.string().default('tiloraAi_bot'),
   TELEGRAM_BOT_TOKEN: z.string().optional().default(''),
+  TELEGRAM_WEBHOOK_SECRET: z.string().optional().default(''),
+  TMA_WEB_URL: z.string().optional().default(''),
   TMA_ALLOWED_ORIGIN: z.string().default('*'),
 
   // Auth & Inter-Service Secrets

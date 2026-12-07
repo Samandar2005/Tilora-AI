@@ -18,8 +18,9 @@
 ## Loyiha Tuzilmasi
 ```text
 ├── apps/
-│   ├── api/            # Node.js (Fastify + TypeScript + Prisma + AI Integrations)
+│   ├── api/            # Node.js (Fastify + TypeScript + Prisma + Bot + AI Integrations)
 │   ├── tma-web/        # React + Vite Telegram Mini App (Cloudflare Pages)
+│   ├── mobile/         # Flutter 3.47+ Mobil Ilova (Android/iOS, Oflayn SM-2, Opus 16kbps)
 │   ├── voice-gateway/  # Go WebSocket Audio Splitter & Redis Quota Guard
 │   └── kokoro-tts/     # Self-hosted Kokoro-82M ONNX TTS (FastAPI)
 ├── infra/
@@ -42,10 +43,17 @@
    npm test
    npm run stress:50
    ```
-3. Backend API va Telegram Mini App ni lokal ishga tushirish:
+3. Backend API, Bot va Telegram Mini App ni lokal ishga tushirish:
    ```bash
    npm run dev:api
    npm run dev:tma
+   npm run bot:poll
+   ```
+4. Flutter mobil ilovani tekshirish (`apps/mobile`):
+   ```bash
+   cd apps/mobile
+   flutter analyze
+   flutter test
    ```
 4. Docker Compose orqali barcha servislarni ko'tarish:
    ```bash

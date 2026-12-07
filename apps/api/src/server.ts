@@ -9,6 +9,11 @@ import {
   verifyTiloraToken,
   type TiloraTokenClaims,
 } from './auth/telegramAuth.js';
+import {
+  dispatchTelegramActions,
+  handleTelegramUpdate,
+  type TelegramUpdate,
+} from './bot/telegramBot.js';
 import { env, getActiveGeminiKey } from './config/env.js';
 import {
   POC_DIAGNOSTIC_SENTENCES,
@@ -18,11 +23,13 @@ import {
 } from './domain/phonetics.js';
 import { analyzeAccent, type AccentAnalysisResult } from './integrations/accentAnalyzer.js';
 import { isAzureF0Configured } from './integrations/azureF0.js';
+import { selectProAudioTier } from './integrations/smartCostRouter.js';
 import { transcribeWithFallback } from './integrations/sttRouter.js';
 import { synthesizeWithFallback } from './integrations/ttsRouter.js';
 import { generateWithFallback } from './integrations/zeroBudgetRouter.js';
 import { buildExamExaminerPrompt, buildRoleplayPrompt } from './prompts/tiloraPrompts.js';
 import { createAnonymousSessionUuid } from './security/piiFilter.js';
+import { buildB2BStudentsCsv, type StudentSpeakingRow } from './services/b2bTeachers.js';
 import { QuotaExceededError, type QuotaGuard } from './services/quotaGuard.js';
 import type { TiloraStore } from './store/tiloraStore.js';
 
@@ -408,6 +415,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           userUtterance: body.userUtterance,
         });
 
+    const routingDecision = selectProAudioTier({
+      monthlyStandardSecUsed: 0,
+      monthlyUltraLiveSecUsed: 0,
+      mode: scenario.mode,
+      isPro,
+    });
+
     const llmRes = await llmFn(promptPair.userPrompt, 'en_roleplay', {
       systemInstruction: promptPair.systemInstruction,
       jsonMode: true,
@@ -419,12 +433,135 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       mode: scenario.mode,
       scenarioSlug: scenario.slug,
       llmProvider: llmRes.provider,
-      accentProvider: 'none',
+      accentProvider: routingDecision.tier,
       activeSpeechSec: body.activeSpeechSec,
       feedbackJson: llmRes.data,
     });
 
     return {
+      provider: llmRes.provider,
+      routingTier: routingDecision.tier,
+      latencyMs: llmRes.latencyMs,
+      responseRaw: llmRes.data,
+      quota,
+    };
+  });
+
+  // 6b) Voice Roleplay / Exam Turn Endpoint (RAM-Only Audio STT -> Prompt #1/#2)
+  app.post('/api/v1/chat/voice-turn', async (req) => {
+    const claims = await requireAuth(req);
+    const user = await deps.store.getUserById(claims.sub);
+    const isPro = user?.isPro ?? claims.isPro;
+
+    let audioBuffer: Buffer | null = null;
+    let mimeType = 'audio/wav';
+    let scenarioSlug = 'dispatch-rate-negotiation';
+    let activeSpeechSec = 10;
+    let targetAccent: AccentTarget = user?.targetAccent ?? 'US';
+    let uiLang: UiLang = user?.uiLang ?? claims.uiLang;
+    let examPart = 'Part 1';
+
+    if (req.isMultipart()) {
+      for await (const part of req.parts()) {
+        if (part.type === 'file' && part.fieldname === 'audio') {
+          audioBuffer = await part.toBuffer();
+          mimeType = part.mimetype || 'audio/wav';
+        } else if (part.type === 'field') {
+          if (part.fieldname === 'scenarioSlug') scenarioSlug = String(part.value);
+          if (part.fieldname === 'activeSpeechSec') {
+            activeSpeechSec = Math.max(1, Math.min(300, Number(part.value) || 10));
+          }
+          if (part.fieldname === 'targetAccent' && (part.value === 'US' || part.value === 'UK')) {
+            targetAccent = part.value;
+          }
+          if (
+            part.fieldname === 'uiLang' &&
+            ['uz_latn', 'uz_cyrl', 'ru', 'en'].includes(String(part.value))
+          ) {
+            uiLang = part.value as UiLang;
+          }
+          if (part.fieldname === 'examPart') examPart = String(part.value);
+        }
+      }
+    }
+
+    if (!audioBuffer || audioBuffer.byteLength === 0) {
+      const err = new Error('Audio fayl topilmadi') as Error & { statusCode?: number };
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const scenario = await deps.store.getScenarioBySlug(scenarioSlug);
+    if (!scenario) {
+      audioBuffer.fill(0);
+      const err = new Error(`Ssenariy topilmadi: ${scenarioSlug}`) as Error & { statusCode?: number };
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (!isPro && !scenario.isFreeTier) {
+      audioBuffer.fill(0);
+      const err = new Error('Bu ssenariy Pro obunasida ochiladi.') as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 403;
+      throw err;
+    }
+
+    let quota;
+    try {
+      quota = await deps.quotaGuard.consumeVoiceSeconds(claims.sub, isPro, activeSpeechSec);
+    } catch (e) {
+      audioBuffer.fill(0);
+      throw e;
+    }
+
+    const sessionUuid = createAnonymousSessionUuid();
+    let transcript = '';
+    let sttProvider = 'none';
+    try {
+      const stt = await sttFn({ audioBuffer, mimeType, sessionUuid });
+      transcript = stt.transcript;
+      sttProvider = stt.provider;
+    } finally {
+      audioBuffer.fill(0);
+    }
+
+    const isExam = scenario.mode === 'IELTS' || scenario.mode === 'DTM_CEFR';
+    const promptPair = isExam
+      ? buildExamExaminerPrompt({
+          examType: scenario.mode === 'IELTS' ? 'IELTS' : 'DTM_CEFR',
+          part: examPart,
+          uiLang,
+          transcript: transcript || 'Hello, I am ready to begin.',
+        })
+      : buildRoleplayPrompt({
+          targetAccent,
+          cefrLevel: user?.cefrLevel ?? scenario.cefrTarget,
+          scenarioTitle: scenario.titleJson.en ?? scenario.slug,
+          scenarioTasks: scenario.missionTasks,
+          userUtterance: transcript || 'Hello!',
+        });
+
+    const llmRes = await llmFn(promptPair.userPrompt, 'en_roleplay', {
+      systemInstruction: promptPair.systemInstruction,
+      jsonMode: true,
+      sessionUuid,
+    });
+
+    await deps.store.createConversationSession({
+      userId: claims.sub,
+      mode: scenario.mode,
+      scenarioSlug: scenario.slug,
+      llmProvider: llmRes.provider,
+      accentProvider: sttProvider,
+      activeSpeechSec,
+      feedbackJson: { transcript, reply: llmRes.data },
+    });
+
+    return {
+      transcript,
+      sttProvider,
       provider: llmRes.provider,
       latencyMs: llmRes.latencyMs,
       responseRaw: llmRes.data,
@@ -554,6 +691,58 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       totalWaitlistCount: res.totalCount,
       monetizationTriggerTarget: 60,
     };
+  });
+
+  // 10) @tiloraAi_bot Telegram Webhook Endpoint
+  app.post('/api/v1/bot/webhook', async (req, reply) => {
+    if (env.TELEGRAM_WEBHOOK_SECRET.trim()) {
+      const secretHeader = req.headers['x-telegram-bot-api-secret-token'];
+      if (secretHeader !== env.TELEGRAM_WEBHOOK_SECRET) {
+        return reply.status(403).send({ error: 'INVALID_WEBHOOK_SECRET' });
+      }
+    }
+
+    const update = req.body as TelegramUpdate;
+    const actions = await handleTelegramUpdate(update, {
+      store: deps.store,
+      quotaGuard: deps.quotaGuard,
+      tmaWebUrl: env.TMA_WEB_URL,
+    });
+
+    if (env.TELEGRAM_BOT_TOKEN.trim() && process.env.VITEST !== 'true') {
+      await dispatchTelegramActions(env.TELEGRAM_BOT_TOKEN, actions);
+    }
+
+    return { ok: true, actionsCount: actions.length };
+  });
+
+  // 11) Tilora Teachers B2B CSV/Excel Export Endpoint
+  app.post('/api/v1/b2b/export.csv', async (req, reply) => {
+    await requireAuth(req);
+    const body = z
+      .object({
+        rows: z
+          .array(
+            z.object({
+              studentId: z.string(),
+              displayName: z.string(),
+              groupName: z.string(),
+              cefrLevel: z.string(),
+              avgIntelligibilityPct: z.number(),
+              completedMinutes: z.number(),
+              topWeakRuleId: z.number().int().min(1).max(12).nullable(),
+              lastActiveDate: z.string(),
+            }),
+          )
+          .min(1)
+          .max(500),
+      })
+      .parse(req.body);
+
+    const csv = buildB2BStudentsCsv(body.rows as StudentSpeakingRow[]);
+    reply.header('Content-Type', 'text/csv; charset=utf-8');
+    reply.header('Content-Disposition', 'attachment; filename="tilora-b2b-report.csv"');
+    return csv;
   });
 
   return app;
