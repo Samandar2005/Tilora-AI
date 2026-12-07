@@ -12,6 +12,8 @@ RUN npm --workspace=@tilora/api run prisma:generate && npm --workspace=@tilora/a
 FROM node:22-alpine AS runner
 WORKDIR /app/apps/api
 
+RUN apk add --no-cache ffmpeg
+
 ENV NODE_ENV=production
 COPY --from=builder /app/node_modules /app/node_modules
 COPY --from=builder /app/apps/api/package.json ./package.json

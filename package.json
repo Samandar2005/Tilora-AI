@@ -10,6 +10,7 @@
     "build": "npm --workspace @tilora/api run build",
     "poc:verify": "npm --workspace @tilora/api run poc:verify",
     "poc:recorder": "npm --workspace @tilora/api run poc:recorder",
+    "stress:50": "npm --workspace @tilora/api run stress:50",
     "test": "npm --workspace @tilora/api run test",
     "typecheck": "npm --workspace @tilora/api run typecheck"
   }

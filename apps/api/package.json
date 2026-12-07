@@ -13,7 +13,8 @@
     "prisma:migrate": "prisma migrate deploy --schema=prisma/schema.prisma",
     "prisma:seed": "tsx prisma/runSeed.ts",
     "poc:verify": "tsx src/poc/runPoc.ts",
-    "poc:recorder": "tsx src/poc/webRecorder.ts"
+    "poc:recorder": "tsx src/poc/webRecorder.ts",
+    "stress:50": "tsx src/poc/stressTest50.ts"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.2",

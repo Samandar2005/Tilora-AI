@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { detectAudioContainer, transcodeToWavInRam } from '../audio/ramTranscoder.js';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import { isAzureF0Configured } from './azureF0.js';
@@ -101,8 +102,18 @@ async function transcribeWithAzureF0(
   mimeType: string,
   timeoutMs: number,
 ): Promise<string> {
-  if (!isAzureF0Configured() || !mimeType.includes('wav')) {
+  if (!isAzureF0Configured()) {
     throw new ProviderNotConfiguredError('azure-f0');
+  }
+
+  let wavBuf: Buffer;
+  let shouldWipe = false;
+  try {
+    const transcoded = await transcodeToWavInRam(audioBuffer, mimeType);
+    wavBuf = transcoded.wavBuffer;
+    shouldWipe = transcoded.transcoded && wavBuf !== audioBuffer;
+  } catch {
+    throw new ProviderNotConfiguredError('azure-f0-transcode-unavailable');
   }
 
   const url = `https://${env.AZURE_SPEECH_REGION}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=en-US`;
@@ -117,7 +128,7 @@ async function transcribeWithAzureF0(
         'Ocp-Apim-Subscription-Key': env.AZURE_SPEECH_KEY,
         'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=16000',
       },
-      body: new Uint8Array(audioBuffer),
+      body: new Uint8Array(wavBuf),
     });
 
     if (!res.ok) {
@@ -128,6 +139,9 @@ async function transcribeWithAzureF0(
     return json.DisplayText?.trim() ?? '';
   } finally {
     clearTimeout(timer);
+    if (shouldWipe) {
+      wavBuf.fill(0);
+    }
   }
 }
 
@@ -146,7 +160,9 @@ async function transcribeWithGemini(
     httpOptions: { apiVersion: 'v1beta', timeout: timeoutMs },
   });
 
-  const normalizedMime = mimeType.split(';')[0].trim();
+  const container = detectAudioContainer(audioBuffer, mimeType);
+  const normalizedMime =
+    container !== 'unknown' ? `audio/${container}` : mimeType.split(';')[0].trim();
 
   const response = await ai.models.generateContent({
     model: env.GEMINI_TRANSCRIBE_MODEL,

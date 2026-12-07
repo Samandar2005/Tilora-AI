@@ -1,5 +1,10 @@
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
+import {
+  detectAudioContainer,
+  transcodeToWavInRam,
+  type RamTranscodeOptions,
+} from '../audio/ramTranscoder.js';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { getRuleById, type AccentTarget, type UiLang } from '../domain/phonetics.js';
 import {
@@ -137,11 +142,12 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
     httpOptions: { apiVersion: 'v1beta', timeout: 25_000 },
   });
 
-  const normalizedMime = params.mimeType.split(';')[0].trim() as
-    | 'audio/wav'
-    | 'audio/mp3'
-    | 'audio/webm'
-    | 'audio/ogg';
+  const container = detectAudioContainer(params.audioBuffer, params.mimeType);
+  const normalizedMime = (
+    container !== 'unknown'
+      ? `audio/${container}`
+      : params.mimeType.split(';')[0].trim()
+  ) as 'audio/wav' | 'audio/mp3' | 'audio/webm' | 'audio/ogg' | 'audio/mp4';
 
   const interaction = await ai.interactions.create({
     model: env.GEMINI_FLASH_MODEL,
@@ -203,20 +209,28 @@ export async function analyzeAccent(params: {
   uiLang: UiLang;
   sessionUuid?: string;
   quotaTracker?: AzureF0QuotaTracker;
+  transcodeOptions?: RamTranscodeOptions;
 }): Promise<AccentAnalysisResult> {
   const start = performance.now();
   const sessionUuid = params.sessionUuid ?? createAnonymousSessionUuid();
   const tracker = params.quotaTracker ?? azureQuotaTracker;
 
-  const canUseAzure =
-    isAzureF0Configured() &&
-    !tracker.isNearMonthlyLimit() &&
-    params.mimeType.includes('wav');
+  const canUseAzure = isAzureF0Configured() && !tracker.isNearMonthlyLimit();
 
   if (canUseAzure) {
+    let azureWav: Buffer | null = null;
+    let shouldWipeAzureWav = false;
     try {
+      const transcoded = await transcodeToWavInRam(
+        params.audioBuffer,
+        params.mimeType,
+        params.transcodeOptions,
+      );
+      azureWav = transcoded.wavBuffer;
+      shouldWipeAzureWav = transcoded.transcoded && azureWav !== params.audioBuffer;
+
       const azureJson = await assessPronunciationWithAzureF0({
-        wavBuffer: params.audioBuffer,
+        wavBuffer: azureWav,
         referenceText: params.expectedTextOrPrompt,
         targetAccent: params.targetAccent,
       });
@@ -288,6 +302,10 @@ export async function analyzeAccent(params: {
       console.warn(
         `[AccentAnalyzer] Azure F0 ishlamadi (${err instanceof Error ? err.message : 'xato'}), Gemini Native Audio (#4) ga o'tilmoqda...`,
       );
+    } finally {
+      if (shouldWipeAzureWav && azureWav) {
+        azureWav.fill(0);
+      }
     }
   } else if (isAzureF0Configured() && tracker.isNearMonthlyLimit()) {
     console.warn(

@@ -54,11 +54,13 @@
 * `apps/api/src/domain/scenarios.ts` & `seedScenarios.ts` — 14 ta mahalliylashtirilgan ssenariy
 * `apps/api/src/prompts/tiloraPrompts.ts` — 4 ta System Prompt (Roleplay, DTM/IELTS, Azure Coach, Gemini Native Audio)
 * `apps/api/src/integrations/zeroBudgetRouter.ts` — Multi-provider LLM fallback router
+* `apps/api/src/audio/ramTranscoder.ts` — WebM/OGG/MP4 -> 16kHz PCM WAV RAM-pipe transkoderi (`0 MB` disk)
 * `apps/api/src/integrations/azureF0.ts` & `accentAnalyzer.ts` — Azure F0 (85% chegarada Gemini Native Audio ga o'tadi)
 * `apps/api/src/integrations/sttRouter.ts`, `ttsRouter.ts`, `r2Cache.ts` — STT/TTS fallback va Cloudflare R2 kesh
 * `apps/api/src/services/quotaGuard.ts` — Toshkent (`UTC+5`) kunlik kvota guard (`1` test + `180s` suhbat)
 * `apps/api/src/store/tiloraStore.ts` — `PrismaTiloraStore` + testlar uchun `InMemoryTiloraStore`
 * `apps/api/src/server.ts` & `index.ts` — Fastify REST API serveri
+* `apps/api/src/poc/stressTest50.ts` — 50 parallel sessiyali `429` stress-testi
 * `apps/kokoro-tts/` — Self-hosted ONNX TTS Docker servisi
 * `apps/voice-gateway/` — Go WebSocket RAM-only audio shlyuzi va Redis kvota guard
 * `infra/docker-compose.oracle.yml` — Oracle VM uchun yagona Docker Compose steki
@@ -72,6 +74,7 @@ npm --workspace @tilora/api run prisma:generate
 npm run typecheck
 npm run build
 npm test
+npm run stress:50
 python -m py_compile apps/kokoro-tts/app.py
 ```
 
@@ -80,7 +83,7 @@ python -m py_compile apps/kokoro-tts/app.py
 ## 6. Bosqichlar Holati va Tarix
 * **[Yakunlandi] 0-Bosqich:** Loyiha tahlili, monorepo karkasi, PII filtri, Top-12 fonetika, 4 ta System Prompt, Multi-provider LLM/STT/TTS/Accent routerlari, jonli API PoC (`poc:verify`, `poc:recorder`), GitHub CI/CD.
 * **[Yakunlandi] 1-Bosqich:** Prisma sxemasi (`PhonemeStat`, `Scenario`, `WaitlistEntry` qo'shildi) va SQL migratsiya, 14 ta ssenariy seed, Telegram `initData` Auth + JWT, Toshkent (`UTC+5`) QuotaGuard, R2 kesh, Fastify API serveri, Kokoro-82M TTS konteyneri, Go Voice Gateway, `infra/docker-compose.oracle.yml` va `14/14` Vitest testlari.
-* **[Navbatda] 2-Bosqich:** WebM/Opus -> WAV RAM transkodlash qatlami + `50` parallel sessiyali `429` stress-testi.
-* **[Rejada] 3-Bosqich:** `apps/tma-web` (React + Vite Telegram Mini App — 60s Aksent Rentgeni, 9:16 Viral Stories kartasi, 4 alifbo, Roleplay va Waitlist).
+* **[Yakunlandi] 2-Bosqich:** `ramTranscoder.ts` (WebM/OGG/MP4 -> 16kHz PCM WAV `ffmpeg` RAM pipe + `fill(0)` tozalash), `apps/api/Dockerfile` ga `ffmpeg`, Go `http.Transport` ulanish puli, `18/18` Vitest testlari va `50/50` parallel sessiyali `429` stress-testi (`max: 99ms`, `0 MB` disk).
+* **[Navbatda] 3-Bosqich:** `apps/tma-web` (React + Vite Telegram Mini App — 60s Aksent Rentgeni, 9:16 Viral Stories kartasi, 4 alifbo, Roleplay va Waitlist).
 * **[Rejada] 4-Bosqich:** Payme/Click/Uzum + OFD (Web-to-App), O'RQ-547 Toshkent VPS DB migratsiyasi va `apps/mobile` (Flutter ilova).
 * **[Rejada] 5-Bosqich:** Smart Cost Router, RevenueCat IAP bilan do'konlarga reliz, Tilora Teachers B2B paneli va IT Park.

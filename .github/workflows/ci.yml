@@ -55,6 +55,9 @@ jobs:
       - name: Run unit & integration tests (Vitest)
         run: npm test
 
+      - name: Run 50-session 429 stress verification
+        run: npm run stress:50
+
   kokoro-and-gateway-ci:
     name: Validate Kokoro TTS (Python) & Voice Gateway (Go)
     runs-on: ubuntu-latest

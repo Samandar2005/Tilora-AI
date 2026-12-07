@@ -39,6 +39,7 @@
    npm run typecheck
    npm run build
    npm test
+   npm run stress:50
    ```
 3. Backend API serverini lokal ishga tushirish:
    ```bash
