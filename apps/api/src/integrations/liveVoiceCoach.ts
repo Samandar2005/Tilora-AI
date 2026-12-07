@@ -75,70 +75,6 @@ export interface DualVoiceTurnResult {
   latencyMs: number;
 }
 
-const LIVE_COACH_SCHEMA = {
-  type: 'object',
-  properties: {
-    heard_transcript: { type: 'string' },
-    intended_english: { type: 'string' },
-    better_native_variant: { type: 'string' },
-    upgrade_reason_uz: { type: 'string' },
-    intelligibility_pct: { type: 'number' },
-    accent_influence: { type: 'string', enum: ['Past', "O'rta", 'Kuchli'] },
-    estimated_cefr: { type: 'string', enum: ['A2', 'B1', 'B2', 'C1'] },
-    words: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          word: { type: 'string' },
-          score: { type: 'number' },
-          color: { type: 'string', enum: ['green', 'yellow', 'red'] },
-          uz_rule_id: { type: 'integer' },
-          tip_localized: { type: 'string' },
-        },
-        required: ['word', 'score', 'color', 'uz_rule_id', 'tip_localized'],
-      },
-    },
-    turn_status: {
-      type: 'string',
-      enum: ['needs_repair', 'fixed_and_continue', 'continue_chat'],
-    },
-    retry_target: { type: 'string' },
-    ai_partner_reply: { type: 'string' },
-    next_reply_ideas: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          label_localized: { type: 'string' },
-          english: { type: 'string' },
-          level: { type: 'string' },
-        },
-        required: ['label_localized', 'english', 'level'],
-      },
-    },
-    spoken_feedback_localized: { type: 'string' },
-    native_demo_phrase: { type: 'string' },
-    followup_question_en: { type: 'string' },
-  },
-  required: [
-    'heard_transcript',
-    'intended_english',
-    'better_native_variant',
-    'upgrade_reason_uz',
-    'intelligibility_pct',
-    'accent_influence',
-    'estimated_cefr',
-    'words',
-    'turn_status',
-    'retry_target',
-    'ai_partner_reply',
-    'next_reply_ideas',
-    'spoken_feedback_localized',
-    'native_demo_phrase',
-  ],
-};
-
 function parseJsonClean(raw: string): unknown {
   const cleaned = raw
     .trim()
@@ -146,7 +82,11 @@ function parseJsonClean(raw: string): unknown {
     .replace(/^```\s*/i, '')
     .replace(/```$/i, '')
     .trim();
-  const parsed = JSON.parse(cleaned);
+  const startIdx = cleaned.indexOf('{');
+  const endIdx = cleaned.lastIndexOf('}');
+  const jsonSlice =
+    startIdx >= 0 && endIdx > startIdx ? cleaned.slice(startIdx, endIdx + 1) : cleaned;
+  const parsed = JSON.parse(jsonSlice);
   return Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
 }
 
@@ -274,13 +214,9 @@ export async function runDualVoiceCoachTurn(params: {
             mime_type: normalizedMime,
           },
         ],
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: LIVE_COACH_SCHEMA,
-        },
         generation_config: {
           temperature: 0.2,
+          max_output_tokens: 550,
         },
       },
       { maxRetries: 1 },
