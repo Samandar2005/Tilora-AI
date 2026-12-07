@@ -5,7 +5,7 @@ import 'package:tilora_mobile/main.dart';
 import 'package:tilora_mobile/ui/features/home/view_models/app_view_model.dart';
 
 void main() {
-  testWidgets('Tilora mobile app navigates tabs, grades SM-2 card, and switches 4 scripts', (
+  testWidgets('Tilora mobile app opens Real-Time Voice Coach, navigates tabs, grades SM-2, and switches scripts', (
     WidgetTester tester,
   ) async {
     final vm = AppViewModel(
@@ -15,6 +15,11 @@ void main() {
 
     await tester.pumpWidget(TiloraMobileApp(viewModel: vm));
     expect(find.text('Tilora AI'), findsOneWidget);
+    expect(find.text('Jonli Ovozli Murabbiy (Variant B)'), findsOneWidget);
+
+    // Navigate to 12 Rules tab
+    await tester.tap(find.text('12 Qoida'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('10 daqiqa suhbat trafiki'), findsOneWidget);
 
     // Navigate to DTM & IELTS Drills tab
@@ -38,6 +43,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Рус'));
     await tester.pumpAndSettle();
-    expect(find.text('12 правил'), findsOneWidget);
+    expect(find.text('Голос AI'), findsOneWidget);
   });
 }

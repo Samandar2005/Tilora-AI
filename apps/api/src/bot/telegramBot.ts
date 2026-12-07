@@ -284,3 +284,60 @@ export async function dispatchTelegramActions(
     }
   }
 }
+
+/**
+ * Starts Telegram Bot API long-polling loop sharing the provided store & quotaGuard.
+ * Clears any stale webhook first and stops cleanly when `signal` aborts.
+ */
+export async function startTelegramPolling(params: {
+  botToken: string;
+  botUsername: string;
+  store: TiloraStore;
+  quotaGuard: QuotaGuard;
+  tmaWebUrl?: string;
+  signal: AbortSignal;
+}): Promise<void> {
+  if (!params.botToken.trim()) return;
+
+  try {
+    await fetch(
+      `https://api.telegram.org/bot${params.botToken}/deleteWebhook?drop_pending_updates=false`,
+      { signal: params.signal },
+    );
+  } catch {
+    // Non-fatal startup webhook clear
+  }
+
+  let offset = 0;
+  console.log(`[@${params.botUsername}] Long-polling faollashdi (Telegramda /start yuboring).`);
+
+  while (!params.signal.aborted) {
+    try {
+      const res = await fetch(
+        `https://api.telegram.org/bot${params.botToken}/getUpdates?timeout=25&offset=${offset}`,
+        { signal: params.signal },
+      );
+      if (res.status === 409) {
+        console.warn('[TelegramBot] 409 Conflict — boshqa polling/webhook faol, 5s kutilmoqda...');
+        await new Promise((r) => setTimeout(r, 5000));
+        continue;
+      }
+      const data = (await res.json()) as { ok: boolean; result?: TelegramUpdate[] };
+      if (data.ok && data.result) {
+        for (const update of data.result) {
+          offset = update.update_id + 1;
+          const actions = await handleTelegramUpdate(update, {
+            store: params.store,
+            quotaGuard: params.quotaGuard,
+            tmaWebUrl: params.tmaWebUrl,
+          });
+          await dispatchTelegramActions(params.botToken, actions);
+        }
+      }
+    } catch (err) {
+      if (params.signal.aborted) break;
+      console.error('[TelegramBot] Polling error:', err);
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+}

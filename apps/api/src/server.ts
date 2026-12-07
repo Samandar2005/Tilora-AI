@@ -23,6 +23,10 @@ import {
 } from './domain/phonetics.js';
 import { analyzeAccent, type AccentAnalysisResult } from './integrations/accentAnalyzer.js';
 import { isAzureF0Configured } from './integrations/azureF0.js';
+import {
+  runDualVoiceCoachTurn,
+  type DualVoiceTurnResult,
+} from './integrations/liveVoiceCoach.js';
 import { selectProAudioTier } from './integrations/smartCostRouter.js';
 import { transcribeWithFallback } from './integrations/sttRouter.js';
 import { synthesizeWithFallback } from './integrations/ttsRouter.js';
@@ -32,11 +36,13 @@ import { createAnonymousSessionUuid } from './security/piiFilter.js';
 import { buildB2BStudentsCsv, type StudentSpeakingRow } from './services/b2bTeachers.js';
 import { QuotaExceededError, type QuotaGuard } from './services/quotaGuard.js';
 import type { TiloraStore } from './store/tiloraStore.js';
+import { saveOptInTrainingSample } from './training/datasetCollector.js';
 
 export interface ServerDeps {
   store: TiloraStore;
   quotaGuard: QuotaGuard;
   analyzeAccentFn?: typeof analyzeAccent;
+  runDualVoiceCoachFn?: typeof runDualVoiceCoachTurn;
   transcribeFn?: typeof transcribeWithFallback;
   synthesizeFn?: typeof synthesizeWithFallback;
   generateLlmFn?: typeof generateWithFallback;
@@ -92,6 +98,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   const analyzeFn = deps.analyzeAccentFn ?? analyzeAccent;
+  const dualCoachFn = deps.runDualVoiceCoachFn ?? runDualVoiceCoachTurn;
   const sttFn = deps.transcribeFn ?? transcribeWithFallback;
   const ttsFn = deps.synthesizeFn ?? synthesizeWithFallback;
   const llmFn = deps.generateLlmFn ?? generateWithFallback;
@@ -565,6 +572,145 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       provider: llmRes.provider,
       latencyMs: llmRes.latencyMs,
       responseRaw: llmRes.data,
+      quota,
+    };
+  });
+
+  // 6c) Variant B Real-Time Dual-Voice Coach Turn (English Input -> Uzbek Spoken Analysis + English Native Demo)
+  app.post('/api/v1/coach/live-voice-turn', async (req) => {
+    const claims = await requireAuth(req);
+    const user = await deps.store.getUserById(claims.sub);
+    const isPro = user?.isPro ?? claims.isPro;
+
+    let audioBuffer: Buffer | null = null;
+    let mimeType = 'audio/wav';
+    let expectedText = '';
+    let activeSpeechSec = 10;
+    let targetAccent: AccentTarget = user?.targetAccent ?? 'US';
+    let uiLang: UiLang = user?.uiLang ?? claims.uiLang;
+    let optInDataset = false;
+
+    if (req.isMultipart()) {
+      for await (const part of req.parts()) {
+        if (part.type === 'file' && part.fieldname === 'audio') {
+          audioBuffer = await part.toBuffer();
+          mimeType = part.mimetype || 'audio/wav';
+        } else if (part.type === 'field') {
+          if (part.fieldname === 'expectedText') expectedText = String(part.value);
+          if (part.fieldname === 'activeSpeechSec') {
+            activeSpeechSec = Math.max(1, Math.min(180, Number(part.value) || 10));
+          }
+          if (part.fieldname === 'targetAccent' && (part.value === 'US' || part.value === 'UK')) {
+            targetAccent = part.value;
+          }
+          if (
+            part.fieldname === 'uiLang' &&
+            ['uz_latn', 'uz_cyrl', 'ru', 'en'].includes(String(part.value))
+          ) {
+            uiLang = part.value as UiLang;
+          }
+          if (part.fieldname === 'optInDataset') {
+            optInDataset = String(part.value) === 'true';
+          }
+        }
+      }
+    } else {
+      const jsonBody = z
+        .object({
+          audioBase64: z.string().min(10),
+          mimeType: z.string().default('audio/wav'),
+          expectedText: z.string().optional().default(''),
+          activeSpeechSec: z.coerce.number().int().min(1).max(180).default(10),
+          targetAccent: z.enum(['US', 'UK']).optional(),
+          uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
+          optInDataset: z.boolean().optional().default(false),
+        })
+        .parse(req.body);
+
+      audioBuffer = Buffer.from(jsonBody.audioBase64, 'base64');
+      mimeType = jsonBody.mimeType;
+      expectedText = jsonBody.expectedText;
+      activeSpeechSec = jsonBody.activeSpeechSec;
+      if (jsonBody.targetAccent) targetAccent = jsonBody.targetAccent;
+      if (jsonBody.uiLang) uiLang = jsonBody.uiLang;
+      optInDataset = jsonBody.optInDataset;
+    }
+
+    if (!audioBuffer || audioBuffer.byteLength === 0) {
+      const err = new Error('Audio fayl topilmadi') as Error & { statusCode?: number };
+      err.statusCode = 400;
+      throw err;
+    }
+
+    let quota;
+    try {
+      quota = await deps.quotaGuard.consumeVoiceSeconds(claims.sub, isPro, activeSpeechSec);
+    } catch (e) {
+      audioBuffer.fill(0);
+      throw e;
+    }
+
+    const sessionUuid = createAnonymousSessionUuid();
+    let result: DualVoiceTurnResult;
+    try {
+      result = await dualCoachFn({
+        audioBuffer,
+        mimeType,
+        expectedText: expectedText || undefined,
+        targetAccent,
+        uiLang,
+        sessionUuid,
+      });
+
+      if (optInDataset) {
+        const ruleIds = Array.from(
+          new Set(
+            result.analysis.words
+              .map((w) => w.uz_rule_id)
+              .filter((id): id is number => typeof id === 'number' && id >= 1 && id <= 12),
+          ),
+        );
+        await saveOptInTrainingSample({
+          baseDir: env.TRAINING_DATA_DIR,
+          sessionUuid,
+          audioBuffer,
+          expectedText,
+          heardTranscript: result.analysis.heard_transcript,
+          intendedEnglish: result.analysis.intended_english,
+          uzRuleIds: ruleIds,
+          intelligibilityPct: result.analysis.intelligibility_pct,
+          spokenFeedbackUz: result.analysis.spoken_feedback_localized,
+          nativeDemoPhrase: result.analysis.native_demo_phrase,
+          targetAccent,
+          uiLang,
+          region: user?.region ?? undefined,
+          cefrLevel: user?.cefrLevel,
+        });
+      }
+    } finally {
+      audioBuffer.fill(0);
+    }
+
+    for (const w of result.analysis.words) {
+      if (w.uz_rule_id && w.uz_rule_id >= 1 && w.uz_rule_id <= 12) {
+        await deps.store.upsertPhonemeStat(claims.sub, w.uz_rule_id, w.score);
+      }
+    }
+
+    await deps.store.createConversationSession({
+      userId: claims.sub,
+      mode: 'FREE_TALK',
+      scenarioSlug: 'live-dual-voice-coach',
+      llmProvider: result.providers.analyzer,
+      accentProvider: `${result.providers.feedbackTts}+${result.providers.englishDemoTts}`,
+      activeSpeechSec,
+      overallScore: result.analysis.intelligibility_pct,
+      examBandScore: result.analysis.estimated_cefr,
+      feedbackJson: result.analysis,
+    });
+
+    return {
+      ...result,
       quota,
     };
   });

@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import type { AccentTarget } from '../domain/phonetics.js';
 import { isAzureF0Configured, synthesizeWithAzureF0 } from './azureF0.js';
+import { audioProviderCooldown } from './providerCooldown.js';
 import { buildR2AudioObjectKey, getCachedAudioFromR2, putCachedAudioToR2 } from './r2Cache.js';
 import { isFallbackEligibleError, ProviderNotConfiguredError, ProviderUnavailableError } from './zeroBudgetRouter.js';
 
@@ -213,6 +214,9 @@ export async function synthesizeWithFallback(params: {
   ];
 
   for (const provider of chain) {
+    if (audioProviderCooldown.isCoolingDown(`tts:${provider.name}`)) {
+      continue;
+    }
     try {
       const { buffer, mimeType } = await provider.fn();
       if (r2Key) {
@@ -230,6 +234,9 @@ export async function synthesizeWithFallback(params: {
       }
       const { eligible, code } = isFallbackEligibleError(err);
       if (eligible) {
+        if (code === 401 || code === 403) {
+          audioProviderCooldown.markCooldown(`tts:${provider.name}`, 5 * 60_000, `HTTP ${code}`);
+        }
         console.warn(`[TTSRouter] ${provider.name} band (${code}), zaxiraga o'tilmoqda...`);
         continue;
       }

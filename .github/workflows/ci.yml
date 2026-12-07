@@ -66,8 +66,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate Kokoro TTS Python syntax
-        run: python3 -m py_compile apps/kokoro-tts/app.py
+      - name: Validate Kokoro TTS & training Python syntax
+        run: python3 -m py_compile apps/kokoro-tts/app.py training/train_whisper_lora.py training/train_phoneme_gop.py
 
       - name: Setup Go & build Voice Gateway
         uses: actions/setup-go@v5

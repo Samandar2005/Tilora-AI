@@ -2,9 +2,25 @@ import type { UiLang } from '../types.ts';
 
 export interface TranslationPack {
   slogan: string;
+  navLiveCoach: string;
   navXray: string;
   navPhonetics: string;
   navRoleplay: string;
+  liveTitle: string;
+  liveSubtitle: string;
+  liveStartOrb: string;
+  liveStopOrb: string;
+  liveListening: string;
+  liveSpeechDetected: string;
+  liveThinking: string;
+  livePlayingUz: string;
+  livePlayingEn: string;
+  liveSendNow: string;
+  liveHeardLabel: string;
+  liveReplayUz: string;
+  liveReplayEn: string;
+  liveFreeSpeechOpt: string;
+  liveOptInDataset: string;
   quotaTestsLeft: string;
   quotaVoiceLeft: string;
   proBadge: string;
@@ -70,9 +86,25 @@ export const LANG_LABELS: Record<UiLang, string> = {
 export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
   uz_latn: {
     slogan: 'Inglizchada erkin va sof aksentda gapir',
-    navXray: 'Aksent Rentgeni',
+    navLiveCoach: 'Ovozli AI',
+    navXray: 'Rentgen',
     navPhonetics: '12 Qoida',
     navRoleplay: 'Roleplay',
+    liveTitle: 'Jonli Ovozli Murabbiy (Real-Time)',
+    liveSubtitle: 'Inglizcha gapiring — AI xatongizni o‘zbekcha ovozda tahlil qilib, to‘g‘ri talaffuzni aytib beradi.',
+    liveStartOrb: 'Jonli Suhbatni Yoqish',
+    liveStopOrb: 'Mikrofonni O‘chirish',
+    liveListening: 'Eshityapman... Inglizcha gapiring (tugatsangiz o‘zi yuboradi)',
+    liveSpeechDetected: 'Ovoz aniqlandi! Gapirishda davom eting...',
+    liveThinking: 'Akustik tahlil va o‘zbekcha ovoz tayyorlanmoqda...',
+    livePlayingUz: 'O‘zbekcha tahlil aytilmoqda...',
+    livePlayingEn: 'To‘g‘ri inglizcha talaffuz namunasi...',
+    liveSendNow: 'Hozir yuborish',
+    liveHeardLabel: 'Eshitilgan nutq:',
+    liveReplayUz: 'O‘zbekcha izohni qayta eshitish',
+    liveReplayEn: 'To‘g‘ri inglizcha talaffuzni eshitish',
+    liveFreeSpeechOpt: 'Erkin gapirish (matnsiz)',
+    liveOptInDataset: 'O‘zbek aksentini o‘qitish uchun anonim ovoz hissasiga roziman',
     quotaTestsLeft: 'Test:',
     quotaVoiceLeft: 'Suhbat:',
     proBadge: 'PRO',
@@ -129,9 +161,25 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
   },
   uz_cyrl: {
     slogan: 'Инглизчада эркин ва соф акцентда гапир',
-    navXray: 'Акцент Рентгени',
+    navLiveCoach: 'Овозли AI',
+    navXray: 'Рентген',
     navPhonetics: '12 Қоида',
     navRoleplay: 'Ролплей',
+    liveTitle: 'Жонли Овозли Мураббий (Real-Time)',
+    liveSubtitle: 'Инглизча гапиринг — AI хатонгизни ўзбекча овоздa таҳлил қилиб, тўғри талаффузни айтиб беради.',
+    liveStartOrb: 'Жонли Суҳбатни Ёқиш',
+    liveStopOrb: 'Микрофонни Ўчириш',
+    liveListening: 'Эшитяпман... Инглизча гапиринг',
+    liveSpeechDetected: 'Овоз аниқланди! Давом этинг...',
+    liveThinking: 'Акустик таҳлил ва ўзбекча овоз тайёрланмоқда...',
+    livePlayingUz: 'Ўзбекча таҳлил айтилмоқда...',
+    livePlayingEn: 'Тўғри инглизча талаффуз намунаси...',
+    liveSendNow: 'Ҳозир юбориш',
+    liveHeardLabel: 'Эшитилган нутқ:',
+    liveReplayUz: 'Ўзбекча изоҳни эшитиш',
+    liveReplayEn: 'Инглизча намунани эшитиш',
+    liveFreeSpeechOpt: 'Эркин гапириш (матнсиз)',
+    liveOptInDataset: 'Ўзбек акцентини ўқитиш учун аноним овоз ҳиссасига розиман',
     quotaTestsLeft: 'Тест:',
     quotaVoiceLeft: 'Суҳбат:',
     proBadge: 'PRO',
@@ -188,9 +236,25 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
   },
   ru: {
     slogan: 'Чистый английский акцент с AI',
-    navXray: 'Рентген акцента',
+    navLiveCoach: 'Голос AI',
+    navXray: 'Рентген',
     navPhonetics: '12 правил',
     navRoleplay: 'Ролплей',
+    liveTitle: 'Живой Голосовой Тренер (Real-Time)',
+    liveSubtitle: 'Говорите по-английски — AI голосом разберёт ошибки и покажет правильное произношение.',
+    liveStartOrb: 'Включить голосовой режим',
+    liveStopOrb: 'Выключить микрофон',
+    liveListening: 'Слушаю... Говорите по-английски',
+    liveSpeechDetected: 'Речь распознана! Продолжайте...',
+    liveThinking: 'Идёт акустический анализ и синтез речи...',
+    livePlayingUz: 'Озвучиваю разбор ошибок...',
+    livePlayingEn: 'Эталонное английское произношение...',
+    liveSendNow: 'Отправить сейчас',
+    liveHeardLabel: 'Распознано:',
+    liveReplayUz: 'Повторить разбор',
+    liveReplayEn: 'Повторить образец',
+    liveFreeSpeechOpt: 'Свободная речь (без текста)',
+    liveOptInDataset: 'Разрешаю анонимное использование записи для обучения узбекского акцента',
     quotaTestsLeft: 'Тест:',
     quotaVoiceLeft: 'Речь:',
     proBadge: 'PRO',
@@ -247,9 +311,25 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
   },
   en: {
     slogan: 'Find your true English voice',
-    navXray: 'Accent X-Ray',
+    navLiveCoach: 'Voice AI',
+    navXray: 'X-Ray',
     navPhonetics: '12 Rules',
     navRoleplay: 'Roleplay',
+    liveTitle: 'Real-Time Voice Coach (Hands-Free)',
+    liveSubtitle: 'Speak English naturally — AI analyzes your accent aloud and demonstrates native pronunciation.',
+    liveStartOrb: 'Start Live Voice Session',
+    liveStopOrb: 'Stop Microphone',
+    liveListening: 'Listening... Speak English (auto-sends on pause)',
+    liveSpeechDetected: 'Speech detected! Keep talking...',
+    liveThinking: 'Analyzing acoustics & synthesizing dual-voice reply...',
+    livePlayingUz: 'Playing spoken coaching feedback...',
+    livePlayingEn: 'Playing native pronunciation demo...',
+    liveSendNow: 'Send Now',
+    liveHeardLabel: 'Heard verbatim:',
+    liveReplayUz: 'Replay Coaching',
+    liveReplayEn: 'Replay Native Demo',
+    liveFreeSpeechOpt: 'Free Speech (no script)',
+    liveOptInDataset: 'Allow anonymous audio contribution to train Uzbek-accent AI',
     quotaTestsLeft: 'Test:',
     quotaVoiceLeft: 'Voice:',
     proBadge: 'PRO',

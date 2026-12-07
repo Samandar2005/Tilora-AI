@@ -696,6 +696,80 @@ button:disabled {
   z-index: 30;
 }
 
+.bottom-nav-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.prompt-picker select {
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  font-size: 13px;
+  background: var(--white);
+  color: var(--ink);
+}
+
+.orb-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin: 18px 0 12px;
+}
+
+.voice-orb {
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, var(--indigo), var(--teal));
+  box-shadow: 0 12px 28px rgba(13, 115, 119, 0.28);
+  transition: transform 0.12s ease, box-shadow 0.2s ease;
+}
+
+.voice-orb.phase-listening,
+.voice-orb.phase-speaking {
+  background: linear-gradient(135deg, #0D7377, #1DB99A);
+  box-shadow: 0 0 0 12px rgba(13, 115, 119, 0.18);
+}
+
+.voice-orb.phase-thinking {
+  background: linear-gradient(135deg, #1B365D, #456990);
+}
+
+.voice-orb.phase-playing_uz,
+.voice-orb.phase-playing_en {
+  background: linear-gradient(135deg, #1B365D, #0D7377);
+  box-shadow: 0 0 0 10px rgba(27, 54, 93, 0.18);
+}
+
+.orb-inner {
+  font-size: 34px;
+  color: var(--white);
+}
+
+.orb-controls {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.optin-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 8px;
+}
+
 .nav-btn {
   border: none;
   background: transparent;

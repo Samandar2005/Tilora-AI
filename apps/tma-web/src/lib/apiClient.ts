@@ -4,6 +4,7 @@ import type {
   ChatTurnResponse,
   DailyQuota,
   DiagnosticSentence,
+  LiveVoiceCoachResponse,
   PhonemeStat,
   PhoneticRule,
   ScenarioItem,
@@ -195,6 +196,26 @@ export async function sendRoleplayVoiceTurn(params: {
   form.append('uiLang', params.uiLang);
 
   return apiRequest('/api/v1/chat/voice-turn', { method: 'POST', body: form }, params.token);
+}
+
+export async function sendLiveVoiceCoachTurn(params: {
+  token: string;
+  audioBlob: Blob;
+  expectedText?: string;
+  activeSpeechSec: number;
+  targetAccent: AccentTarget;
+  uiLang: UiLang;
+  optInDataset: boolean;
+}): Promise<LiveVoiceCoachResponse> {
+  const form = new FormData();
+  form.append('audio', params.audioBlob, 'coach.wav');
+  if (params.expectedText) form.append('expectedText', params.expectedText);
+  form.append('activeSpeechSec', String(params.activeSpeechSec));
+  form.append('targetAccent', params.targetAccent);
+  form.append('uiLang', params.uiLang);
+  form.append('optInDataset', String(params.optInDataset));
+
+  return apiRequest('/api/v1/coach/live-voice-turn', { method: 'POST', body: form }, params.token);
 }
 
 export async function synthesizeSpeechBlob(params: {

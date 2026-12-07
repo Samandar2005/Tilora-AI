@@ -42,6 +42,7 @@ const EnvSchema = z.object({
   TELEGRAM_BOT_USERNAME: z.string().default('tiloraAi_bot'),
   TELEGRAM_BOT_TOKEN: z.string().optional().default(''),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional().default(''),
+  TELEGRAM_BOT_POLLING: z.string().optional().default('auto'),
   TMA_WEB_URL: z.string().optional().default(''),
   TMA_ALLOWED_ORIGIN: z.string().default('*'),
 
@@ -76,6 +77,7 @@ const EnvSchema = z.object({
   // Stage 1 Infrastructure (Oracle Free VPS / Cloudflare R2)
   DATABASE_URL: z.string().optional().default(''),
   REDIS_URL: z.string().optional().default(''),
+  TRAINING_DATA_DIR: z.string().default('training-data'),
   CLOUDFLARE_R2_ENDPOINT: z.string().optional().default(''),
   CLOUDFLARE_R2_BUCKET: z.string().optional().default(''),
   CLOUDFLARE_R2_ACCESS_KEY_ID: z.string().optional().default(''),

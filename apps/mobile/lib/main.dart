@@ -3,6 +3,7 @@ import 'data/repositories/offline_cache_repository.dart';
 import 'data/services/audio_pipeline_service.dart';
 import 'l10n/app_strings.dart';
 import 'ui/core/tilora_theme.dart';
+import 'ui/features/coach/views/live_coach_view.dart';
 import 'ui/features/drills/views/drills_exam_view.dart';
 import 'ui/features/home/view_models/app_view_model.dart';
 import 'ui/features/settings/views/settings_view.dart';
@@ -29,6 +30,7 @@ class TiloraMobileApp extends StatelessWidget {
       builder: (context, _) {
         final s = AppStrings.of(viewModel.uiLang);
         final pages = [
+          LiveCoachView(viewModel: viewModel),
           AccentXRayView(viewModel: viewModel),
           DrillsExamView(viewModel: viewModel),
           VocabularySm2View(viewModel: viewModel),
@@ -60,6 +62,10 @@ class TiloraMobileApp extends StatelessWidget {
               selectedIndex: viewModel.selectedTab,
               onDestinationSelected: viewModel.setTab,
               destinations: [
+                NavigationDestination(
+                  icon: const Icon(Icons.mic),
+                  label: s.tabLiveCoach,
+                ),
                 NavigationDestination(
                   icon: const Icon(Icons.graphic_eq),
                   label: s.tabPhonetics,

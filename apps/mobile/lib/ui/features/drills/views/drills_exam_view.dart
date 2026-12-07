@@ -18,10 +18,14 @@ class _DrillsExamViewState extends State<DrillsExamView> {
   String? _activeDrillId;
   int _remainingSec = 0;
   Timer? _timer;
+  final TextEditingController _chatCtrl = TextEditingController(
+    text: 'Can you do \$2,400 for this Dallas to Atlanta load?',
+  );
 
   @override
   void dispose() {
     _timer?.cancel();
+    _chatCtrl.dispose();
     super.dispose();
   }
 
@@ -57,73 +61,126 @@ class _DrillsExamViewState extends State<DrillsExamView> {
 
   @override
   Widget build(BuildContext context) {
-    final s = AppStrings.of(widget.viewModel.uiLang);
-    final drills = widget.viewModel.drills;
+    final vm = widget.viewModel;
+    final s = AppStrings.of(vm.uiLang);
+    final drills = vm.drills;
 
-    return ListView.separated(
+    return ListView(
       padding: const EdgeInsets.all(16),
-      itemCount: drills.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 12),
-      itemBuilder: (context, index) {
-        final drill = drills[index];
-        final isRunning = _activeDrillId == drill.id;
-
-        return Card(
+      children: [
+        Card(
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Chip(
-                      label: Text(drill.type.name.toUpperCase()),
-                      backgroundColor: const Color(0xFFE9F2F5),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    const Spacer(),
-                    Text(
-                      'Prep ${drill.prepSeconds}s • Speak ${drill.speakSeconds}s',
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF5A6B82)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  drill.title,
-                  style: const TextStyle(
-                    fontSize: 16,
+                const Text(
+                  'Live AI Suhbat (US Dispatch Demo)',
+                  style: TextStyle(
+                    fontSize: 15,
                     fontWeight: FontWeight.w800,
                     color: TiloraTheme.deepIndigo,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(drill.promptText),
                 const SizedBox(height: 8),
-                for (final point in drill.bulletPoints)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text('• $point', style: const TextStyle(fontSize: 13)),
+                TextField(
+                  controller: _chatCtrl,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                    hintText: 'Inglizcha javobingizni yozing...',
                   ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    FilledButton(
-                      onPressed: () =>
-                          isRunning ? _stopCountdown() : _startCountdown(drill),
-                      style: FilledButton.styleFrom(
-                        backgroundColor:
-                            isRunning ? const Color(0xFFC5221F) : TiloraTheme.emeraldTeal,
-                      ),
-                      child: Text(isRunning ? '${s.stopTimer} (${_remainingSec}s)' : s.startTimer),
-                    ),
-                  ],
                 ),
+                const SizedBox(height: 8),
+                FilledButton(
+                  onPressed: vm.sendingChat ? null : () => vm.askLiveCoach(_chatCtrl.text),
+                  style: FilledButton.styleFrom(backgroundColor: TiloraTheme.deepIndigo),
+                  child: Text(vm.sendingChat ? 'AI javob yozmoqda...' : 'AI Murabbiyga Yuborish'),
+                ),
+                if (vm.lastAiReply != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF4F8FC),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(vm.lastAiReply!),
+                  ),
+                ],
+                if (vm.apiError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    vm.apiError!,
+                    style: const TextStyle(color: Color(0xFFC5221F), fontSize: 12),
+                  ),
+                ],
               ],
             ),
           ),
-        );
-      },
+        ),
+        const SizedBox(height: 12),
+        for (final drill in drills)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Chip(
+                          label: Text(drill.type.name.toUpperCase()),
+                          backgroundColor: const Color(0xFFE9F2F5),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        const Spacer(),
+                        Text(
+                          'Prep ${drill.prepSeconds}s • Speak ${drill.speakSeconds}s',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF5A6B82)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      drill.title,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: TiloraTheme.deepIndigo,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(drill.promptText),
+                    const SizedBox(height: 8),
+                    for (final point in drill.bulletPoints)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text('• $point', style: const TextStyle(fontSize: 13)),
+                      ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () =>
+                          _activeDrillId == drill.id ? _stopCountdown() : _startCountdown(drill),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _activeDrillId == drill.id
+                            ? const Color(0xFFC5221F)
+                            : TiloraTheme.emeraldTeal,
+                      ),
+                      child: Text(
+                        _activeDrillId == drill.id
+                            ? '${s.stopTimer} (${_remainingSec}s)'
+                            : s.startTimer,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

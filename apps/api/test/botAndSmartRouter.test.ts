@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { handleTelegramUpdate } from '../src/bot/telegramBot.js';
+import { ProviderCooldownMap } from '../src/integrations/providerCooldown.js';
 import {
   estimateProMonthlyMarginPct,
   selectProAudioTier,
@@ -91,5 +92,13 @@ describe('@tiloraAi_bot, SmartCostRouter & B2B Export', () => {
     expect(csv.startsWith('\uFEFFStudent ID,Student Name')).toBe(true);
     expect(csv).toContain('"Karimova, Dilnoza"');
     expect(csv).toContain('DTM-C1-A');
+  });
+
+  it('tracks provider cooldown windows for 401/403 keys', () => {
+    const cooldown = new ProviderCooldownMap();
+    expect(cooldown.isCoolingDown('tts:deepgram-aura', 1000)).toBe(false);
+    cooldown.markCooldown('tts:deepgram-aura', 60_000, 'HTTP 401', 1000);
+    expect(cooldown.isCoolingDown('tts:deepgram-aura', 30_000)).toBe(true);
+    expect(cooldown.isCoolingDown('tts:deepgram-aura', 62_000)).toBe(false);
   });
 });

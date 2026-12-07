@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AccentXRay } from './components/AccentXRay.tsx';
 import { BrandMark } from './components/BrandMark.tsx';
+import { LiveVoiceCoach } from './components/LiveVoiceCoach.tsx';
 import { PhoneticsLibrary } from './components/PhoneticsLibrary.tsx';
 import { ProWaitlistModal } from './components/ProWaitlistModal.tsx';
 import { RoleplayArena } from './components/RoleplayArena.tsx';
@@ -23,12 +24,12 @@ import type {
   UserProfile,
 } from './types.ts';
 
-type TabKey = 'xray' | 'phonetics' | 'roleplay';
+type TabKey = 'live' | 'xray' | 'phonetics' | 'roleplay';
 
 export function App() {
   const [uiLang, setUiLang] = useState<UiLang>('uz_latn');
   const [targetAccent, setTargetAccent] = useState<AccentTarget>('US');
-  const [tab, setTab] = useState<TabKey>('xray');
+  const [tab, setTab] = useState<TabKey>('live');
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [quota, setQuota] = useState<DailyQuota | null>(null);
@@ -150,6 +151,18 @@ export function App() {
       </header>
 
       <main className="content-area">
+        {tab === 'live' && (
+          <LiveVoiceCoach
+            token={token}
+            uiLang={uiLang}
+            targetAccent={targetAccent}
+            onChangeAccent={setTargetAccent}
+            sentences={sentences}
+            onQuotaUpdated={setQuota}
+            onOpenWaitlist={() => setShowWaitlist(true)}
+          />
+        )}
+
         {tab === 'xray' && (
           <AccentXRay
             token={token}
@@ -188,7 +201,14 @@ export function App() {
         )}
       </main>
 
-      <nav className="bottom-nav" aria-label="Primary navigation">
+      <nav className="bottom-nav bottom-nav-4" aria-label="Primary navigation">
+        <button
+          type="button"
+          className={tab === 'live' ? 'nav-btn active' : 'nav-btn'}
+          onClick={() => setTab('live')}
+        >
+          {t.navLiveCoach}
+        </button>
         <button
           type="button"
           className={tab === 'xray' ? 'nav-btn active' : 'nav-btn'}

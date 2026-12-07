@@ -33,10 +33,10 @@
 ---
 
 ## 3. Hozirgi Texnik Stek va Faol Modellar
-* **Monorepo:** npm workspaces (`apps/api`, `apps/tma-web`) + Flutter (`apps/mobile`) + Go (`apps/voice-gateway`) + Python (`apps/kokoro-tts`) + `infra/`.
+* **Monorepo:** npm workspaces (`apps/api`, `apps/tma-web`) + Flutter (`apps/mobile`) + Go (`apps/voice-gateway`) + Python (`apps/kokoro-tts`, `training/`) + `infra/`.
 * **Backend API (`apps/api`):** Node.js 22/24, TypeScript, Fastify v5, Prisma v6 (PostgreSQL), ioredis, `@google/genai` v3.7.0, Zod, Vitest.
-* **Telegram Mini App (`apps/tma-web`):** React 19, Vite 6, TypeScript, 4-alifbo i18n, WebAudio 16kHz PCM WAV yozuvchi, HTML5 1080×1920 Canvas Stories generatori.
-* **Flutter Mobile (`apps/mobile`):** Flutter 3.47.7 / Dart 3.13.5 MVVM arxitekturasi, SM-2 takrorlash algoritmi, oflayn DTM/IELTS/Shadowing kesh, Opus 16kbps/VAD/RNNoise/Auto-Resume audio yadrosi va 4 alifbo.
+* **Telegram Mini App (`apps/tma-web`):** React 19, Vite 6, TypeScript, 4-alifbo i18n, WebAudio 16kHz PCM WAV & continuous VAD hands-free yozuvchi, dual-voice ijro, HTML5 1080×1920 Canvas Stories generatori.
+* **Flutter Mobile (`apps/mobile`):** Flutter 3.47.7 / Dart 3.13.5 MVVM arxitekturasi, Real-Time Dual-Voice Live Coach, SM-2 takrorlash algoritmi, oflayn DTM/IELTS/Shadowing kesh, Opus 16kbps/VAD/RNNoise/Auto-Resume audio yadrosi va 4 alifbo.
 * **Faol LLM/Audio Modellar (`.env.example` & `env.ts`):**
   * Gemini LLM: `gemini-3.5-flash-lite` | STT: `gemini-3.5-transcribe` | TTS: `gemini-3.8-flash-lite-tts`
   * Groq LLM: `openai/gpt-oss-120b` | STT: `whisper-large-v3-turbo`
@@ -53,21 +53,25 @@
 * `apps/api/src/auth/telegramAuth.ts` — Telegram `initData` HMAC-SHA256 + HS256 JWT
 * `apps/api/src/security/piiFilter.ts` — PII tozalovchi va anonim `sessionUuid`
 * `apps/api/src/domain/phonetics.ts` — Top-12 O'zbek L1 fonetik qoidalar (4 tilda) + 15 ta PoC gap
+* `apps/api/src/domain/uzbekAccentCalibration.ts` — 12 juft O'zbek-L1 akustik chalg'ish matritsasi (`UZ_L1_CONFUSION_MATRIX`) va kalibratsiyalangan Live Voice Coach prompt generatori
 * `apps/api/src/domain/scenarios.ts` & `seedScenarios.ts` — 14 ta mahalliylashtirilgan ssenariy
 * `apps/api/src/prompts/tiloraPrompts.ts` — 4 ta System Prompt (Roleplay, DTM/IELTS, Azure Coach, Gemini Native Audio)
-* `apps/api/src/integrations/zeroBudgetRouter.ts` & `smartCostRouter.ts` — Multi-provider LLM fallback va Pro 80/20 Smart Cost Router
+* `apps/api/src/integrations/zeroBudgetRouter.ts`, `smartCostRouter.ts` & `providerCooldown.ts` — Multi-provider LLM fallback, Pro 80/20 Smart Cost Router va 401/403 cooldown himoyasi
+* `apps/api/src/integrations/liveVoiceCoach.ts` — Variant B Real-Time Ikki Ovozli Yordamchi (akustik tahlil + parallel Northern Uzbek tushuntirish TTS va US/UK inglizcha talaffuz namunasi TTS)
+* `apps/api/src/training/datasetCollector.ts` — Rozilik asosidagi (`optInDataset`) PII-tozalangan WAV + `manifest.jsonl` o'quv dataset yig'uvchisi
 * `apps/api/src/audio/ramTranscoder.ts` — WebM/OGG/MP4 -> 16kHz PCM WAV RAM-pipe transkoderi (`0 MB` disk)
-* `apps/api/src/bot/telegramBot.ts` & `runPolling.ts` — `@tiloraAi_bot` webhook va long-polling dvigateli
+* `apps/api/src/bot/telegramBot.ts` & `runPolling.ts` — `@tiloraAi_bot` webhook va yagona long-polling dvigateli (`index.ts` da dev rejimda avto-ishlaydi)
 * `apps/api/src/integrations/azureF0.ts` & `accentAnalyzer.ts` — Azure F0 (85% chegarada Gemini Native Audio ga o'tadi)
 * `apps/api/src/integrations/sttRouter.ts`, `ttsRouter.ts`, `r2Cache.ts` — STT/TTS fallback va Cloudflare R2 kesh
 * `apps/api/src/services/quotaGuard.ts` & `b2bTeachers.ts` — Toshkent (`UTC+5`) kunlik kvota guard + B2B CSV/Excel eksport
 * `apps/api/src/store/tiloraStore.ts` — `PrismaTiloraStore` + testlar uchun `InMemoryTiloraStore`
-* `apps/api/src/server.ts` & `index.ts` — Fastify REST API serveri (jumladan `/api/v1/chat/voice-turn`, `/api/v1/bot/webhook`, `/api/v1/b2b/export.csv`)
+* `apps/api/src/server.ts` & `index.ts` — Fastify REST API serveri (`POST /api/v1/coach/live-voice-turn`, `/api/v1/chat/voice-turn`, `/api/v1/bot/webhook`, `/api/v1/b2b/export.csv`)
 * `apps/api/src/poc/stressTest50.ts` — 50 parallel sessiyali `429` stress-testi
 * `apps/kokoro-tts/` — Self-hosted ONNX TTS Docker servisi
 * `apps/voice-gateway/` — Go WebSocket RAM-only audio shlyuzi va Redis kvota guard
-* `apps/tma-web/` — React + Vite Telegram Mini App (60s Aksent Rentgeni, 12 Qoida, 9:16 Viral Story Card, ovozli Roleplay/Imtihon va Pro Waitlist)
-* `apps/mobile/` — Flutter 3.47.7 mobil ilovasi (Android/iOS, SM-2 lug'at, oflayn mashqlar, Opus 16kbps/VAD/Auto-Resume)
+* `apps/tma-web/` — React + Vite Telegram Mini App (Variant B Jonli Ovozli Yordamchi + Hands-Free VAD + ikki ovozli ijro, 60s Aksent Rentgeni, 12 Qoida, 9:16 Viral Story Card, ovozli Roleplay/Imtihon va Pro Waitlist)
+* `apps/mobile/` — Flutter 3.47.7 mobil ilovasi (Android/iOS, Variant B Jonli Ovozli Yordamchi `LiveCoachView`, SM-2 lug'at, oflayn mashqlar, Opus 16kbps/VAD/Auto-Resume)
+* `training/` — 4-qatlamli O'zbek Aksent AI O'qitish quvuri (`train_whisper_lora.py`, `train_phoneme_gop.py`, `export_gemini_sft.ts`, `requirements.txt`, `README.md`)
 * `infra/docker-compose.oracle.yml` — Oracle VM uchun yagona Docker Compose steki
 * `.github/workflows/ci.yml` & `deploy.yml` — CI/CD pipeline'lar
 
@@ -80,8 +84,9 @@ npm run typecheck
 npm run build
 npm test
 npm run stress:50
-python -m py_compile apps/kokoro-tts/app.py
-cd apps/mobile && flutter analyze && flutter test
+python -m py_compile apps/kokoro-tts/app.py training/train_whisper_lora.py training/train_phoneme_gop.py
+npm run training:export-sft
+cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
 ```
 
 ---
@@ -92,4 +97,9 @@ cd apps/mobile && flutter analyze && flutter test
 * **[Yakunlandi] 2-Bosqich:** `ramTranscoder.ts` (WebM/OGG/MP4 -> 16kHz PCM WAV `ffmpeg` RAM pipe + `fill(0)` tozalash), `apps/api/Dockerfile` ga `ffmpeg`, Go `http.Transport` ulanish puli, `18/18` Vitest testlari va `50/50` parallel sessiyali `429` stress-testi (`max: 99ms`, `0 MB` disk).
 * **[Yakunlandi] 3-Bosqich:** `apps/tma-web` (React 19 + Vite 6 Telegram Mini App: `#1B365D`/`#0D7377` brend dizayni, 4 alifbo i18n, 60s Aksent Rentgeni + 16kHz PCM WAV yozuvchi, Top-12 qoidalar kutubxonasi, 1080×1920 9:16 Viral Stories kartasi generatori, Roleplay & Imtihon arenasi, Pro Waitlist modali va `APP_ENV=development` uchun `/api/v1/auth/dev`).
 * **[Yakunlandi — Server/To'lovsiz qismi] 4/5-Bosqich Kodi:** `@tiloraAi_bot` webhook & long-polling dvigateli (`telegramBot.ts`), TMA ovozli Roleplay + Imtihon Band Score UI (`/api/v1/chat/voice-turn`), `smartCostRouter.ts` (80/20 Pro routing), `b2bTeachers.ts` (UTF-8 BOM CSV eksport), hamda `apps/mobile` Flutter ilovasi (SM-2 lug'at, oflayn DTM/IELTS/Shadowing, Opus/VAD/RNNoise/Auto-Resume, 4 alifbo).
+* **[Yakunlandi] 6-Bosqich (Variant B Dual-Voice Live Coach & O'zbek Aksent AI O'qitish):**
+  * Backend `POST /api/v1/coach/live-voice-turn` (`liveVoiceCoach.ts` + `uzbekAccentCalibration.ts`): 12 juft O'zbek-L1 akustik chalg'ish matritsasi bilan tahlil qilib, parallel ravishda **Northern Uzbek (`gemini-3.8-flash-lite-tts`) tushuntirish audiosi** va **US/UK inglizcha talaffuz namunasi**ni yaratadi (`store: false`, PII-tozalangan).
+  * 4-qatlamli O'zbek Aksent AI o'qitish quvuri: `datasetCollector.ts` (opt-in PII-siz `WAV` + `manifest.jsonl`), `training/train_whisper_lora.py`, `training/train_phoneme_gop.py`, `training/export_gemini_sft.ts` (`npm run training:export-sft`).
+  * `apps/tma-web` (`LiveVoiceCoach.tsx`, hands-free PCM VAD) va `apps/mobile` (`LiveCoachView`, `sendLiveVoiceCoachTurn`) da asosiy birinchi tab sifatida real-vaqt ikki ovozli murabbiy ishga tushirildi.
+  * Tekshiruvlar: API `25/25`, TMA `2/2`, Flutter `4/4` (`flutter analyze` 0 xato), `stress:50` `50/50` (`0 MB` disk), `py_compile` muvaffaqiyatli.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

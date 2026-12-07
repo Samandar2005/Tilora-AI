@@ -1,26 +1,184 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 
-/// Lightweight `dart:io` HTTP client for Tilora Backend API (zero heavy deps, <35MB APK target).
+class ApiHealthStatus {
+  const ApiHealthStatus({
+    required this.ok,
+    required this.bot,
+    required this.activeProviders,
+  });
+
+  final bool ok;
+  final String bot;
+  final List<String> activeProviders;
+}
+
+class LiveVoiceCoachResult {
+  const LiveVoiceCoachResult({
+    required this.heardTranscript,
+    required this.intelligibilityPct,
+    required this.estimatedCefr,
+    required this.spokenFeedbackUz,
+    required this.nativeDemoPhrase,
+    required this.uzbekAudioBase64,
+    required this.englishAudioBase64,
+  });
+
+  final String heardTranscript;
+  final int intelligibilityPct;
+  final String estimatedCefr;
+  final String spokenFeedbackUz;
+  final String nativeDemoPhrase;
+  final String uzbekAudioBase64;
+  final String englishAudioBase64;
+}
+
+/// Cross-platform HTTP client using `package:http` (Android, iOS & Web).
 class TiloraApiService {
-  TiloraApiService({required this.baseUrl});
+  TiloraApiService({
+    String? baseUrl,
+    http.Client? client,
+  })  : baseUrl = baseUrl ?? defaultBaseUrl(),
+        _client = client ?? http.Client();
 
-  final String baseUrl;
+  String baseUrl;
+  final http.Client _client;
+  String? _token;
 
-  Future<bool> checkHealth() async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
-    try {
-      final uri = Uri.parse('$baseUrl/health');
-      final req = await client.getUrl(uri);
-      final res = await req.close();
-      if (res.statusCode != 200) return false;
-      final body = await res.transform(utf8.decoder).join();
-      final decoded = jsonDecode(body) as Map<String, dynamic>;
-      return decoded['status'] == 'ok';
-    } catch (_) {
-      return false;
-    } finally {
-      client.close(force: true);
+  static String defaultBaseUrl() {
+    if (kIsWeb) return 'http://127.0.0.1:3000';
+    return 'http://10.0.2.2:3000';
+  }
+
+  Future<ApiHealthStatus> checkHealth() async {
+    final uri = Uri.parse('${baseUrl.replaceAll(RegExp(r'/+$'), '')}/health');
+    final res = await _client.get(uri).timeout(const Duration(seconds: 5));
+    if (res.statusCode != 200) {
+      throw Exception('API returned HTTP ${res.statusCode}');
     }
+    final data = jsonDecode(res.body) as Map<String, Object?>;
+    final providersMap = (data['providers'] as Map<String, Object?>?) ?? const {};
+    final active = providersMap.entries
+        .where((e) => e.value == true)
+        .map((e) => e.key)
+        .toList();
+    return ApiHealthStatus(
+      ok: data['status'] == 'ok',
+      bot: (data['bot'] as String?) ?? '@tiloraAi_bot',
+      activeProviders: active,
+    );
+  }
+
+  Future<String> ensureDevToken(String uiLangCode) async {
+    if (_token != null) return _token!;
+    final uri = Uri.parse('${baseUrl.replaceAll(RegExp(r'/+$'), '')}/api/v1/auth/dev');
+    final res = await _client
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json; charset=UTF-8'},
+          body: jsonEncode({'uiLang': uiLangCode, 'demoUserNumber': 2001}),
+        )
+        .timeout(const Duration(seconds: 6));
+
+    if (res.statusCode != 200) {
+      throw Exception('Auth error HTTP ${res.statusCode}');
+    }
+    final json = jsonDecode(res.body) as Map<String, Object?>;
+    final token = json['token'] as String?;
+    if (token == null || token.isEmpty) {
+      throw Exception('Missing token in auth response');
+    }
+    _token = token;
+    return token;
+  }
+
+  Future<String> sendRoleplayTurn({
+    required String scenarioSlug,
+    required String userUtterance,
+    required String accentCode,
+    required String uiLangCode,
+  }) async {
+    final token = await ensureDevToken(uiLangCode);
+    final uri = Uri.parse('${baseUrl.replaceAll(RegExp(r'/+$'), '')}/api/v1/chat/turn');
+    final res = await _client
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json; charset=UTF-8',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({
+            'scenarioSlug': scenarioSlug,
+            'userUtterance': userUtterance,
+            'activeSpeechSec': 12,
+            'targetAccent': accentCode,
+            'uiLang': uiLangCode,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+
+    if (res.statusCode != 200) {
+      throw Exception('Chat error HTTP ${res.statusCode}: ${res.body}');
+    }
+
+    final data = jsonDecode(res.body) as Map<String, Object?>;
+    final raw = (data['responseRaw'] as String?) ?? '';
+    try {
+      final parsed = jsonDecode(raw) as Map<String, Object?>;
+      if (parsed['reply'] is String) {
+        return parsed['reply'] as String;
+      }
+    } catch (_) {
+      // Plain text fallback
+    }
+    return raw;
+  }
+
+  Future<LiveVoiceCoachResult> sendLiveVoiceCoachTurn({
+    required Uint8List wavBytes,
+    required String expectedText,
+    required String accentCode,
+    required String uiLangCode,
+    required bool optInDataset,
+  }) async {
+    final token = await ensureDevToken(uiLangCode);
+    final uri = Uri.parse(
+      '${baseUrl.replaceAll(RegExp(r'/+$'), '')}/api/v1/coach/live-voice-turn',
+    );
+    final res = await _client
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json; charset=UTF-8',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({
+            'audioBase64': base64Encode(wavBytes),
+            'mimeType': 'audio/wav',
+            'expectedText': expectedText,
+            'activeSpeechSec': 8,
+            'targetAccent': accentCode,
+            'uiLang': uiLangCode,
+            'optInDataset': optInDataset,
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+
+    if (res.statusCode != 200) {
+      throw Exception('Live Coach HTTP ${res.statusCode}: ${res.body}');
+    }
+
+    final json = jsonDecode(res.body) as Map<String, Object?>;
+    final analysis = (json['analysis'] as Map<String, Object?>?) ?? const {};
+    return LiveVoiceCoachResult(
+      heardTranscript: (analysis['heard_transcript'] as String?) ?? '',
+      intelligibilityPct: ((analysis['intelligibility_pct'] as num?) ?? 0).round(),
+      estimatedCefr: (analysis['estimated_cefr'] as String?) ?? 'B1',
+      spokenFeedbackUz: (analysis['spoken_feedback_localized'] as String?) ?? '',
+      nativeDemoPhrase: (analysis['native_demo_phrase'] as String?) ?? '',
+      uzbekAudioBase64: (json['uzbekFeedbackAudioBase64'] as String?) ?? '',
+      englishAudioBase64: (json['englishDemoAudioBase64'] as String?) ?? '',
+    );
   }
 }

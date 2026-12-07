@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { Redis } from 'ioredis';
+import { startTelegramPolling } from './bot/telegramBot.js';
 import { env } from './config/env.js';
 import { seedScenarios } from './domain/seedScenarios.js';
 import { buildApp } from './server.js';
@@ -32,8 +33,10 @@ async function bootstrap(): Promise<void> {
 
   const quotaGuard = new QuotaGuard(store, redis);
   const app = await buildApp({ store, quotaGuard });
+  const botAbort = new AbortController();
 
   const shutdown = async () => {
+    botAbort.abort();
     await app.close();
     if (redis) await redis.quit();
     if (prisma) await prisma.$disconnect();
@@ -45,6 +48,22 @@ async function bootstrap(): Promise<void> {
 
   await app.listen({ port: env.PORT, host: env.HOST });
   console.log(`[TiloraAPI] http://${env.HOST}:${env.PORT} da ishga tushdi (@${env.TELEGRAM_BOT_USERNAME})`);
+
+  const shouldPollBot =
+    env.TELEGRAM_BOT_TOKEN.trim().length > 0 &&
+    (env.TELEGRAM_BOT_POLLING === 'true' ||
+      (env.TELEGRAM_BOT_POLLING === 'auto' && env.APP_ENV === 'development'));
+
+  if (shouldPollBot) {
+    void startTelegramPolling({
+      botToken: env.TELEGRAM_BOT_TOKEN,
+      botUsername: env.TELEGRAM_BOT_USERNAME,
+      store,
+      quotaGuard,
+      tmaWebUrl: env.TMA_WEB_URL,
+      signal: botAbort.signal,
+    });
+  }
 }
 
 bootstrap().catch((err) => {

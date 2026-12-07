@@ -89,3 +89,28 @@ export interface WaitlistResult {
   totalWaitlistCount: number;
   monetizationTriggerTarget: number;
 }
+
+export interface LiveVoiceCoachResponse {
+  analysis: {
+    heard_transcript: string;
+    intended_english: string;
+    intelligibility_pct: number;
+    accent_influence: string;
+    estimated_cefr: 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+    words: WordAssessment[];
+    spoken_feedback_localized: string;
+    native_demo_phrase: string;
+    followup_question_en: string;
+  };
+  uzbekFeedbackAudioBase64: string;
+  uzbekFeedbackMimeType: string;
+  englishDemoAudioBase64: string;
+  englishDemoMimeType: string;
+  providers: {
+    analyzer: string;
+    feedbackTts: string;
+    englishDemoTts: string;
+  };
+  quota: DailyQuota;
+  latencyMs: number;
+}

@@ -3,6 +3,7 @@ import { detectAudioContainer, transcodeToWavInRam } from '../audio/ramTranscode
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import { isAzureF0Configured } from './azureF0.js';
+import { audioProviderCooldown } from './providerCooldown.js';
 import { isFallbackEligibleError, ProviderNotConfiguredError, ProviderUnavailableError } from './zeroBudgetRouter.js';
 
 export type SttProviderName =
@@ -222,6 +223,9 @@ export async function transcribeWithFallback(params: {
   ];
 
   for (const provider of chain) {
+    if (audioProviderCooldown.isCoolingDown(`stt:${provider.name}`)) {
+      continue;
+    }
     try {
       const transcript = await provider.fn();
       return {
@@ -236,6 +240,9 @@ export async function transcribeWithFallback(params: {
       }
       const { eligible, code } = isFallbackEligibleError(err);
       if (eligible) {
+        if (code === 401 || code === 403) {
+          audioProviderCooldown.markCooldown(`stt:${provider.name}`, 5 * 60_000, `HTTP ${code}`);
+        }
         console.warn(`[STTRouter] ${provider.name} band (${code}), zaxiraga o'tilmoqda...`);
         continue;
       }

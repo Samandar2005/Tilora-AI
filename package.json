@@ -15,6 +15,7 @@
     "poc:recorder": "npm --workspace @tilora/api run poc:recorder",
     "stress:50": "npm --workspace @tilora/api run stress:50",
     "test": "npm --workspace @tilora/api run test && npm --workspace @tilora/tma-web run test",
+    "training:export-sft": "tsx training/export_gemini_sft.ts",
     "typecheck": "npm --workspace @tilora/api run typecheck && npm --workspace @tilora/tma-web run typecheck"
   }
 }

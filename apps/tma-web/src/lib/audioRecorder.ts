@@ -42,6 +42,22 @@ export interface ActiveMicSession {
   stop: () => Promise<{ blob: Blob; durationSec: number }>;
 }
 
+function createCompatibleAudioContext(): AudioContext {
+  try {
+    return new AudioContext({ sampleRate: 16_000 });
+  } catch {
+    return new AudioContext();
+  }
+}
+
+function computeRms(samples: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    sum += samples[i] * samples[i];
+  }
+  return Math.sqrt(sum / Math.max(1, samples.length));
+}
+
 /**
  * Starts capturing 16kHz mono PCM audio from the user's microphone inside Telegram WebView / Browser.
  */
@@ -56,7 +72,7 @@ export async function startMicRecording(
     },
   });
 
-  const audioCtx = new AudioContext({ sampleRate: 16_000 });
+  const audioCtx = createCompatibleAudioContext();
   const source = audioCtx.createMediaStreamSource(stream);
   const processor = audioCtx.createScriptProcessor(2048, 1, 1);
   const chunks: Float32Array[] = [];
@@ -66,12 +82,7 @@ export async function startMicRecording(
     const channel = event.inputBuffer.getChannelData(0);
     chunks.push(new Float32Array(channel));
     if (onLevel) {
-      let peak = 0;
-      for (let i = 0; i < channel.length; i += 4) {
-        const abs = Math.abs(channel[i]);
-        if (abs > peak) peak = abs;
-      }
-      onLevel(Math.min(1, peak * 3.5));
+      onLevel(Math.min(1, computeRms(channel) * 5));
     }
   };
 
@@ -90,6 +101,119 @@ export async function startMicRecording(
         blob: new Blob([wavBytes.buffer as ArrayBuffer], { type: 'audio/wav' }),
         durationSec,
       };
+    },
+  };
+}
+
+export interface HandsFreeVadController {
+  pause: () => void;
+  resume: () => void;
+  flushNow: () => void;
+  stop: () => Promise<void>;
+}
+
+/**
+ * Hands-Free Continuous VAD Recorder for Variant B Real-Time Voice Coach.
+ * Automatically detects speech start & trailing silence (~1.1s), emitting clean WAV utterances.
+ */
+export async function startHandsFreeVadCapture(params: {
+  onLevel?: (level: number) => void;
+  onSpeechStateChange?: (speaking: boolean) => void;
+  onUtteranceReady: (wavBlob: Blob, durationSec: number) => void;
+  rmsThreshold?: number;
+  silenceTimeoutMs?: number;
+  minSpeechMs?: number;
+}): Promise<HandsFreeVadController> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  });
+
+  const audioCtx = createCompatibleAudioContext();
+  const source = audioCtx.createMediaStreamSource(stream);
+  const processor = audioCtx.createScriptProcessor(2048, 1, 1);
+
+  const threshold = params.rmsThreshold ?? 0.022;
+  const silenceLimit = params.silenceTimeoutMs ?? 1100;
+  const minSpeech = params.minSpeechMs ?? 450;
+
+  let paused = false;
+  let speaking = false;
+  let speechStartMs = 0;
+  let lastVoiceMs = 0;
+  let chunks: Float32Array[] = [];
+
+  const emitBuffer = () => {
+    if (chunks.length === 0) return;
+    const durMs = performance.now() - speechStartMs;
+    const captured = chunks;
+    chunks = [];
+    speaking = false;
+    params.onSpeechStateChange?.(false);
+
+    if (durMs >= minSpeech) {
+      const wav = encodePcmWavBytes(captured, audioCtx.sampleRate);
+      params.onUtteranceReady(
+        new Blob([wav.buffer as ArrayBuffer], { type: 'audio/wav' }),
+        Math.max(1, Math.round(durMs / 1000)),
+      );
+    }
+  };
+
+  processor.onaudioprocess = (event) => {
+    if (paused) return;
+    const channel = event.inputBuffer.getChannelData(0);
+    const rms = computeRms(channel);
+    params.onLevel?.(Math.min(1, rms * 5));
+
+    const now = performance.now();
+    if (rms >= threshold) {
+      if (!speaking) {
+        speaking = true;
+        speechStartMs = now;
+        params.onSpeechStateChange?.(true);
+      }
+      lastVoiceMs = now;
+      chunks.push(new Float32Array(channel));
+    } else if (speaking) {
+      chunks.push(new Float32Array(channel));
+      if (now - lastVoiceMs >= silenceLimit) {
+        emitBuffer();
+      }
+    }
+  };
+
+  source.connect(processor);
+  processor.connect(audioCtx.destination);
+
+  return {
+    pause: () => {
+      paused = true;
+      speaking = false;
+      chunks = [];
+      params.onSpeechStateChange?.(false);
+    },
+    resume: () => {
+      chunks = [];
+      speaking = false;
+      paused = false;
+    },
+    flushNow: () => {
+      if (speaking && chunks.length > 0) {
+        speechStartMs = Math.min(speechStartMs, performance.now() - minSpeech);
+        emitBuffer();
+      }
+    },
+    stop: async () => {
+      paused = true;
+      processor.disconnect();
+      source.disconnect();
+      stream.getTracks().forEach((t) => t.stop());
+      await audioCtx.close();
     },
   };
 }

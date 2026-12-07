@@ -13,6 +13,38 @@ class AppStrings {
         UiLang.en => 'Find your true English voice',
       };
 
+  String get tabLiveCoach => switch (lang) {
+        UiLang.uzLatn => 'Ovozli AI',
+        UiLang.uzCyrl => 'Овозли AI',
+        UiLang.ru => 'Голос AI',
+        UiLang.en => 'Voice AI',
+      };
+
+  String get liveCoachTitle => switch (lang) {
+        UiLang.uzLatn => 'Jonli Ovozli Murabbiy (Variant B)',
+        UiLang.uzCyrl => 'Жонли Овозли Мураббий (Variant B)',
+        UiLang.ru => 'Живой Голосовой Тренер (Variant B)',
+        UiLang.en => 'Real-Time Dual-Voice Coach',
+      };
+
+  String get liveCoachSubtitle => switch (lang) {
+        UiLang.uzLatn =>
+            'Inglizcha gapiring: AI xatongizni o‘zbekcha ovozda tahlil qiladi va to‘g‘ri talaffuzni aytib beradi.',
+        UiLang.uzCyrl =>
+            'Инглизча гапиринг: AI хатонгизни ўзбекча овоздa таҳлил қилади ва тўғри талаффузни айтиб беради.',
+        UiLang.ru =>
+            'Говорите по-английски: AI голосом разберёт ошибки и покажет эталонное произношение.',
+        UiLang.en =>
+            'Speak English: AI explains errors aloud and models crisp US/UK pronunciation.',
+      };
+
+  String get optInDatasetLabel => switch (lang) {
+        UiLang.uzLatn => 'O‘zbek aksentini o‘qitishga anonim hissa (Opt-In)',
+        UiLang.uzCyrl => 'Ўзбек акцентини ўқитишга аноним ҳисса (Opt-In)',
+        UiLang.ru => 'Анонимный вклад в обучение узбекского акцента (Opt-In)',
+        UiLang.en => 'Anonymous Opt-In for Uzbek-Accent Training',
+      };
+
   String get tabPhonetics => switch (lang) {
         UiLang.uzLatn => '12 Qoida',
         UiLang.uzCyrl => '12 Қоида',
