@@ -250,8 +250,8 @@ export async function runDualVoiceCoachTurn(params: {
       apiKey: key,
       httpOptions: {
         apiVersion: 'v1beta',
-        timeout: 14_000,
-        retryOptions: { attempts: 2 },
+        timeout: 8_000,
+        retryOptions: { attempts: 1 },
       },
     });
 
@@ -298,24 +298,23 @@ export async function runDualVoiceCoachTurn(params: {
             max_output_tokens: 2048,
           },
         },
-        { maxRetries: 1 },
+        { maxRetries: 0 },
       );
       return interaction.output_text ?? '';
     };
 
-    let rawText = await invokeGemini(false);
-    if (!rawText) {
-      throw new Error('Live Voice Coach analyzer returned empty output');
-    }
-
     try {
-      parsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(rawText));
-    } catch {
-      rawText = await invokeGemini(true);
+      const rawText = await invokeGemini(false);
       if (!rawText) {
-        throw new Error('Live Voice Coach analyzer returned empty fallback output');
+        throw new Error('Live Voice Coach analyzer returned empty output');
       }
       parsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(rawText));
+    } catch {
+      const fallbackRaw = await invokeGemini(true);
+      if (!fallbackRaw) {
+        throw new Error('Live Voice Coach analyzer returned empty fallback output');
+      }
+      parsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(fallbackRaw));
     }
   }
   const normalizedWords = parsed.words.map((w) => {
