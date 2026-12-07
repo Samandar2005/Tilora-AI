@@ -214,9 +214,13 @@ export async function runDualVoiceCoachTurn(params: {
             mime_type: normalizedMime,
           },
         ],
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+        },
         generation_config: {
           temperature: 0.2,
-          max_output_tokens: 550,
+          max_output_tokens: 950,
         },
       },
       { maxRetries: 1 },
