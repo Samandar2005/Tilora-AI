@@ -1,0 +1,91 @@
+export type UiLang = 'uz_latn' | 'uz_cyrl' | 'ru' | 'en';
+export type AccentTarget = 'US' | 'UK';
+export type SessionMode = 'FREE_TALK' | 'ROLEPLAY' | 'DTM_CEFR' | 'IELTS' | 'DISPATCH' | 'VISA';
+
+export interface UserProfile {
+  id: string;
+  uiLang: UiLang;
+  targetAccent: AccentTarget;
+  cefrLevel: string;
+  learningGoal: string;
+  currentStreak: number;
+  totalXp: number;
+  isPro: boolean;
+}
+
+export interface DailyQuota {
+  dateKey: string;
+  accentTestsUsed: number;
+  voiceSecUsed: number;
+  accentTestsRemaining: number;
+  voiceSecRemaining: number;
+  isPro: boolean;
+}
+
+export interface WordAssessment {
+  word: string;
+  score: number;
+  color: 'green' | 'yellow' | 'red';
+  uz_rule_id: number | null;
+  tip_localized: string;
+}
+
+export interface AccentAnalysisResult {
+  intelligibility_pct: number;
+  accent_influence: string;
+  estimated_cefr: 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+  words: WordAssessment[];
+  summary_localized: string;
+  accentProvider: string;
+  latencyMs: number;
+}
+
+export interface PhoneticRule {
+  id: number;
+  code: string;
+  ipa: string;
+  title: Record<UiLang, string>;
+  examples: string[];
+  commonMistakeUz: string;
+  tip: Record<UiLang, string>;
+}
+
+export interface PhonemeStat {
+  ruleId: number;
+  attempts: number;
+  avgScore: number;
+  lastScore: number | null;
+}
+
+export interface DiagnosticSentence {
+  id: number;
+  domain: string;
+  targetRules: number[];
+  text: string;
+}
+
+export interface ScenarioItem {
+  slug: string;
+  mode: SessionMode;
+  cefrTarget: string;
+  isFreeTier: boolean;
+  sortOrder: number;
+  titleJson: Record<UiLang, string>;
+  descriptionJson: Record<UiLang, string>;
+  personaPrompt: string;
+  missionTasks: string;
+}
+
+export interface ChatTurnResponse {
+  provider: string;
+  latencyMs: number;
+  responseRaw: string;
+  quota: DailyQuota;
+}
+
+export interface WaitlistResult {
+  status: string;
+  entryId: string;
+  totalWaitlistCount: number;
+  monetizationTriggerTarget: number;
+}

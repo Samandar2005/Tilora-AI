@@ -33,8 +33,9 @@
 ---
 
 ## 3. Hozirgi Texnik Stek va Faol Modellar
-* **Monorepo:** npm workspaces (`apps/api`, keyingi bosqichlarda `apps/tma-web`, `apps/mobile`) + Go (`apps/voice-gateway`) + Python (`apps/kokoro-tts`) + `infra/`.
+* **Monorepo:** npm workspaces (`apps/api`, `apps/tma-web`, keyingi bosqichda `apps/mobile`) + Go (`apps/voice-gateway`) + Python (`apps/kokoro-tts`) + `infra/`.
 * **Backend API (`apps/api`):** Node.js 22/24, TypeScript, Fastify v5, Prisma v6 (PostgreSQL), ioredis, `@google/genai` v3.7.0, Zod, Vitest.
+* **Telegram Mini App (`apps/tma-web`):** React 19, Vite 6, TypeScript, 4-alifbo i18n, WebAudio 16kHz PCM WAV yozuvchi, HTML5 1080×1920 Canvas Stories generatori.
 * **Faol LLM/Audio Modellar (`.env.example` & `env.ts`):**
   * Gemini LLM: `gemini-3.5-flash-lite` | STT: `gemini-3.5-transcribe` | TTS: `gemini-3.8-flash-lite-tts`
   * Groq LLM: `openai/gpt-oss-120b` | STT: `whisper-large-v3-turbo`
@@ -63,6 +64,7 @@
 * `apps/api/src/poc/stressTest50.ts` — 50 parallel sessiyali `429` stress-testi
 * `apps/kokoro-tts/` — Self-hosted ONNX TTS Docker servisi
 * `apps/voice-gateway/` — Go WebSocket RAM-only audio shlyuzi va Redis kvota guard
+* `apps/tma-web/` — React + Vite Telegram Mini App (60s Aksent Rentgeni, 12 Qoida, 9:16 Viral Story Card, Roleplay va Pro Waitlist)
 * `infra/docker-compose.oracle.yml` — Oracle VM uchun yagona Docker Compose steki
 * `.github/workflows/ci.yml` & `deploy.yml` — CI/CD pipeline'lar
 
@@ -83,7 +85,8 @@ python -m py_compile apps/kokoro-tts/app.py
 ## 6. Bosqichlar Holati va Tarix
 * **[Yakunlandi] 0-Bosqich:** Loyiha tahlili, monorepo karkasi, PII filtri, Top-12 fonetika, 4 ta System Prompt, Multi-provider LLM/STT/TTS/Accent routerlari, jonli API PoC (`poc:verify`, `poc:recorder`), GitHub CI/CD.
 * **[Yakunlandi] 1-Bosqich:** Prisma sxemasi (`PhonemeStat`, `Scenario`, `WaitlistEntry` qo'shildi) va SQL migratsiya, 14 ta ssenariy seed, Telegram `initData` Auth + JWT, Toshkent (`UTC+5`) QuotaGuard, R2 kesh, Fastify API serveri, Kokoro-82M TTS konteyneri, Go Voice Gateway, `infra/docker-compose.oracle.yml` va `14/14` Vitest testlari.
-* **[Yakunlandi] 2-Bosqich:** `ramTranscoder.ts` (WebM/OGG/MP4 -> 16kHz PCM WAV `ffmpeg` RAM pipe + `fill(0)` tozalash), `apps/api/Dockerfile` ga `ffmpeg`, Go `http.Transport` ulanish puli, `18/18` Vitest testlari va `50/50` parallel sessiyali `429` stress-testi (`max: 99ms`, `0 MB` disk).
-* **[Navbatda] 3-Bosqich:** `apps/tma-web` (React + Vite Telegram Mini App — 60s Aksent Rentgeni, 9:16 Viral Stories kartasi, 4 alifbo, Roleplay va Waitlist).
+* **[Yakunlandi] 2-Bosqich:** `ramTranscoder.ts` (WebM/OGG/MP4 -> 16kHz PCM WAV `ffmpeg` RAM pipe + `fill(0)` tozalash), `apps/api/Dockerfile` ga `ffmpeg`, Go `http.Transport` ulanish puli, `18/18` Vitest testlari va `50/50` parallel sessiyali `429` stress-testi (`max: 108ms`, `0 MB` disk).
+* **[Yakunlandi] 3-Bosqich:** `apps/tma-web` (React 19 + Vite 6 Telegram Mini App: `#1B365D`/`#0D7377` brend dizayni, 4 alifbo i18n, 60s Aksent Rentgeni + 16kHz PCM WAV yozuvchi, Top-12 qoidalar kutubxonasi, 1080×1920 9:16 Viral Stories kartasi generatori, Roleplay & Imtihon arenasi, Pro Waitlist modali va `APP_ENV=development` uchun `/api/v1/auth/dev`).
+* **[Navbatda] 4-Bosqich:** Payme/Click/Uzum + OFD (Web-to-App), O'RQ-547 Toshkent VPS DB migratsiyasi va `apps/mobile` (Flutter ilova).
 * **[Rejada] 4-Bosqich:** Payme/Click/Uzum + OFD (Web-to-App), O'RQ-547 Toshkent VPS DB migratsiyasi va `apps/mobile` (Flutter ilova).
 * **[Rejada] 5-Bosqich:** Smart Cost Router, RevenueCat IAP bilan do'konlarga reliz, Tilora Teachers B2B paneli va IT Park.

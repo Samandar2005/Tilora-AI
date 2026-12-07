@@ -19,6 +19,7 @@
 ```text
 ├── apps/
 │   ├── api/            # Node.js (Fastify + TypeScript + Prisma + AI Integrations)
+│   ├── tma-web/        # React + Vite Telegram Mini App (Cloudflare Pages)
 │   ├── voice-gateway/  # Go WebSocket Audio Splitter & Redis Quota Guard
 │   └── kokoro-tts/     # Self-hosted Kokoro-82M ONNX TTS (FastAPI)
 ├── infra/
@@ -41,9 +42,10 @@
    npm test
    npm run stress:50
    ```
-3. Backend API serverini lokal ishga tushirish:
+3. Backend API va Telegram Mini App ni lokal ishga tushirish:
    ```bash
-   npm --workspace @tilora/api run dev
+   npm run dev:api
+   npm run dev:tma
    ```
 4. Docker Compose orqali barcha servislarni ko'tarish:
    ```bash

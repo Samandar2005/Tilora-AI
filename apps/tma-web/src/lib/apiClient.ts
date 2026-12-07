@@ -1,0 +1,221 @@
+import type {
+  AccentAnalysisResult,
+  AccentTarget,
+  ChatTurnResponse,
+  DailyQuota,
+  DiagnosticSentence,
+  PhonemeStat,
+  PhoneticRule,
+  ScenarioItem,
+  UiLang,
+  UserProfile,
+  WaitlistResult,
+} from '../types.ts';
+
+interface TelegramWebApp {
+  initData?: string;
+  ready?: () => void;
+  expand?: () => void;
+  HapticFeedback?: {
+    impactOccurred?: (style: 'light' | 'medium' | 'heavy') => void;
+    notificationOccurred?: (type: 'error' | 'success' | 'warning') => void;
+  };
+}
+
+declare global {
+  interface Window {
+    Telegram?: { WebApp?: TelegramWebApp };
+  }
+}
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function getTelegramWebApp(): TelegramWebApp | undefined {
+  return typeof window !== 'undefined' ? window.Telegram?.WebApp : undefined;
+}
+
+export function triggerHaptic(type: 'success' | 'warning' | 'light' = 'light'): void {
+  const tg = getTelegramWebApp();
+  if (!tg?.HapticFeedback) return;
+  if (type === 'light') {
+    tg.HapticFeedback.impactOccurred?.('light');
+  } else {
+    tg.HapticFeedback.notificationOccurred?.(type);
+  }
+}
+
+async function apiRequest<T>(
+  path: string,
+  options: RequestInit = {},
+  token?: string | null,
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (!(options.body instanceof FormData) && options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (!res.ok) {
+    let errBody: { error?: string; message?: string } = {};
+    try {
+      errBody = (await res.json()) as { error?: string; message?: string };
+    } catch {
+      // Non-JSON response
+    }
+    throw new ApiError(
+      res.status,
+      errBody.error ?? 'HTTP_ERROR',
+      errBody.message ?? `Request failed (${res.status})`,
+    );
+  }
+
+  return (await res.json()) as T;
+}
+
+export async function authenticateSession(preferredLang: UiLang): Promise<{
+  token: string;
+  user: UserProfile;
+  quota: DailyQuota;
+  mode: 'telegram' | 'dev_preview';
+}> {
+  const tg = getTelegramWebApp();
+  tg?.ready?.();
+  tg?.expand?.();
+
+  if (tg?.initData && tg.initData.length > 10) {
+    const res = await apiRequest<{ token: string; user: UserProfile; quota: DailyQuota }>(
+      '/api/v1/auth/telegram',
+      {
+        method: 'POST',
+        body: JSON.stringify({ initData: tg.initData }),
+      },
+    );
+    return { ...res, mode: 'telegram' };
+  }
+
+  // Fallback for local browser testing during development
+  const devRes = await apiRequest<{ token: string; user: UserProfile; quota: DailyQuota }>(
+    '/api/v1/auth/dev',
+    {
+      method: 'POST',
+      body: JSON.stringify({ uiLang: preferredLang, demoUserNumber: 1001 }),
+    },
+  );
+  return { ...devRes, mode: 'dev_preview' };
+}
+
+export async function fetchPhoneticsAndRules(token?: string | null): Promise<{
+  rules: PhoneticRule[];
+  diagnosticSentences: DiagnosticSentence[];
+  stats: PhonemeStat[];
+}> {
+  return apiRequest('/api/v1/phonetics/rules', { method: 'GET' }, token);
+}
+
+export async function fetchScenarios(token?: string | null): Promise<ScenarioItem[]> {
+  const data = await apiRequest<{ scenarios: ScenarioItem[] }>(
+    '/api/v1/scenarios',
+    { method: 'GET' },
+    token,
+  );
+  return data.scenarios;
+}
+
+export async function analyzeAccentAudio(params: {
+  token: string;
+  audioBlob: Blob;
+  expectedText: string;
+  targetAccent: AccentTarget;
+  uiLang: UiLang;
+}): Promise<{ result: AccentAnalysisResult; quota: DailyQuota }> {
+  const form = new FormData();
+  form.append('audio', params.audioBlob, 'xray.wav');
+  form.append('expectedText', params.expectedText);
+  form.append('targetAccent', params.targetAccent);
+  form.append('uiLang', params.uiLang);
+
+  return apiRequest('/api/v1/accent/analyze', { method: 'POST', body: form }, params.token);
+}
+
+export async function sendRoleplayTurn(params: {
+  token: string;
+  scenarioSlug: string;
+  userUtterance: string;
+  activeSpeechSec: number;
+  targetAccent: AccentTarget;
+  uiLang: UiLang;
+}): Promise<ChatTurnResponse> {
+  return apiRequest(
+    '/api/v1/chat/turn',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        scenarioSlug: params.scenarioSlug,
+        userUtterance: params.userUtterance,
+        activeSpeechSec: params.activeSpeechSec,
+        targetAccent: params.targetAccent,
+        uiLang: params.uiLang,
+      }),
+    },
+    params.token,
+  );
+}
+
+export async function synthesizeSpeechBlob(params: {
+  token: string;
+  text: string;
+  targetAccent: AccentTarget;
+}): Promise<Blob> {
+  const res = await fetch(`${API_BASE}/api/v1/tts/speak`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${params.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      text: params.text,
+      targetAccent: params.targetAccent,
+      cacheStatic: true,
+    }),
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, 'TTS_ERROR', 'Audio yaratib bo‘lmadi');
+  }
+  return res.blob();
+}
+
+export async function joinProWaitlist(params: {
+  token: string;
+  desiredPlan: 'UZ_WEEKLY' | 'UZ_MONTHLY' | 'UZ_3M' | 'UZ_YEARLY';
+  note?: string;
+}): Promise<WaitlistResult> {
+  return apiRequest(
+    '/api/v1/waitlist',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        desiredPlan: params.desiredPlan,
+        note: params.note,
+      }),
+    },
+    params.token,
+  );
+}

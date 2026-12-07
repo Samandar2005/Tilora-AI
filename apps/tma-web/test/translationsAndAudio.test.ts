@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest';
+import { LANG_LABELS, TRANSLATIONS } from '../src/i18n/translations.ts';
+import { encodePcmWavBytes } from '../src/lib/audioRecorder.ts';
+import type { UiLang } from '../src/types.ts';
+
+describe('Tilora TMA 4-Alphabet i18n & PCM WAV Recorder', () => {
+  it('provides complete localized copy across all 4 scripts (uz_latn, uz_cyrl, ru, en)', () => {
+    const langs: UiLang[] = ['uz_latn', 'uz_cyrl', 'ru', 'en'];
+    for (const lang of langs) {
+      expect(LANG_LABELS[lang]).toBeTruthy();
+      expect(TRANSLATIONS[lang].slogan.length).toBeGreaterThan(5);
+      expect(TRANSLATIONS[lang].storySubline(71)).toContain('71%');
+      expect(TRANSLATIONS[lang].waitlistSuccess(60, 60)).toContain('60/60');
+    }
+  });
+
+  it('encodes valid 16kHz mono PCM WAV headers in RAM', () => {
+    const chunk = new Float32Array([0, 0.5, -0.5, 1.2, -1.2]);
+    const wav = encodePcmWavBytes([chunk], 16_000);
+
+    expect(wav.byteLength).toBe(44 + chunk.length * 2);
+    const ascii = String.fromCharCode(...wav.slice(0, 4));
+    const wave = String.fromCharCode(...wav.slice(8, 12));
+    expect(ascii).toBe('RIFF');
+    expect(wave).toBe('WAVE');
+
+    const view = new DataView(wav.buffer);
+    expect(view.getUint16(22, true)).toBe(1); // mono
+    expect(view.getUint32(24, true)).toBe(16_000); // 16kHz
+    expect(view.getUint16(34, true)).toBe(16); // 16-bit
+  });
+});

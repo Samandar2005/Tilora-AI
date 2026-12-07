@@ -188,6 +188,50 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     };
   });
 
+  // 2b) Development-only browser preview auth (strictly disabled in staging/production)
+  app.post('/api/v1/auth/dev', async (req, reply) => {
+    if (env.APP_ENV !== 'development') {
+      return reply.status(404).send({ error: 'NOT_FOUND' });
+    }
+    const body = z
+      .object({
+        uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).default('uz_latn'),
+        demoUserNumber: z.coerce.number().int().min(1).max(999999).default(1001),
+      })
+      .parse(req.body ?? {});
+
+    const tgId = BigInt(999_000_000 + body.demoUserNumber);
+    const user = await deps.store.upsertTelegramUser({
+      telegramId: tgId,
+      uiLang: body.uiLang,
+    });
+    const quota = await deps.quotaGuard.getQuotaState(user.id, user.isPro);
+    const token = signTiloraToken(
+      {
+        sub: user.id,
+        tgId: tgId.toString(),
+        isPro: user.isPro,
+        uiLang: body.uiLang,
+      },
+      env.JWT_SECRET,
+    );
+
+    return {
+      token,
+      user: {
+        id: user.id,
+        uiLang: user.uiLang,
+        targetAccent: user.targetAccent,
+        cefrLevel: user.cefrLevel,
+        learningGoal: user.learningGoal,
+        currentStreak: user.currentStreak,
+        totalXp: user.totalXp,
+        isPro: user.isPro,
+      },
+      quota,
+    };
+  });
+
   // 3) Top-12 Phonetic Rules & User Mastery
   app.get('/api/v1/phonetics/rules', async (req) => {
     const token = extractBearer(req);

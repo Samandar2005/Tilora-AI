@@ -27,7 +27,7 @@ jobs:
           echo "OK: No secret .env files tracked."
 
   api-ci:
-    name: Typecheck, Build & Vitest (API)
+    name: Typecheck, Build, Tests & Stress (API + TMA)
     runs-on: ubuntu-latest
     needs: secret-guard
     steps:
