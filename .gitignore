@@ -25,6 +25,7 @@ apps/api/samples/*.ogg
 apps/api/samples/*.webm
 
 # Logs & OS files
+.data/
 *.log
 npm-debug.log*
 .DS_Store

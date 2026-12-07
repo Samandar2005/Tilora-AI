@@ -1,6 +1,9 @@
 import type {
-  AccentAnalysisResult,
+  AccentAnalyzeResponse,
   AccentTarget,
+  ChatThreadDetail,
+  ChatThreadSummary,
+  ChatTurnItem,
   ChatTurnResponse,
   DailyQuota,
   DiagnosticSentence,
@@ -30,6 +33,36 @@ declare global {
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+const SAVED_TOKEN_KEY = 'tilora_auth_token_v1';
+
+export function saveAuthToken(token: string | null): void {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return;
+  if (!token) {
+    window.localStorage.removeItem(SAVED_TOKEN_KEY);
+    return;
+  }
+  window.localStorage.setItem(SAVED_TOKEN_KEY, token);
+}
+
+export function readSavedAuthToken(): string | null {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return null;
+  return window.localStorage.getItem(SAVED_TOKEN_KEY);
+}
+
+export function readSavedThreadId(userId: string): string | null {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return null;
+  return window.localStorage.getItem(`tilora_active_thread_${userId}`);
+}
+
+export function saveActiveThreadId(userId: string, threadId: string | null): void {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') return;
+  const key = `tilora_active_thread_${userId}`;
+  if (!threadId) {
+    window.localStorage.removeItem(key);
+    return;
+  }
+  window.localStorage.setItem(key, threadId);
+}
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -100,6 +133,63 @@ export function readDevTierPreference(): boolean {
   return true;
 }
 
+export async function fetchCurrentAccount(token: string): Promise<{
+  user: UserProfile;
+  quota: DailyQuota;
+  phonemeStats: PhonemeStat[];
+  threadsCount: number;
+}> {
+  return apiRequest('/api/v1/account/me', { method: 'GET' }, token);
+}
+
+export async function registerAccount(payload: {
+  username: string;
+  email?: string;
+  displayName: string;
+  password: string;
+  uiLang: UiLang;
+  targetAccent: AccentTarget;
+  learningGoal: string;
+  avatarUrl?: string | null;
+  enablePro?: boolean;
+}): Promise<{ token: string; user: UserProfile; quota: DailyQuota }> {
+  const res = await apiRequest<{ token: string; user: UserProfile; quota: DailyQuota }>(
+    '/api/v1/auth/register',
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+  saveAuthToken(res.token);
+  return res;
+}
+
+export async function loginAccount(
+  identifier: string,
+  password: string,
+): Promise<{ token: string; user: UserProfile; quota: DailyQuota }> {
+  const res = await apiRequest<{ token: string; user: UserProfile; quota: DailyQuota }>(
+    '/api/v1/auth/login',
+    { method: 'POST', body: JSON.stringify({ identifier, password }) },
+  );
+  saveAuthToken(res.token);
+  return res;
+}
+
+export async function updateAccountProfile(
+  token: string,
+  patch: {
+    displayName?: string;
+    avatarUrl?: string | null;
+    uiLang?: UiLang;
+    targetAccent?: AccentTarget;
+    learningGoal?: string;
+  },
+): Promise<{ user: UserProfile; quota: DailyQuota }> {
+  return apiRequest(
+    '/api/v1/account/profile',
+    { method: 'PATCH', body: JSON.stringify(patch) },
+    token,
+  );
+}
+
 export async function authenticateDevAccount(
   preferredLang: UiLang,
   isPro: boolean,
@@ -117,6 +207,7 @@ export async function authenticateDevAccount(
       body: JSON.stringify({ uiLang: preferredLang, demoUserNumber, isPro }),
     },
   );
+  saveAuthToken(devRes.token);
   return { ...devRes, mode: 'dev_preview' };
 }
 
@@ -124,7 +215,7 @@ export async function authenticateSession(preferredLang: UiLang): Promise<{
   token: string;
   user: UserProfile;
   quota: DailyQuota;
-  mode: 'telegram' | 'dev_preview';
+  mode: 'telegram' | 'dev_preview' | 'local';
 }> {
   const tg = getTelegramWebApp();
   tg?.ready?.();
@@ -138,7 +229,32 @@ export async function authenticateSession(preferredLang: UiLang): Promise<{
         body: JSON.stringify({ initData: tg.initData }),
       },
     );
+    saveAuthToken(res.token);
     return { ...res, mode: 'telegram' };
+  }
+
+  const savedToken = readSavedAuthToken();
+  if (savedToken) {
+    try {
+      const me = await fetchCurrentAccount(savedToken);
+      return {
+        token: savedToken,
+        user: me.user,
+        quota: me.quota,
+        mode: me.user.username ? 'local' : 'dev_preview',
+      };
+    } catch {
+      saveAuthToken(null);
+    }
+  }
+
+  if (readDevTierPreference()) {
+    try {
+      const proRes = await loginAccount('samandar_pro', 'TiloraPro2026!');
+      return { ...proRes, mode: 'local' };
+    } catch {
+      // Fallback to dev preview user
+    }
   }
 
   return authenticateDevAccount(preferredLang, readDevTierPreference());
@@ -167,7 +283,7 @@ export async function analyzeAccentAudio(params: {
   expectedText: string;
   targetAccent: AccentTarget;
   uiLang: UiLang;
-}): Promise<{ result: AccentAnalysisResult; quota: DailyQuota }> {
+}): Promise<AccentAnalyzeResponse> {
   const form = new FormData();
   form.append('audio', params.audioBlob, 'xray.wav');
   form.append('expectedText', params.expectedText);
@@ -219,9 +335,69 @@ export async function sendRoleplayVoiceTurn(params: {
   return apiRequest('/api/v1/chat/voice-turn', { method: 'POST', body: form }, params.token);
 }
 
+export async function fetchChatThreads(
+  token: string,
+  kind?: 'live_coach' | 'roleplay',
+): Promise<ChatThreadSummary[]> {
+  const q = kind ? `?kind=${kind}` : '';
+  const data = await apiRequest<{ threads: ChatThreadSummary[] }>(
+    `/api/v1/coach/conversations${q}`,
+    { method: 'GET' },
+    token,
+  );
+  return data.threads;
+}
+
+export async function fetchChatThreadDetail(
+  token: string,
+  threadId: string,
+): Promise<ChatThreadDetail> {
+  const data = await apiRequest<{ thread: ChatThreadDetail }>(
+    `/api/v1/coach/conversations/${encodeURIComponent(threadId)}`,
+    { method: 'GET' },
+    token,
+  );
+  return data.thread;
+}
+
+export async function saveChatThread(
+  token: string,
+  payload: {
+    id?: string;
+    kind: 'live_coach' | 'roleplay';
+    title: string;
+    contextPreset: string;
+    customContext: string;
+    targetAccent: AccentTarget;
+    pendingRepair?: string;
+    upgradesCount?: number;
+    repairsFixedCount?: number;
+    avgIntelligibility?: number;
+    latestCefr?: string;
+    turnsJson: ChatTurnItem[];
+    historyJson: Array<{ role: 'user' | 'ai'; text: string }>;
+  },
+): Promise<ChatThreadDetail> {
+  const data = await apiRequest<{ thread: ChatThreadDetail }>(
+    '/api/v1/coach/conversations',
+    { method: 'POST', body: JSON.stringify(payload) },
+    token,
+  );
+  return data.thread;
+}
+
+export async function deleteChatThread(token: string, threadId: string): Promise<void> {
+  await apiRequest<{ deleted: boolean }>(
+    `/api/v1/coach/conversations/${encodeURIComponent(threadId)}`,
+    { method: 'DELETE' },
+    token,
+  );
+}
+
 export async function sendLiveVoiceCoachTurn(params: {
   token: string;
   audioBlob: Blob;
+  threadId?: string;
   expectedText?: string;
   conversationContext?: string;
   repairTarget?: string;
@@ -234,6 +410,7 @@ export async function sendLiveVoiceCoachTurn(params: {
 }): Promise<LiveVoiceCoachResponse> {
   const form = new FormData();
   form.append('audio', params.audioBlob, 'coach.wav');
+  if (params.threadId) form.append('threadId', params.threadId);
   if (params.expectedText) form.append('expectedText', params.expectedText);
   if (params.conversationContext) form.append('conversationContext', params.conversationContext);
   if (params.repairTarget) form.append('repairTarget', params.repairTarget);

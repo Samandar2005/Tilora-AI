@@ -2,15 +2,39 @@ export type UiLang = 'uz_latn' | 'uz_cyrl' | 'ru' | 'en';
 export type AccentTarget = 'US' | 'UK';
 export type SessionMode = 'FREE_TALK' | 'ROLEPLAY' | 'DTM_CEFR' | 'IELTS' | 'DISPATCH' | 'VISA';
 
+export interface UserProgressSnapshot {
+  previousCefr: string;
+  currentCefr: string;
+  cefrScore: number;
+  levelDelta: number;
+  xpEarned: number;
+  totalXp: number;
+  leveledUp: boolean;
+  avgIntelligibility: number;
+  sessionsCount: number;
+  nextLevel: string | null;
+  nextLevelThreshold: number;
+  progressWithinLevelPct: number;
+  pointsToNextLevel: number;
+}
+
 export interface UserProfile {
   id: string;
+  username: string | null;
+  email: string | null;
+  displayName: string;
+  avatarUrl: string | null;
   uiLang: UiLang;
   targetAccent: AccentTarget;
   cefrLevel: string;
+  cefrScore: number;
   learningGoal: string;
   currentStreak: number;
   totalXp: number;
+  sessionsCount: number;
+  avgIntelligibility: number;
   isPro: boolean;
+  progress: UserProgressSnapshot;
 }
 
 export interface DailyQuota {
@@ -76,11 +100,64 @@ export interface ScenarioItem {
   missionTasks: string;
 }
 
+export interface AccentAnalyzeResponse {
+  result: AccentAnalysisResult;
+  quota: DailyQuota;
+  userProgress?: UserProgressSnapshot | null;
+}
+
 export interface ChatTurnResponse {
   provider: string;
   latencyMs: number;
   responseRaw: string;
   quota: DailyQuota;
+  userProgress?: UserProgressSnapshot | null;
+}
+
+export interface ChatTurnItem {
+  id: string;
+  createdAt?: string;
+  heardText: string;
+  intendedEnglish: string;
+  betterVariant: string;
+  upgradeReasonUz: string;
+  alternativeVariants?: AlternativeVariant[];
+  pinpointFixes?: PinpointFix[];
+  words?: WordAssessment[];
+  spokenFeedbackLocalized?: string;
+  nativeDemoPhrase?: string;
+  aiReply: string;
+  nextReplyIdeas?: NextReplyIdea[];
+  turnStatus: LiveTurnStatus;
+  retryTarget: string;
+  intelligibilityPct: number;
+  cefr: string;
+  latencyMs?: number;
+}
+
+export interface ChatThreadSummary {
+  id: string;
+  kind: 'live_coach' | 'roleplay';
+  title: string;
+  contextPreset: string;
+  customContext: string;
+  targetAccent: AccentTarget;
+  pendingRepair: string;
+  upgradesCount: number;
+  repairsFixedCount: number;
+  avgIntelligibility: number;
+  latestCefr: string;
+  turnsCount: number;
+  lastMessagePreview: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatThreadDetail
+  extends Omit<ChatThreadSummary, 'turnsCount' | 'lastMessagePreview'> {
+  userId: string;
+  turnsJson: ChatTurnItem[];
+  historyJson: Array<{ role: 'user' | 'ai'; text: string }>;
 }
 
 export interface WaitlistResult {
@@ -140,4 +217,11 @@ export interface LiveVoiceCoachResponse {
   };
   quota: DailyQuota;
   latencyMs: number;
+  userProgress?: UserProgressSnapshot | null;
+  thread?: {
+    id: string;
+    title: string;
+    turnsCount: number;
+    updatedAt: string;
+  };
 }

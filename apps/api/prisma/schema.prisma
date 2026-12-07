@@ -40,23 +40,54 @@ enum PaymentProvider {
 }
 
 model User {
-  id            String       @id @default(cuid())
-  telegramId    BigInt?      @unique // 0 so'm SMS xarajatli Telegram Login
-  phone         String?      @unique
-  uiLang        UiLang       @default(uz_latn)
-  targetAccent  AccentTarget @default(US)
-  cefrLevel     String       @default("A2")
-  learningGoal  String       @default("IELTS") // IELTS | DTM_C1 | DISPATCH | IT | VISA
-  region        String?      // Viloyat/OTM ligalari uchun
-  currentStreak Int          @default(0)
-  totalXp       Int          @default(0)
-  createdAt     DateTime     @default(now())
+  id                 String       @id @default(cuid())
+  telegramId         BigInt?      @unique // 0 so'm SMS xarajatli Telegram Login
+  phone              String?      @unique
+  username           String?      @unique
+  email              String?      @unique
+  displayName        String       @default("Tilora Learner")
+  passwordHash       String?
+  avatarUrl          String?
+  uiLang             UiLang       @default(uz_latn)
+  targetAccent       AccentTarget @default(US)
+  cefrLevel          String       @default("A2")
+  cefrScore          Float        @default(35)
+  learningGoal       String       @default("IELTS") // IELTS | DTM_C1 | DISPATCH | IT | VISA
+  region             String?      // Viloyat/OTM ligalari uchun
+  currentStreak      Int          @default(0)
+  totalXp            Int          @default(0)
+  sessionsCount      Int          @default(0)
+  avgIntelligibility Float        @default(0)
+  createdAt          DateTime     @default(now())
 
   sessions        ConversationSession[]
+  chatThreads     ChatThread[]
   phonemeStats    PhonemeStat[]
   subscriptions   Subscription[]
   dailyQuotas     DailyQuota[]
   waitlistEntries WaitlistEntry[]
+}
+
+model ChatThread {
+  id                 String       @id @default(cuid())
+  userId             String
+  user               User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind               String       @default("live_coach") // live_coach | roleplay
+  title              String
+  contextPreset      String       @default("daily_life")
+  customContext      String       @default("")
+  targetAccent       AccentTarget @default(US)
+  pendingRepair      String       @default("")
+  upgradesCount      Int          @default(0)
+  repairsFixedCount  Int          @default(0)
+  avgIntelligibility Float        @default(0)
+  latestCefr         String       @default("A2")
+  turnsJson          Json         @default("[]")
+  historyJson        Json         @default("[]")
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@index([userId, updatedAt])
 }
 
 model ConversationSession {

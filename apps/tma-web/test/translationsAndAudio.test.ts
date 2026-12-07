@@ -11,6 +11,10 @@ describe('Tilora TMA 4-Alphabet i18n & PCM WAV Recorder', () => {
       expect(TRANSLATIONS[lang].slogan.length).toBeGreaterThan(5);
       expect(TRANSLATIONS[lang].storySubline(71)).toContain('71%');
       expect(TRANSLATIONS[lang].waitlistSuccess(60, 60)).toContain('60/60');
+      expect(TRANSLATIONS[lang].accountTitle.length).toBeGreaterThan(3);
+      expect(TRANSLATIONS[lang].liveSavedChats.length).toBeGreaterThan(3);
+      expect(TRANSLATIONS[lang].liveContinueChat.length).toBeGreaterThan(3);
+      expect(TRANSLATIONS[lang].liveLevelUpBanner('A2', 'B1')).toContain('B1');
     }
   });
 

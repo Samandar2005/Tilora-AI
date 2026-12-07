@@ -1,7 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TRANSLATIONS } from '../i18n/translations.ts';
 import {
   ApiError,
+  fetchChatThreadDetail,
+  fetchChatThreads,
+  saveChatThread,
   sendRoleplayTurn,
   sendRoleplayVoiceTurn,
   triggerHaptic,
@@ -10,10 +13,13 @@ import { playServerTtsOrBrowserFallback } from '../lib/speechFallback.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import type {
   AccentTarget,
+  ChatThreadSummary,
   DailyQuota,
   ScenarioItem,
   SessionMode,
   UiLang,
+  UserProfile,
+  UserProgressSnapshot,
 } from '../types.ts';
 
 interface ExamEvaluation {
@@ -32,11 +38,13 @@ interface ChatTurnItem {
 
 interface RoleplayArenaProps {
   token: string;
+  user: UserProfile;
   uiLang: UiLang;
   targetAccent: AccentTarget;
   isPro: boolean;
   scenarios: ScenarioItem[];
   onQuotaUpdated: (q: DailyQuota) => void;
+  onProgressUpdated?: (p: UserProgressSnapshot) => void;
   onOpenWaitlist: () => void;
 }
 
@@ -53,6 +61,8 @@ export function RoleplayArena(props: RoleplayArenaProps) {
   const t = TRANSLATIONS[props.uiLang];
   const [filter, setFilter] = useState<SessionMode | 'ALL'>('ALL');
   const [activeScenario, setActiveScenario] = useState<ScenarioItem | null>(null);
+  const [roleplayThreadId, setRoleplayThreadId] = useState<string | null>(null);
+  const [savedRoleplays, setSavedRoleplays] = useState<ChatThreadSummary[]>([]);
   const [turns, setTurns] = useState<ChatTurnItem[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -62,17 +72,71 @@ export function RoleplayArena(props: RoleplayArenaProps) {
 
   const micRef = useRef<ActiveMicSession | null>(null);
 
+  useEffect(() => {
+    void fetchChatThreads(props.token, 'roleplay')
+      .then((list) => setSavedRoleplays(list))
+      .catch(() => undefined);
+  }, [props.token, props.user.id]);
+
+  const persistRoleplayTurns = async (
+    scenario: ScenarioItem,
+    nextTurns: ChatTurnItem[],
+    existingId: string | null,
+  ) => {
+    try {
+      const saved = await saveChatThread(props.token, {
+        id: existingId ?? undefined,
+        kind: 'roleplay',
+        title: `${scenario.mode}: ${scenario.titleJson[props.uiLang] ?? scenario.slug}`,
+        contextPreset: scenario.slug,
+        customContext: scenario.mode,
+        targetAccent: props.targetAccent,
+        latestCefr: scenario.cefrTarget,
+        turnsJson: nextTurns.map((item, idx) => ({
+          id: `rp_${idx}`,
+          heardText: item.text,
+          intendedEnglish: item.text,
+          betterVariant: '',
+          upgradeReasonUz: '',
+          aiReply: item.role === 'ai' ? item.text : '',
+          turnStatus: 'continue_chat',
+          retryTarget: '',
+          intelligibilityPct: 80,
+          cefr: scenario.cefrTarget,
+        })),
+        historyJson: nextTurns.map((item) => ({ role: item.role, text: item.text })),
+      });
+      setRoleplayThreadId(saved.id);
+      const list = await fetchChatThreads(props.token, 'roleplay');
+      setSavedRoleplays(list);
+    } catch {
+      // Ignore save failure silently
+    }
+  };
+
   const visibleScenarios = props.scenarios.filter((s) =>
     filter === 'ALL' ? true : s.mode === filter,
   );
 
-  const openScenario = (scenario: ScenarioItem) => {
+  const openScenario = async (scenario: ScenarioItem) => {
     if (!props.isPro && !scenario.isFreeTier) {
       props.onOpenWaitlist();
       return;
     }
     setActiveScenario(scenario);
     setErrorMsg(null);
+    const prev = savedRoleplays.find((item) => item.contextPreset === scenario.slug);
+    if (prev) {
+      try {
+        const detail = await fetchChatThreadDetail(props.token, prev.id);
+        setRoleplayThreadId(detail.id);
+        setTurns(detail.historyJson.map((h) => ({ role: h.role, text: h.text })));
+        return;
+      } catch {
+        // Start clean below
+      }
+    }
+    setRoleplayThreadId(null);
     setTurns([
       {
         role: 'ai',
@@ -109,7 +173,13 @@ export function RoleplayArena(props: RoleplayArenaProps) {
     } catch {
       // Plain text reply
     }
-    setTurns((prev) => [...prev, { role: 'ai', text: reply, hints, examEval }]);
+    setTurns((prev) => {
+      const next = [...prev, { role: 'ai' as const, text: reply, hints, examEval }];
+      if (activeScenario) {
+        void persistRoleplayTurns(activeScenario, next, roleplayThreadId);
+      }
+      return next;
+    });
   };
 
   const handleApiError = (err: unknown) => {
@@ -141,6 +211,7 @@ export function RoleplayArena(props: RoleplayArenaProps) {
         uiLang: props.uiLang,
       });
       props.onQuotaUpdated(res.quota);
+      if (res.userProgress) props.onProgressUpdated?.(res.userProgress);
       appendAiPayload(res.responseRaw);
     } catch (err) {
       handleApiError(err);
@@ -184,6 +255,7 @@ export function RoleplayArena(props: RoleplayArenaProps) {
         { role: 'user', text: res.transcript || '(Ovozli javob)' },
       ]);
       props.onQuotaUpdated(res.quota);
+      if (res.userProgress) props.onProgressUpdated?.(res.userProgress);
       appendAiPayload(res.responseRaw);
       triggerHaptic('success');
     } catch (err) {
@@ -343,6 +415,7 @@ export function RoleplayArena(props: RoleplayArenaProps) {
       <div className="scenario-list">
         {visibleScenarios.map((sc) => {
           const locked = !props.isPro && !sc.isFreeTier;
+          const saved = savedRoleplays.find((item) => item.contextPreset === sc.slug);
           return (
             <article key={sc.slug} className="scenario-card">
               <div className="scenario-top">
@@ -356,9 +429,13 @@ export function RoleplayArena(props: RoleplayArenaProps) {
               <button
                 type="button"
                 className={locked ? 'btn-secondary' : 'btn-primary'}
-                onClick={() => openScenario(sc)}
+                onClick={() => void openScenario(sc)}
               >
-                {locked ? `${t.proTag} • ${t.proCta}` : t.startScenario}
+                {locked
+                  ? `${t.proTag} • ${t.proCta}`
+                  : saved
+                    ? `${t.liveContinueChat} (${saved.turnsCount})`
+                    : t.startScenario}
               </button>
             </article>
           );

@@ -47,10 +47,10 @@
 ---
 
 ## 4. Kataloglar va Asosiy Fayllar Xaritasi
-* `apps/api/prisma/schema.prisma` — `User`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry`
-* `apps/api/prisma/migrations/202612070001_init/migration.sql` — Boshlang'ich PostgreSQL migratsiyasi
+* `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`)
 * `apps/api/src/config/env.ts` — Zod env validatsiyasi va rol bo'yicha bitta Gemini kalit tanlash
-* `apps/api/src/auth/telegramAuth.ts` — Telegram `initData` HMAC-SHA256 + HS256 JWT
+* `apps/api/src/auth/passwordAuth.ts` & `telegramAuth.ts` — `scrypt` parol xeshlash + Telegram `initData` HMAC-SHA256 + 30 kunlik HS256 JWT
+* `apps/api/src/domain/cefrProgress.ts` — Suhbatlar natijasi (`estimated_cefr`, `intelligibility_pct`, `fixed_and_continue`) asosida dinamik CEFR (`A1`..`C2`), ball va XP hisoblash motori
 * `apps/api/src/security/piiFilter.ts` — PII tozalovchi va anonim `sessionUuid`
 * `apps/api/src/domain/phonetics.ts` — Top-12 O'zbek L1 fonetik qoidalar (4 tilda) + 15 ta PoC gap
 * `apps/api/src/domain/uzbekAccentCalibration.ts` — 12 juft O'zbek-L1 akustik chalg'ish matritsasi (`UZ_L1_CONFUSION_MATRIX`), real-hayot suhbat kontekstlari, so'z qismi xatosini ko'rsatish (`pinpoint_fixes`), yangi variantlar (`alternative_variants`) va maqtovsiz tabiiy mentor prompti
@@ -63,9 +63,9 @@
 * `apps/api/src/bot/telegramBot.ts` & `runPolling.ts` — `@tiloraAi_bot` webhook va yagona long-polling dvigateli (`index.ts` da dev rejimda avto-ishlaydi)
 * `apps/api/src/integrations/azureF0.ts` & `accentAnalyzer.ts` — Azure F0 (85% chegarada Gemini Native Audio ga o'tadi)
 * `apps/api/src/integrations/sttRouter.ts`, `ttsRouter.ts`, `r2Cache.ts` — STT/TTS fallback (RAM kesh, `gemini-3.8-flash-lite-tts` <-> `gemini-3.8-flash-tts`, `401/403` cooldown) va Cloudflare R2 kesh
-* `apps/api/src/services/quotaGuard.ts` & `b2bTeachers.ts` — Toshkent (`UTC+5`) kunlik kvota guard + B2B CSV/Excel eksport
-* `apps/api/src/store/tiloraStore.ts` — `PrismaTiloraStore` + testlar uchun `InMemoryTiloraStore`
-* `apps/api/src/server.ts` & `index.ts` — Fastify REST API serveri (`POST /api/v1/auth/dev` dev PRO QA akkaunt `demoUserNumber: 7777` / `isPro: true` qo'llab-quvvatlashi bilan, `/api/v1/coach/live-voice-turn`, `/api/v1/chat/voice-turn`, `/api/v1/bot/webhook` `/devpro`, `/api/v1/b2b/export.csv`)
+* `apps/api/src/services/quotaGuard.ts`, `accountService.ts` & `b2bTeachers.ts` — Toshkent (`UTC+5`) kunlik kvota guard, akkaunt/profil/CEFR progression va seed PRO akkaunt (`samandar_pro`) hamda B2B CSV/Excel eksport
+* `apps/api/src/store/tiloraStore.ts` — `PrismaTiloraStore`, `InMemoryTiloraStore` va zero-DB dev uchun diskka matnli chat/profil saqlovchi `FileBackedTiloraStore`
+* `apps/api/src/server.ts` & `index.ts` — Fastify REST API serveri (`/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/account/me`, `/api/v1/account/profile`, `/api/v1/coach/conversations`, `/api/v1/coach/live-voice-turn`, `/api/v1/chat/voice-turn`, `/api/v1/bot/webhook`, `/api/v1/b2b/export.csv`)
 * `apps/api/src/poc/stressTest50.ts` — 50 parallel sessiyali `429` stress-testi
 * `apps/kokoro-tts/` — Self-hosted ONNX + Edge Neural (`uz-UZ-MadinaNeural`, `en-US-AriaNeural`, `en-GB-SoniaNeural`, `ru-RU-SvetlanaNeural`) ayol AI TTS servisi (`npm run dev:tts`, `:8001`)
 * `apps/voice-gateway/` — Go WebSocket RAM-only audio shlyuzi va Redis kvota guard
@@ -103,5 +103,10 @@ cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
   * Backend `POST /api/v1/coach/live-voice-turn` (`liveVoiceCoach.ts` + `uzbekAccentCalibration.ts`): 12 juft O'zbek-L1 akustik chalg'ish matritsasi bilan tahlil qilib, parallel ravishda **Northern Uzbek (`gemini-3.8-flash-lite-tts`) tushuntirish audiosi** va **US/UK inglizcha talaffuz namunasi**ni yaratadi (`store: false`, PII-tozalangan).
   * 4-qatlamli O'zbek Aksent AI o'qitish quvuri: `datasetCollector.ts` (opt-in PII-siz `WAV` + `manifest.jsonl`), `training/fetch_public_datasets.py` (internetdan `changelinglab/speechaccentarchive-pr` `uzbek1..3` + qardosh L1 hamda `mispeech/speechocean762` `apache-2.0` -> 78 ta `16kHz` WAV / 24.05 MB bootstrap qilindi), `training/train_whisper_lora.py`, `training/train_phoneme_gop.py`, `training/export_gemini_sft.ts` (`78` ta umumiy va `60` ta tijorat SFT namunasi eksport qilindi).
   * `apps/tma-web` (`LiveVoiceCoach.tsx`, `speechFallback.ts`, tezkor 2-bosqichli `skipTts` + `/api/v1/coach/speak-uz` oqimi, 700ms VAD) va `apps/mobile` (`LiveCoachView`, `sendLiveVoiceCoachTurn`) da asosiy birinchi tab sifatida real-vaqt ikki ovozli interaktiv murabbiy + suhbatdosh (vaziyat sozlash, `better_native_variant` o'sish tavsiyasi, xatoni tuzatib suhbatni davom ettirish `needs_repair -> fixed_and_continue` oqimi, `next_reply_ideas` va `attempts: 1`/`maxRetries: 0` + model cooldown orqali 34s SDK kutishisiz ishlash) ishga tushirildi.
-  * Tekshiruvlar: API `28/28`, TMA `2/2`, Python training `4/4`, Flutter `4/4` (`flutter analyze` 0 xato), `stress:50` `50/50` (`0 MB` disk), `py_compile` muvaffaqiyatli.
+  * Tekshiruvlar (6-bosqich): API `28/28`, TMA `2/2`, Python training `4/4`, Flutter `4/4` (`flutter analyze` 0 xato), `stress:50` `50/50` (`0 MB` disk), `py_compile` muvaffaqiyatli.
+* **[Yakunlandi] 7-Bosqich (Akkaunt Tizimi, Avatar, Dinamik CEFR Darajasi va Chatlarni Saqlab Davom Ettirish):**
+  * Backend & DB: `User` profiliga `username`, `email`, `displayName`, `passwordHash` (`scrypt`), `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility` va saqlangan suhbatlar uchun `ChatThread` modeli/migratsiyasi (`202612070002_accounts_and_threads`) qo'shildi. Zero-DB dev rejimda audio fayllarni yozmasdan profil va suhbatlarni `.data/tilora-dev-store.json` da saqlovchi `FileBackedTiloraStore` va tayyor seed qilingan PRO akkaunt (`samandar_pro` / `samandar@tilora.uz`) yaratildi.
+  * API Endpointlar: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/account/me`, `PATCH /api/v1/account/profile` (avatar rasm yuklash), `GET/POST/DELETE /api/v1/coach/conversations`, hamda suhbatlardan `cefrProgress.ts` orqali dinamik CEFR o'sishi (`userProgress`).
+  * `apps/tma-web`: `AccountModal.tsx` (ro'yxatdan o'tish, kirish, 220x220 rasm kesish/almashtirish, CEFR progress bar, Top-12 fonema statistikasi), brauzer yangilanganda ham token va faol chatni tiklab beruvchi `LiveVoiceCoach` + `RoleplayArena` saqlangan suhbatlar paneli (`Saqlangan suhbatlar` & `Davom ettirish`).
+  * Tekshiruvlar: API `31/31`, TMA `2/2`, Python training `4/4`, Flutter `4/4` (`flutter analyze` 0 xato), `stress:50` `50/50` (`0 MB` disk), `py_compile` muvaffaqiyatli.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

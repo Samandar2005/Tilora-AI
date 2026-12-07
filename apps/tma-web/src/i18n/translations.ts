@@ -31,6 +31,36 @@ export interface TranslationPack {
   livePinpointTitle: string;
   liveAltVariantsTitle: string;
   liveResetChat: string;
+  liveSavedChats: string;
+  liveContinueChat: string;
+  liveNoSavedChats: string;
+  liveTurnsSuffix: string;
+  liveLevelUpBanner: (prev: string, next: string) => string;
+  accountTitle: string;
+  accountTabProfile: string;
+  accountTabLogin: string;
+  accountTabRegister: string;
+  accountAvatarUpload: string;
+  accountAvatarRemove: string;
+  accountDisplayName: string;
+  accountUsername: string;
+  accountEmailOptional: string;
+  accountPassword: string;
+  accountGoalLabel: string;
+  accountSaveBtn: string;
+  accountSavedOk: string;
+  accountSignInBtn: string;
+  accountCreateBtn: string;
+  accountQuickProBtn: string;
+  accountSwitchBtn: string;
+  accountLevelTitle: string;
+  accountCefrNext: (next: string, pts: number) => string;
+  accountCefrMax: string;
+  accountAvgIntell: string;
+  accountSessionsCount: string;
+  accountWeakPhonemes: string;
+  accountProActive: string;
+  accountFreePlan: string;
   ctxDaily: string;
   ctxIntro: string;
   ctxWorkIt: string;
@@ -131,6 +161,36 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     livePinpointTitle: 'So‘zdagi aniq xato qismi va tuzatish:',
     liveAltVariantsTitle: 'Yangi tabiiy variantlar (O‘sish):',
     liveResetChat: 'Yangi suhbat',
+    liveSavedChats: 'Saqlangan suhbatlar',
+    liveContinueChat: 'Davom ettirish',
+    liveNoSavedChats: 'Hozircha saqlangan suhbatlar yo‘q — gapirishni boshlang, avtomatik saqlanadi.',
+    liveTurnsSuffix: 'xabar',
+    liveLevelUpBanner: (prev, next) => `🚀 Suhbatlar asosida taxminiy darajangiz oshdi: ${prev} → ${next}!`,
+    accountTitle: 'Akkaunt va CEFR Daraja',
+    accountTabProfile: 'Profil',
+    accountTabLogin: 'Kirish',
+    accountTabRegister: 'Ro‘yxatdan o‘tish',
+    accountAvatarUpload: 'Rasmni almashtirish',
+    accountAvatarRemove: 'Rasmni o‘chirish',
+    accountDisplayName: 'Ismingiz',
+    accountUsername: 'Username (login)',
+    accountEmailOptional: 'Email (ixtiyoriy)',
+    accountPassword: 'Parol (kamida 6 belgi)',
+    accountGoalLabel: 'Maqsad',
+    accountSaveBtn: 'Profilni saqlash',
+    accountSavedOk: 'Profil va rasm saqlandi!',
+    accountSignInBtn: 'Akkauntga kirish',
+    accountCreateBtn: 'Yangi akkaunt yaratish',
+    accountQuickProBtn: 'Samandar PRO akkauntiga kirish',
+    accountSwitchBtn: 'Boshqa akkauntga kirish / Yaratish',
+    accountLevelTitle: 'Suhbatlardan aniqlangan CEFR darajasi',
+    accountCefrNext: (next, pts) => `${next} darajasigacha yana ${pts} ball`,
+    accountCefrMax: 'Maksimal C2 darajaga yetdingiz!',
+    accountAvgIntell: 'O‘rtacha aniqlik',
+    accountSessionsCount: 'Suhbatlar',
+    accountWeakPhonemes: 'Tovushlar rivoji (Top-12)',
+    accountProActive: 'PRO Obuna faol ∞',
+    accountFreePlan: 'Bepul tarif',
     ctxDaily: 'Kundalik hayot',
     ctxIntro: 'Tanishish',
     ctxWorkIt: 'Ish & IT',
@@ -222,6 +282,36 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     livePinpointTitle: 'Сўздаги аниқ хато қисми ва тузатиш:',
     liveAltVariantsTitle: 'Янги табиий вариантлар (Ўсиш):',
     liveResetChat: 'Янги суҳбат',
+    liveSavedChats: 'Сақланган суҳбатлар',
+    liveContinueChat: 'Давом эттириш',
+    liveNoSavedChats: 'Ҳозирча сақланган суҳбатлар йўқ — гапиришни бошланг, автоматик сақланади.',
+    liveTurnsSuffix: 'хабар',
+    liveLevelUpBanner: (prev, next) => `🚀 Суҳбатлар асосида тахминий даражангиз ошди: ${prev} → ${next}!`,
+    accountTitle: 'Аккаунт ва CEFR Даража',
+    accountTabProfile: 'Профил',
+    accountTabLogin: 'Кириш',
+    accountTabRegister: 'Рўйхатдан ўтиш',
+    accountAvatarUpload: 'Расмни алмаштириш',
+    accountAvatarRemove: 'Расмни ўчириш',
+    accountDisplayName: 'Исмингиз',
+    accountUsername: 'Username (логин)',
+    accountEmailOptional: 'Email (ихтиёрий)',
+    accountPassword: 'Парол (камида 6 белги)',
+    accountGoalLabel: 'Мақсад',
+    accountSaveBtn: 'Профилни сақлаш',
+    accountSavedOk: 'Профил ва расм сақланди!',
+    accountSignInBtn: 'Аккаунтга кириш',
+    accountCreateBtn: 'Янги аккаунт яратиш',
+    accountQuickProBtn: 'Samandar PRO аккаунтига кириш',
+    accountSwitchBtn: 'Бошқа аккаунтга кириш / Яратиш',
+    accountLevelTitle: 'Суҳбатлардан аниқланган CEFR даражаси',
+    accountCefrNext: (next, pts) => `${next} даражасигача яна ${pts} балл`,
+    accountCefrMax: 'Максимал C2 даражага етдингиз!',
+    accountAvgIntell: 'Ўртача аниқлик',
+    accountSessionsCount: 'Суҳбатлар',
+    accountWeakPhonemes: 'Товушлар ривожи (Топ-12)',
+    accountProActive: 'PRO Обуна фаол ∞',
+    accountFreePlan: 'Бепул тариф',
     ctxDaily: 'Кундалик ҳаёт',
     ctxIntro: 'Танишиш',
     ctxWorkIt: 'Иш & IT',
@@ -313,6 +403,36 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     livePinpointTitle: 'Точная часть ошибки в слове и как исправить:',
     liveAltVariantsTitle: 'Новые естественные варианты:',
     liveResetChat: 'Новый диалог',
+    liveSavedChats: 'Сохранённые диалоги',
+    liveContinueChat: 'Продолжить',
+    liveNoSavedChats: 'Пока нет сохранённых диалогов — начните говорить, всё сохранится автоматически.',
+    liveTurnsSuffix: 'сообщ.',
+    liveLevelUpBanner: (prev, next) => `🚀 Ваш уровень по диалогам вырос: ${prev} → ${next}!`,
+    accountTitle: 'Аккаунт и Уровень CEFR',
+    accountTabProfile: 'Профиль',
+    accountTabLogin: 'Вход',
+    accountTabRegister: 'Регистрация',
+    accountAvatarUpload: 'Сменить фото',
+    accountAvatarRemove: 'Удалить фото',
+    accountDisplayName: 'Имя',
+    accountUsername: 'Логин (username)',
+    accountEmailOptional: 'Email (необязательно)',
+    accountPassword: 'Пароль (от 6 символов)',
+    accountGoalLabel: 'Цель',
+    accountSaveBtn: 'Сохранить профиль',
+    accountSavedOk: 'Профиль и фото сохранены!',
+    accountSignInBtn: 'Войти в аккаунт',
+    accountCreateBtn: 'Создать аккаунт',
+    accountQuickProBtn: 'Войти в готовый Samandar PRO',
+    accountSwitchBtn: 'Сменить или создать аккаунт',
+    accountLevelTitle: 'Динамический уровень CEFR по диалогам',
+    accountCefrNext: (next, pts) => `До уровня ${next} осталось ${pts} б.`,
+    accountCefrMax: 'Достигнут максимальный уровень C2!',
+    accountAvgIntell: 'Средняя чёткость',
+    accountSessionsCount: 'Диалоги',
+    accountWeakPhonemes: 'Прогресс звуков (Топ-12)',
+    accountProActive: 'PRO Подписка активна ∞',
+    accountFreePlan: 'Бесплатный тариф',
     ctxDaily: 'Повседневная жизнь',
     ctxIntro: 'Знакомство',
     ctxWorkIt: 'Работа / IT',
@@ -404,6 +524,36 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     livePinpointTitle: 'Exact Word-Part Fix:',
     liveAltVariantsTitle: 'Fresh Natural Alternatives:',
     liveResetChat: 'New Chat',
+    liveSavedChats: 'Saved Chats',
+    liveContinueChat: 'Continue',
+    liveNoSavedChats: 'No saved conversations yet — start speaking and your chat auto-saves.',
+    liveTurnsSuffix: 'turns',
+    liveLevelUpBanner: (prev, next) => `🚀 Your speaking level improved from ${prev} → ${next}!`,
+    accountTitle: 'Account & CEFR Progress',
+    accountTabProfile: 'Profile',
+    accountTabLogin: 'Sign In',
+    accountTabRegister: 'Sign Up',
+    accountAvatarUpload: 'Change Photo',
+    accountAvatarRemove: 'Remove Photo',
+    accountDisplayName: 'Display Name',
+    accountUsername: 'Username',
+    accountEmailOptional: 'Email (optional)',
+    accountPassword: 'Password (min 6 chars)',
+    accountGoalLabel: 'Learning Goal',
+    accountSaveBtn: 'Save Profile',
+    accountSavedOk: 'Profile & photo saved!',
+    accountSignInBtn: 'Sign In',
+    accountCreateBtn: 'Create Account',
+    accountQuickProBtn: 'Sign in as Samandar PRO',
+    accountSwitchBtn: 'Switch or Create Account',
+    accountLevelTitle: 'Live CEFR Level From Your Conversations',
+    accountCefrNext: (next, pts) => `${pts} pts to reach ${next}`,
+    accountCefrMax: 'Maximum C2 level achieved!',
+    accountAvgIntell: 'Avg Clarity',
+    accountSessionsCount: 'Turns',
+    accountWeakPhonemes: 'Sound Mastery (Top-12)',
+    accountProActive: 'PRO Plan Active ∞',
+    accountFreePlan: 'Free Plan',
     ctxDaily: 'Daily Life',
     ctxIntro: 'Introduce Yourself',
     ctxWorkIt: 'Work & IT',

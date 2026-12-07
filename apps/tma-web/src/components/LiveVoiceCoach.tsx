@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { TRANSLATIONS } from '../i18n/translations.ts';
 import {
   ApiError,
+  deleteChatThread,
+  fetchChatThreadDetail,
+  fetchChatThreads,
+  readSavedThreadId,
+  saveActiveThreadId,
   sendLiveVoiceCoachTurn,
   synthesizeSpeechBlob,
   synthesizeUzbekCoachSpeech,
@@ -15,19 +20,26 @@ import {
 } from '../lib/speechFallback.ts';
 import type {
   AccentTarget,
+  ChatThreadDetail,
+  ChatThreadSummary,
+  ChatTurnItem,
   DailyQuota,
   DiagnosticSentence,
   LiveVoiceCoachResponse,
   UiLang,
+  UserProfile,
+  UserProgressSnapshot,
 } from '../types.ts';
 
 interface LiveVoiceCoachProps {
   token: string;
+  user: UserProfile;
   uiLang: UiLang;
   targetAccent: AccentTarget;
   onChangeAccent: (accent: AccentTarget) => void;
   sentences: DiagnosticSentence[];
   onQuotaUpdated: (q: DailyQuota) => void;
+  onProgressUpdated: (p: UserProgressSnapshot) => void;
   onOpenWaitlist: () => void;
 }
 
@@ -41,17 +53,54 @@ type CoachPhase =
 
 type ContextPreset = 'daily_life' | 'introduction' | 'work_it' | 'travel_visa' | 'dispatch' | 'ielts_dtm';
 
-interface ConversationTurnItem {
-  id: string;
-  heardText: string;
-  intendedEnglish: string;
-  betterVariant: string;
-  upgradeReasonUz: string;
-  aiReply: string;
-  turnStatus: 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
-  retryTarget: string;
-  intelligibilityPct: number;
-  cefr: string;
+function restoreLastTurnFromThread(
+  thread: ChatThreadDetail,
+  quota: DailyQuota | null,
+): LiveVoiceCoachResponse | null {
+  const last = thread.turnsJson[thread.turnsJson.length - 1];
+  if (!last) return null;
+  const cefr = (['A1', 'A2', 'B1', 'B2', 'C1', 'C2'].includes(last.cefr)
+    ? last.cefr
+    : 'B1') as 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+  return {
+    analysis: {
+      heard_transcript: last.heardText,
+      intended_english: last.intendedEnglish || last.heardText,
+      better_native_variant: last.betterVariant || '',
+      upgrade_reason_uz: last.upgradeReasonUz || '',
+      alternative_variants: last.alternativeVariants ?? [],
+      pinpoint_fixes: last.pinpointFixes ?? [],
+      intelligibility_pct: last.intelligibilityPct,
+      accent_influence: '',
+      estimated_cefr: cefr,
+      words: last.words ?? [],
+      turn_status: last.turnStatus,
+      retry_target: last.retryTarget || '',
+      ai_partner_reply: last.aiReply || '',
+      next_reply_ideas: last.nextReplyIdeas ?? [],
+      spoken_feedback_localized: last.spokenFeedbackLocalized || '',
+      native_demo_phrase: last.nativeDemoPhrase || last.aiReply || '',
+      followup_question_en: '',
+    },
+    uzbekFeedbackAudioBase64: '',
+    uzbekFeedbackMimeType: 'audio/wav',
+    englishDemoAudioBase64: '',
+    englishDemoMimeType: 'audio/wav',
+    providers: {
+      analyzer: 'saved-history',
+      feedbackTts: 'on-demand',
+      englishDemoTts: 'on-demand',
+    },
+    quota: quota ?? {
+      dateKey: '',
+      accentTestsUsed: 0,
+      voiceSecUsed: 0,
+      accentTestsRemaining: 99,
+      voiceSecRemaining: 9999,
+      isPro: false,
+    },
+    latencyMs: last.latencyMs ?? 0,
+  };
 }
 
 function playBase64Audio(base64: string, mimeType: string): Promise<void> {
@@ -90,12 +139,16 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
   const [fastMode, setFastMode] = useState(true);
 
   const [pendingRepair, setPendingRepair] = useState('');
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [threads, setThreads] = useState<ChatThreadSummary[]>([]);
+  const [showThreadsDrawer, setShowThreadsDrawer] = useState(false);
   const [chatHistory, setChatHistory] = useState<Array<{ role: 'user' | 'ai'; text: string }>>([]);
-  const [turnCards, setTurnCards] = useState<ConversationTurnItem[]>([]);
+  const [turnCards, setTurnCards] = useState<ChatTurnItem[]>([]);
   const [lastTurn, setLastTurn] = useState<LiveVoiceCoachResponse | null>(null);
   const [englishReplayBlob, setEnglishReplayBlob] = useState<Blob | null>(null);
   const [upgradesCount, setUpgradesCount] = useState(0);
   const [repairsFixedCount, setRepairsFixedCount] = useState(0);
+  const [levelUpNotice, setLevelUpNotice] = useState<{ prev: string; next: string } | null>(null);
   const [playingSampleText, setPlayingSampleText] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -115,6 +168,67 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
     { id: 'dispatch', label: t.ctxDispatch },
     { id: 'ielts_dtm', label: t.ctxExam },
   ];
+
+  const hydrateThread = (detail: ChatThreadDetail) => {
+    setActiveThreadId(detail.id);
+    saveActiveThreadId(props.user.id, detail.id);
+    const validPresets: ContextPreset[] = [
+      'daily_life',
+      'introduction',
+      'work_it',
+      'travel_visa',
+      'dispatch',
+      'ielts_dtm',
+    ];
+    if (validPresets.includes(detail.contextPreset as ContextPreset)) {
+      setContextPreset(detail.contextPreset as ContextPreset);
+    }
+    setCustomContext(detail.customContext || '');
+    setPendingRepair(detail.pendingRepair || '');
+    setUpgradesCount(detail.upgradesCount || 0);
+    setRepairsFixedCount(detail.repairsFixedCount || 0);
+    setChatHistory(detail.historyJson ?? []);
+    setTurnCards(detail.turnsJson ?? []);
+    setLastTurn(restoreLastTurnFromThread(detail, null));
+    setEnglishReplayBlob(null);
+    setErrorMsg(null);
+  };
+
+  useEffect(() => {
+    let mounted = true;
+
+    async function loadSavedThreads() {
+      try {
+        const list = await fetchChatThreads(props.token, 'live_coach');
+        if (!mounted) return;
+        setThreads(list);
+
+        if (list.length === 0) {
+          setActiveThreadId(null);
+          setChatHistory([]);
+          setTurnCards([]);
+          setPendingRepair('');
+          setUpgradesCount(0);
+          setRepairsFixedCount(0);
+          setLastTurn(null);
+          return;
+        }
+
+        const savedId = readSavedThreadId(props.user.id);
+        const targetSummary = list.find((item) => item.id === savedId) ?? list[0];
+        const detail = await fetchChatThreadDetail(props.token, targetSummary.id);
+        if (!mounted) return;
+        hydrateThread(detail);
+      } catch {
+        // Silent fallback if no saved history yet
+      }
+    }
+
+    void loadSavedThreads();
+    return () => {
+      mounted = false;
+    };
+  }, [props.token, props.user.id]);
 
   useEffect(() => {
     return () => {
@@ -138,11 +252,44 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
   };
 
   const resetConversation = () => {
+    setActiveThreadId(null);
+    saveActiveThreadId(props.user.id, null);
     setChatHistory([]);
     setTurnCards([]);
     setPendingRepair('');
+    setUpgradesCount(0);
+    setRepairsFixedCount(0);
     setLastTurn(null);
+    setLevelUpNotice(null);
     setErrorMsg(null);
+  };
+
+  const handleSelectThread = async (threadId: string) => {
+    try {
+      const detail = await fetchChatThreadDetail(props.token, threadId);
+      hydrateThread(detail);
+      setShowThreadsDrawer(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Suhbatni ochib bo‘lmadi');
+    }
+  };
+
+  const handleDeleteThread = async (threadId: string) => {
+    try {
+      await deleteChatThread(props.token, threadId);
+      const remaining = threads.filter((item) => item.id !== threadId);
+      setThreads(remaining);
+      if (activeThreadId === threadId) {
+        if (remaining.length > 0) {
+          const detail = await fetchChatThreadDetail(props.token, remaining[0].id);
+          hydrateThread(detail);
+        } else {
+          resetConversation();
+        }
+      }
+    } catch {
+      // Ignore delete error
+    }
   };
 
   utteranceHandlerRef.current = async (wavBlob: Blob, durationSec: number) => {
@@ -160,6 +307,7 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
       const res = await sendLiveVoiceCoachTurn({
         token: props.token,
         audioBlob: wavBlob,
+        threadId: activeThreadId ?? undefined,
         expectedText: expectedText || undefined,
         conversationContext: fullContext,
         repairTarget: pendingRepair || undefined,
@@ -175,6 +323,22 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
       setLastTurn(res);
       setEnglishReplayBlob(null);
       props.onQuotaUpdated(res.quota);
+      if (res.userProgress) {
+        props.onProgressUpdated(res.userProgress);
+        if (res.userProgress.leveledUp) {
+          setLevelUpNotice({
+            prev: res.userProgress.previousCefr,
+            next: res.userProgress.currentCefr,
+          });
+        }
+      }
+      if (res.thread?.id) {
+        setActiveThreadId(res.thread.id);
+        saveActiveThreadId(props.user.id, res.thread.id);
+        void fetchChatThreads(props.token, 'live_coach')
+          .then((list) => setThreads(list))
+          .catch(() => undefined);
+      }
       triggerHaptic('success');
 
       if (a.better_native_variant) {
@@ -197,21 +361,28 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
       if (a.turn_status !== 'needs_repair' && a.ai_partner_reply) {
         nextHistory.push({ role: 'ai', text: a.ai_partner_reply });
       }
-      setChatHistory(nextHistory.slice(-8));
+      setChatHistory(nextHistory.slice(-12));
 
       setTurnCards((prev) => [
-        ...prev.slice(-4),
+        ...prev.slice(-29),
         {
           id: `${Date.now()}-${prev.length}`,
           heardText: a.heard_transcript,
           intendedEnglish: a.intended_english,
           betterVariant: a.better_native_variant,
           upgradeReasonUz: a.upgrade_reason_uz,
+          alternativeVariants: a.alternative_variants,
+          pinpointFixes: a.pinpoint_fixes,
+          words: a.words,
+          spokenFeedbackLocalized: a.spoken_feedback_localized,
+          nativeDemoPhrase: a.native_demo_phrase,
           aiReply: a.ai_partner_reply,
+          nextReplyIdeas: a.next_reply_ideas,
           turnStatus: a.turn_status,
           retryTarget: a.retry_target,
           intelligibilityPct: Math.round(a.intelligibility_pct),
           cefr: a.estimated_cefr,
+          latencyMs: res.latencyMs,
         },
       ]);
 
@@ -366,6 +537,9 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
         </div>
 
         <div className="growth-strip">
+          <span className="cefr-mini-pill">
+            {props.user.cefrLevel} · {props.user.cefrScore}/100
+          </span>
           <span>💬 {turnCards.length}</span>
           <span>✨ +{upgradesCount}</span>
           <span>✓ {repairsFixedCount}</span>
@@ -375,14 +549,74 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
             onClick={() => setFastMode((v) => !v)}
             title="Tezkor 2-bosqichli javob rejimi (~2s)"
           >
-            {fastMode ? '⚡ Tezkor (~2s)' : 'HD Ovoz'}
+            {fastMode ? '⚡ ~2s' : 'HD Ovoz'}
+          </button>
+          <button
+            type="button"
+            className={showThreadsDrawer ? 'pill active btn-compact' : 'btn-reset-chat'}
+            onClick={() => setShowThreadsDrawer((v) => !v)}
+          >
+            🗂 {t.liveSavedChats} ({threads.length})
           </button>
           {turnCards.length > 0 && (
             <button type="button" className="btn-reset-chat" onClick={resetConversation}>
-              ↺ {t.liveResetChat}
+              + {t.liveResetChat}
             </button>
           )}
         </div>
+
+        {levelUpNotice && (
+          <div className="fixed-banner">
+            {t.liveLevelUpBanner(levelUpNotice.prev, levelUpNotice.next)}
+          </div>
+        )}
+
+        {showThreadsDrawer && (
+          <div className="threads-drawer">
+            {threads.length === 0 ? (
+              <p className="threads-empty">{t.liveNoSavedChats}</p>
+            ) : (
+              <div className="threads-list">
+                {threads.map((item) => {
+                  const isActive = item.id === activeThreadId;
+                  return (
+                    <div
+                      key={item.id}
+                      className={isActive ? 'thread-item active' : 'thread-item'}
+                    >
+                      <button
+                        type="button"
+                        className="thread-main-btn"
+                        onClick={() => void handleSelectThread(item.id)}
+                      >
+                        <div className="thread-top-row">
+                          <strong>{item.title}</strong>
+                          <span className="thread-cefr">{item.latestCefr}</span>
+                        </div>
+                        <div className="thread-sub-row">
+                          <span>
+                            {item.turnsCount} {t.liveTurnsSuffix} · {Math.round(item.avgIntelligibility)}%
+                          </span>
+                          <span className="thread-resume-lbl">
+                            {isActive ? '● Faol' : `${t.liveContinueChat} →`}
+                          </span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="thread-del-btn"
+                        title="O‘chirish"
+                        onClick={() => void handleDeleteThread(item.id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="filter-pills context-pills">
           {contextOptions.map((opt) => (

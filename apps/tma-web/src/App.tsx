@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AccentXRay } from './components/AccentXRay.tsx';
+import { AccountModal, getInitials } from './components/AccountModal.tsx';
 import { BrandMark } from './components/BrandMark.tsx';
 import { LiveVoiceCoach } from './components/LiveVoiceCoach.tsx';
 import { PhoneticsLibrary } from './components/PhoneticsLibrary.tsx';
@@ -23,6 +24,7 @@ import type {
   ScenarioItem,
   UiLang,
   UserProfile,
+  UserProgressSnapshot,
 } from './types.ts';
 
 type TabKey = 'live' | 'xray' | 'phonetics' | 'roleplay';
@@ -32,7 +34,7 @@ export function App() {
   const [targetAccent, setTargetAccent] = useState<AccentTarget>('US');
   const [tab, setTab] = useState<TabKey>('live');
   const [token, setToken] = useState<string | null>(null);
-  const [authMode, setAuthMode] = useState<'telegram' | 'dev_preview'>('dev_preview');
+  const [authMode, setAuthMode] = useState<'telegram' | 'dev_preview' | 'local'>('dev_preview');
   const [switchingTier, setSwitchingTier] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [quota, setQuota] = useState<DailyQuota | null>(null);
@@ -44,8 +46,20 @@ export function App() {
   const [bootError, setBootError] = useState<string | null>(null);
   const [storyResult, setStoryResult] = useState<AccentAnalysisResult | null>(null);
   const [showWaitlist, setShowWaitlist] = useState(false);
+  const [showAccount, setShowAccount] = useState(false);
 
   const t = TRANSLATIONS[uiLang];
+
+  const loadUserCatalogs = async (activeToken: string) => {
+    const [phoneticsData, scenariosData] = await Promise.all([
+      fetchPhoneticsAndRules(activeToken),
+      fetchScenarios(activeToken),
+    ]);
+    setRules(phoneticsData.rules);
+    setSentences(phoneticsData.diagnosticSentences);
+    setStats(phoneticsData.stats);
+    setScenarios(scenariosData);
+  };
 
   useEffect(() => {
     let active = true;
@@ -88,25 +102,55 @@ export function App() {
   }, []);
 
   const handleToggleDevPro = async () => {
-    if (authMode !== 'dev_preview' || switchingTier) return;
+    if (authMode === 'telegram' || switchingTier) return;
     setSwitchingTier(true);
     try {
       const nextPro = !(user?.isPro ?? false);
       const auth = await authenticateDevAccount(uiLang, nextPro);
       setToken(auth.token);
+      setAuthMode(auth.mode);
       setUser(auth.user);
       setQuota(auth.quota);
-      const [phoneticsData, scenariosData] = await Promise.all([
-        fetchPhoneticsAndRules(auth.token),
-        fetchScenarios(auth.token),
-      ]);
-      setRules(phoneticsData.rules);
-      setSentences(phoneticsData.diagnosticSentences);
-      setStats(phoneticsData.stats);
-      setScenarios(scenariosData);
+      await loadUserCatalogs(auth.token);
     } finally {
       setSwitchingTier(false);
     }
+  };
+
+  const handleProgressUpdated = (p: UserProgressSnapshot) => {
+    setUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            cefrLevel: p.currentCefr,
+            cefrScore: p.cefrScore,
+            totalXp: p.totalXp,
+            sessionsCount: p.sessionsCount,
+            avgIntelligibility: p.avgIntelligibility,
+            progress: p,
+          }
+        : prev,
+    );
+    if (token) {
+      void fetchPhoneticsAndRules(token)
+        .then((d) => setStats(d.stats))
+        .catch(() => undefined);
+    }
+  };
+
+  const handleAuthenticated = async (payload: {
+    token: string;
+    user: UserProfile;
+    quota: DailyQuota;
+    mode: 'telegram' | 'dev_preview' | 'local';
+  }) => {
+    setToken(payload.token);
+    setUser(payload.user);
+    setQuota(payload.quota);
+    setAuthMode(payload.mode);
+    setUiLang(payload.user.uiLang);
+    setTargetAccent(payload.user.targetAccent);
+    await loadUserCatalogs(payload.token);
   };
 
   if (loading) {
@@ -141,6 +185,29 @@ export function App() {
           </div>
 
           <div className="brand-actions">
+            {user && (
+              <button
+                type="button"
+                className="btn-profile-pill"
+                onClick={() => setShowAccount(true)}
+                title={t.accountTitle}
+              >
+                {user.avatarUrl ? (
+                  <img src={user.avatarUrl} alt={user.displayName} className="avatar-img-xs" />
+                ) : (
+                  <span className="avatar-fallback-xs">{getInitials(user.displayName)}</span>
+                )}
+                <span className="profile-pill-name">{user.displayName.split(' ')[0]}</span>
+                <span className="profile-pill-cefr">{user.cefrLevel}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={user?.isPro ? 'btn-pro-pill is-active-pro' : 'btn-pro-pill'}
+              onClick={() => (user?.isPro ? setShowAccount(true) : setShowWaitlist(true))}
+            >
+              {user?.isPro ? '✓ PRO ∞' : t.proCta}
+            </button>
             {authMode === 'dev_preview' && (
               <button
                 type="button"
@@ -149,16 +216,9 @@ export function App() {
                 onClick={() => void handleToggleDevPro()}
                 title="Dev QA: PRO / Free almashtirish"
               >
-                {user?.isPro ? 'PRO QA ⇄ Free' : 'Free ⇄ PRO QA'}
+                {user?.isPro ? 'Free' : 'PRO'}
               </button>
             )}
-            <button
-              type="button"
-              className={user?.isPro ? 'btn-pro-pill is-active-pro' : 'btn-pro-pill'}
-              onClick={() => setShowWaitlist(true)}
-            >
-              {user?.isPro ? '✓ PRO QA ∞' : t.proCta}
-            </button>
           </div>
         </div>
 
@@ -190,14 +250,16 @@ export function App() {
       </header>
 
       <main className="content-area">
-        {tab === 'live' && (
+        {tab === 'live' && user && (
           <LiveVoiceCoach
             token={token}
+            user={user}
             uiLang={uiLang}
             targetAccent={targetAccent}
             onChangeAccent={setTargetAccent}
             sentences={sentences}
             onQuotaUpdated={setQuota}
+            onProgressUpdated={handleProgressUpdated}
             onOpenWaitlist={() => setShowWaitlist(true)}
           />
         )}
@@ -212,6 +274,7 @@ export function App() {
             rules={rules}
             quota={quota}
             onQuotaUpdated={setQuota}
+            onProgressUpdated={handleProgressUpdated}
             onOpenStoryCard={setStoryResult}
             onOpenWaitlist={() => setShowWaitlist(true)}
           />
@@ -227,14 +290,16 @@ export function App() {
           />
         )}
 
-        {tab === 'roleplay' && (
+        {tab === 'roleplay' && user && (
           <RoleplayArena
             token={token}
+            user={user}
             uiLang={uiLang}
             targetAccent={targetAccent}
-            isPro={user?.isPro ?? false}
+            isPro={user.isPro}
             scenarios={scenarios}
             onQuotaUpdated={setQuota}
+            onProgressUpdated={handleProgressUpdated}
             onOpenWaitlist={() => setShowWaitlist(true)}
           />
         )}
@@ -285,6 +350,25 @@ export function App() {
           token={token}
           uiLang={uiLang}
           onClose={() => setShowWaitlist(false)}
+        />
+      )}
+
+      {showAccount && user && (
+        <AccountModal
+          token={token}
+          user={user}
+          uiLang={uiLang}
+          targetAccent={targetAccent}
+          rules={rules}
+          stats={stats}
+          authMode={authMode}
+          onClose={() => setShowAccount(false)}
+          onAuthenticated={(payload) => void handleAuthenticated(payload)}
+          onProfileUpdated={({ user: updatedUser, quota: updatedQuota }) => {
+            setUser(updatedUser);
+            setQuota(updatedQuota);
+            setTargetAccent(updatedUser.targetAccent);
+          }}
         />
       )}
     </div>

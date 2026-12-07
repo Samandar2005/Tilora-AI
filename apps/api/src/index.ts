@@ -1,11 +1,18 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { Redis } from 'ioredis';
 import { startTelegramPolling } from './bot/telegramBot.js';
 import { env } from './config/env.js';
 import { seedScenarios } from './domain/seedScenarios.js';
 import { buildApp } from './server.js';
+import { ensureDefaultProAccount } from './services/accountService.js';
 import { QuotaGuard } from './services/quotaGuard.js';
-import { InMemoryTiloraStore, PrismaTiloraStore, type TiloraStore } from './store/tiloraStore.js';
+import {
+  FileBackedTiloraStore,
+  PrismaTiloraStore,
+  type TiloraStore,
+} from './store/tiloraStore.js';
 
 async function bootstrap(): Promise<void> {
   let prisma: PrismaClient | null = null;
@@ -19,9 +26,16 @@ async function bootstrap(): Promise<void> {
     store = new PrismaTiloraStore(prisma);
     console.log(`[TiloraAPI] PostgreSQL (Prisma) ulandi (${seeded} ssenariy sinxronlandi).`);
   } else {
-    store = new InMemoryTiloraStore();
-    console.warn('[TiloraAPI] DATABASE_URL kiritilmagan — InMemoryTiloraStore rejimida ishlamoqda.');
+    const monorepoRoot = existsSync(resolve(process.cwd(), 'apps', 'api'))
+      ? process.cwd()
+      : resolve(process.cwd(), '..', '..');
+    const devStorePath = resolve(monorepoRoot, '.data', 'tilora-dev-store.json');
+    store = new FileBackedTiloraStore(devStorePath);
+    console.warn(`[TiloraAPI] DATABASE_URL kiritilmagan — FileBackedTiloraStore (${devStorePath}) rejimida ishlamoqda.`);
   }
+
+  const proSeed = await ensureDefaultProAccount(store);
+  console.log(`[TiloraAPI] PRO akkaunt tayyor: username=${proSeed.username} (isPro=${proSeed.isPro})`);
 
   if (env.REDIS_URL.trim()) {
     redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 2 });

@@ -14,6 +14,7 @@ import type {
   DiagnosticSentence,
   PhoneticRule,
   UiLang,
+  UserProgressSnapshot,
   WordAssessment,
 } from '../types.ts';
 
@@ -26,6 +27,7 @@ interface AccentXRayProps {
   rules: PhoneticRule[];
   quota: DailyQuota | null;
   onQuotaUpdated: (q: DailyQuota) => void;
+  onProgressUpdated?: (p: UserProgressSnapshot) => void;
   onOpenStoryCard: (res: AccentAnalysisResult) => void;
   onOpenWaitlist: () => void;
 }
@@ -102,6 +104,9 @@ export function AccentXRay(props: AccentXRayProps) {
       });
       setResult(res.result);
       props.onQuotaUpdated(res.quota);
+      if (res.userProgress) {
+        props.onProgressUpdated?.(res.userProgress);
+      }
       const firstWeak = res.result.words.find((w) => w.color !== 'green') ?? res.result.words[0] ?? null;
       setSelectedWord(firstWeak);
       triggerHaptic('success');

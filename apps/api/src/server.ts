@@ -4,7 +4,6 @@ import type { SessionMode } from '@prisma/client';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
-  signTiloraToken,
   verifyTelegramInitData,
   verifyTiloraToken,
   type TiloraTokenClaims,
@@ -34,6 +33,12 @@ import { synthesizeWithFallback } from './integrations/ttsRouter.js';
 import { generateWithFallback } from './integrations/zeroBudgetRouter.js';
 import { buildExamExaminerPrompt, buildRoleplayPrompt } from './prompts/tiloraPrompts.js';
 import { createAnonymousSessionUuid } from './security/piiFilter.js';
+import {
+  appendLiveCoachTurnToThread,
+  applyUserTurnProgression,
+  buildAuthSessionResponse,
+  serializePublicUser,
+} from './services/accountService.js';
 import { buildB2BStudentsCsv, type StudentSpeakingRow } from './services/b2bTeachers.js';
 import { QuotaExceededError, type QuotaGuard } from './services/quotaGuard.js';
 import type { TiloraStore } from './store/tiloraStore.js';
@@ -78,6 +83,69 @@ const TtsSpeakBody = z.object({
 const WaitlistBody = z.object({
   desiredPlan: z.enum(['UZ_WEEKLY', 'UZ_MONTHLY', 'UZ_3M', 'UZ_YEARLY']).default('UZ_MONTHLY'),
   note: z.string().max(240).optional(),
+});
+
+const AvatarUrlSchema = z
+  .string()
+  .max(350_000)
+  .refine(
+    (v) =>
+      v.startsWith('data:image/png;base64,') ||
+      v.startsWith('data:image/jpeg;base64,') ||
+      v.startsWith('data:image/webp;base64,') ||
+      v.startsWith('data:image/gif;base64,') ||
+      v.startsWith('https://') ||
+      v.startsWith('http://'),
+    'Rasm formati PNG, JPEG, WebP yoki HTTPS havola bo‘lishi kerak',
+  );
+
+const RegisterBody = z.object({
+  username: z.string().min(3).max(32),
+  email: z.string().email().optional().or(z.literal('')),
+  displayName: z.string().min(1).max(60),
+  password: z.string().min(6).max(100),
+  uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).default('uz_latn'),
+  targetAccent: z.enum(['US', 'UK']).default('US'),
+  learningGoal: z.string().min(1).max(32).default('IELTS'),
+  avatarUrl: AvatarUrlSchema.nullable().optional(),
+  enablePro: z.boolean().optional(),
+});
+
+const LoginBody = z.object({
+  identifier: z.string().min(2).max(120),
+  password: z.string().min(1).max(100),
+});
+
+const UpdateProfileBody = z.object({
+  displayName: z.string().min(1).max(60).optional(),
+  avatarUrl: AvatarUrlSchema.nullable().optional(),
+  uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
+  targetAccent: z.enum(['US', 'UK']).optional(),
+  learningGoal: z.string().min(1).max(32).optional(),
+});
+
+const UpsertThreadBody = z.object({
+  id: z.string().min(1).max(80).optional(),
+  kind: z.enum(['live_coach', 'roleplay']).default('live_coach'),
+  title: z.string().min(1).max(120),
+  contextPreset: z.string().min(1).max(80).default('daily_life'),
+  customContext: z.string().max(400).default(''),
+  targetAccent: z.enum(['US', 'UK']).default('US'),
+  pendingRepair: z.string().max(300).default(''),
+  upgradesCount: z.coerce.number().int().min(0).default(0),
+  repairsFixedCount: z.coerce.number().int().min(0).default(0),
+  avgIntelligibility: z.coerce.number().min(0).max(100).default(0),
+  latestCefr: z.string().min(2).max(4).default('A2'),
+  turnsJson: z.array(z.any()).max(40).default([]),
+  historyJson: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'ai']),
+        text: z.string().max(1500),
+      }),
+    )
+    .max(30)
+    .default([]),
 });
 
 function extractBearer(req: FastifyRequest): string | null {
@@ -177,32 +245,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const user = await deps.store.upsertTelegramUser({
       telegramId: verified.telegramId,
       uiLang: verified.inferredUiLang,
+      displayName: [verified.user.first_name, verified.user.last_name]
+        .filter(Boolean)
+        .join(' ')
+        .trim(),
+      username: verified.user.username,
     });
-    const quota = await deps.quotaGuard.getQuotaState(user.id, user.isPro);
-    const token = signTiloraToken(
-      {
-        sub: user.id,
-        tgId: verified.telegramId.toString(),
-        isPro: user.isPro,
-        uiLang: user.uiLang,
-      },
-      env.JWT_SECRET,
-    );
-
-    return {
-      token,
-      user: {
-        id: user.id,
-        uiLang: user.uiLang,
-        targetAccent: user.targetAccent,
-        cefrLevel: user.cefrLevel,
-        learningGoal: user.learningGoal,
-        currentStreak: user.currentStreak,
-        totalXp: user.totalXp,
-        isPro: user.isPro,
-      },
-      quota,
-    };
+    return buildAuthSessionResponse(deps.quotaGuard, user);
   });
 
   // 2b) Development-only browser preview auth (strictly disabled in staging/production)
@@ -222,6 +271,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     let user = await deps.store.upsertTelegramUser({
       telegramId: tgId,
       uiLang: body.uiLang,
+      displayName: body.demoUserNumber === 7777 ? 'Samandar PRO QA' : `Learner ${body.demoUserNumber}`,
     });
     const targetPro = body.isPro ?? body.demoUserNumber === 7777;
     if (body.isPro !== undefined || body.demoUserNumber === 7777) {
@@ -229,31 +279,150 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       user = (await deps.store.getUserById(user.id)) ?? { ...user, isPro: targetPro };
     }
 
-    const quota = await deps.quotaGuard.getQuotaState(user.id, user.isPro);
-    const token = signTiloraToken(
-      {
-        sub: user.id,
-        tgId: tgId.toString(),
-        isPro: user.isPro,
-        uiLang: body.uiLang,
-      },
-      env.JWT_SECRET,
-    );
+    return buildAuthSessionResponse(deps.quotaGuard, user);
+  });
 
+  // 2c) Account Registration & Login + Persistent Profile & CEFR Progress
+  app.post('/api/v1/auth/register', async (req) => {
+    const body = RegisterBody.parse(req.body ?? {});
+    const user = await deps.store.createLocalAccount({
+      username: body.username,
+      email: body.email?.trim() ? body.email : null,
+      displayName: body.displayName,
+      password: body.password,
+      uiLang: body.uiLang,
+      targetAccent: body.targetAccent,
+      learningGoal: body.learningGoal,
+      avatarUrl: body.avatarUrl ?? null,
+      isPro: env.APP_ENV === 'development' ? Boolean(body.enablePro) : false,
+    });
+    return buildAuthSessionResponse(deps.quotaGuard, user);
+  });
+
+  app.post('/api/v1/auth/login', async (req, reply) => {
+    const body = LoginBody.parse(req.body ?? {});
+    const user = await deps.store.authenticateLocalAccount(body.identifier, body.password);
+    if (!user) {
+      return reply.status(401).send({
+        error: 'INVALID_CREDENTIALS',
+        message: 'Foydalanuvchi nomi/email yoki parol noto‘g‘ri.',
+      });
+    }
+    return buildAuthSessionResponse(deps.quotaGuard, user);
+  });
+
+  app.get('/api/v1/account/me', async (req, reply) => {
+    const claims = await requireAuth(req);
+    const user = await deps.store.getUserById(claims.sub);
+    if (!user) {
+      return reply.status(401).send({
+        error: 'ACCOUNT_NOT_FOUND',
+        message: 'Akkaunt topilmadi, iltimos qayta kiring.',
+      });
+    }
+    const [quota, phonemeStats, threads] = await Promise.all([
+      deps.quotaGuard.getQuotaState(user.id, user.isPro),
+      deps.store.listPhonemeStats(user.id),
+      deps.store.listChatThreads(user.id, undefined, 50),
+    ]);
     return {
-      token,
-      user: {
-        id: user.id,
-        uiLang: user.uiLang,
-        targetAccent: user.targetAccent,
-        cefrLevel: user.cefrLevel,
-        learningGoal: user.learningGoal,
-        currentStreak: user.currentStreak,
-        totalXp: user.totalXp,
-        isPro: user.isPro,
-      },
+      user: serializePublicUser(user),
+      quota,
+      phonemeStats,
+      threadsCount: threads.length,
+    };
+  });
+
+  app.patch('/api/v1/account/profile', async (req, reply) => {
+    const claims = await requireAuth(req);
+    const body = UpdateProfileBody.parse(req.body ?? {});
+    const updated = await deps.store.updateUserProfile(claims.sub, body);
+    if (!updated) {
+      return reply.status(404).send({ error: 'ACCOUNT_NOT_FOUND', message: 'Akkaunt topilmadi.' });
+    }
+    const quota = await deps.quotaGuard.getQuotaState(updated.id, updated.isPro);
+    return {
+      user: serializePublicUser(updated),
       quota,
     };
+  });
+
+  // 2d) Persistent Chat Threads History & Continue Chat
+  app.get('/api/v1/coach/conversations', async (req) => {
+    const claims = await requireAuth(req);
+    const query = z
+      .object({
+        kind: z.enum(['live_coach', 'roleplay']).optional(),
+        limit: z.coerce.number().int().min(1).max(50).default(30),
+      })
+      .parse(req.query ?? {});
+
+    const rows = await deps.store.listChatThreads(claims.sub, query.kind, query.limit);
+    return {
+      threads: rows.map((t) => {
+        const lastTurn = t.turnsJson[t.turnsJson.length - 1];
+        return {
+          id: t.id,
+          kind: t.kind,
+          title: t.title,
+          contextPreset: t.contextPreset,
+          customContext: t.customContext,
+          targetAccent: t.targetAccent,
+          pendingRepair: t.pendingRepair,
+          upgradesCount: t.upgradesCount,
+          repairsFixedCount: t.repairsFixedCount,
+          avgIntelligibility: t.avgIntelligibility,
+          latestCefr: t.latestCefr,
+          turnsCount: t.turnsJson.length,
+          lastMessagePreview:
+            lastTurn?.aiReply || lastTurn?.intendedEnglish || lastTurn?.heardText || '',
+          createdAt: t.createdAt,
+          updatedAt: t.updatedAt,
+        };
+      }),
+    };
+  });
+
+  app.get('/api/v1/coach/conversations/:id', async (req, reply) => {
+    const claims = await requireAuth(req);
+    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
+    const thread = await deps.store.getChatThread(claims.sub, id);
+    if (!thread) {
+      return reply.status(404).send({ error: 'THREAD_NOT_FOUND', message: 'Suhbat topilmadi.' });
+    }
+    return { thread };
+  });
+
+  app.post('/api/v1/coach/conversations', async (req) => {
+    const claims = await requireAuth(req);
+    const body = UpsertThreadBody.parse(req.body ?? {});
+    const thread = await deps.store.upsertChatThread({
+      id: body.id,
+      userId: claims.sub,
+      kind: body.kind,
+      title: body.title,
+      contextPreset: body.contextPreset,
+      customContext: body.customContext,
+      targetAccent: body.targetAccent,
+      pendingRepair: body.pendingRepair,
+      upgradesCount: body.upgradesCount,
+      repairsFixedCount: body.repairsFixedCount,
+      avgIntelligibility: body.avgIntelligibility,
+      latestCefr: body.latestCefr,
+      turnsJson: body.turnsJson,
+      historyJson: body.historyJson,
+    });
+    return { thread };
+  });
+
+  app.delete('/api/v1/coach/conversations/:id', async (req, reply) => {
+    const claims = await requireAuth(req);
+    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
+    const deleted = await deps.store.deleteChatThread(claims.sub, id);
+    if (!deleted) {
+      return reply.status(404).send({ error: 'THREAD_NOT_FOUND', message: 'Suhbat topilmadi.' });
+    }
+    return { deleted: true };
   });
 
   // 3) Top-12 Phonetic Rules & User Mastery
@@ -379,7 +548,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       feedbackJson: result,
     });
 
-    return { result, quota };
+    const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
+      estimatedCefr: result.estimated_cefr,
+      intelligibilityPct: result.intelligibility_pct,
+      activeSpeechSec: 20,
+    });
+
+    return { result, quota, userProgress };
   });
 
   // 6) Roleplay / Exam Turn Endpoint (Prompt #1 & #2)
@@ -455,12 +630,20 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       feedbackJson: llmRes.data,
     });
 
+    const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
+      estimatedCefr: scenario.cefrTarget,
+      intelligibilityPct: 76,
+      activeSpeechSec: body.activeSpeechSec,
+      turnStatus: 'continue_chat',
+    });
+
     return {
       provider: llmRes.provider,
       routingTier: routingDecision.tier,
       latencyMs: llmRes.latencyMs,
       responseRaw: llmRes.data,
       quota,
+      userProgress,
     };
   });
 
@@ -576,6 +759,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       feedbackJson: { transcript, reply: llmRes.data },
     });
 
+    const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
+      estimatedCefr: scenario.cefrTarget,
+      intelligibilityPct: transcript ? 78 : 70,
+      activeSpeechSec,
+      turnStatus: 'continue_chat',
+    });
+
     return {
       transcript,
       sttProvider,
@@ -583,6 +773,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       latencyMs: llmRes.latencyMs,
       responseRaw: llmRes.data,
       quota,
+      userProgress,
     };
   });
 
@@ -595,6 +786,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     let audioBuffer: Buffer | null = null;
     let mimeType = 'audio/wav';
     let expectedText = '';
+    let threadId = '';
     let conversationContext = '';
     let repairTarget = '';
     let history: Array<{ role: 'user' | 'ai'; text: string }> = [];
@@ -618,6 +810,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           mimeType = part.mimetype || 'audio/wav';
         } else if (part.type === 'field') {
           if (part.fieldname === 'expectedText') expectedText = String(part.value);
+          if (part.fieldname === 'threadId') threadId = String(part.value).slice(0, 80);
           if (part.fieldname === 'conversationContext') {
             conversationContext = String(part.value).slice(0, 500);
           }
@@ -654,6 +847,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         .object({
           audioBase64: z.string().min(10),
           mimeType: z.string().default('audio/wav'),
+          threadId: z.string().max(80).optional().default(''),
           expectedText: z.string().optional().default(''),
           conversationContext: z.string().max(500).optional().default(''),
           repairTarget: z.string().max(300).optional().default(''),
@@ -668,6 +862,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
       audioBuffer = Buffer.from(jsonBody.audioBase64, 'base64');
       mimeType = jsonBody.mimeType;
+      threadId = jsonBody.threadId;
       expectedText = jsonBody.expectedText;
       conversationContext = jsonBody.conversationContext;
       repairTarget = jsonBody.repairTarget;
@@ -683,6 +878,18 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       const err = new Error('Audio fayl topilmadi') as Error & { statusCode?: number };
       err.statusCode = 400;
       throw err;
+    }
+
+    if (threadId && history.length === 0) {
+      const existingThread = await deps.store.getChatThread(claims.sub, threadId);
+      if (existingThread) {
+        history = existingThread.historyJson.slice(-6);
+        if (!conversationContext) {
+          conversationContext = existingThread.customContext
+            ? `${existingThread.contextPreset}: ${existingThread.customContext}`
+            : existingThread.contextPreset;
+        }
+      }
     }
 
     let quota;
@@ -756,9 +963,32 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       feedbackJson: result.analysis,
     });
 
+    const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
+      estimatedCefr: result.analysis.estimated_cefr,
+      intelligibilityPct: result.analysis.intelligibility_pct,
+      activeSpeechSec,
+      turnStatus: result.analysis.turn_status,
+    });
+
+    const savedThread = await appendLiveCoachTurnToThread(deps.store, {
+      userId: claims.sub,
+      threadId: threadId || undefined,
+      conversationContext: conversationContext || 'daily_life',
+      targetAccent,
+      analysis: result.analysis,
+      latencyMs: result.latencyMs,
+    });
+
     return {
       ...result,
       quota,
+      userProgress,
+      thread: {
+        id: savedThread.id,
+        title: savedThread.title,
+        turnsCount: savedThread.turnsJson.length,
+        updatedAt: savedThread.updatedAt,
+      },
     };
   });
 
