@@ -6,7 +6,7 @@ import {
   buildCalibratedLiveVoiceCoachPrompt,
   UZ_L1_CONFUSION_MATRIX,
 } from '../src/domain/uzbekAccentCalibration.js';
-import { runDualVoiceCoachTurn } from '../src/integrations/liveVoiceCoach.js';
+import { parseJsonClean, runDualVoiceCoachTurn } from '../src/integrations/liveVoiceCoach.js';
 import { buildApp } from '../src/server.js';
 import { QuotaGuard } from '../src/services/quotaGuard.js';
 import { InMemoryTiloraStore } from '../src/store/tiloraStore.js';
@@ -284,5 +284,21 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
     expect(speakRes.json().provider).toBe('text-fallback');
     expect(speakRes.json().audioBase64).toBe('');
     await app.close();
+  });
+
+  it('repairs malformed LLM JSON missing array commas or having trailing commas', () => {
+    const broken = `\`\`\`json
+    {
+      "heard_transcript": "I am using React",
+      "words": [
+        {"word": "I", "score": 95, "color": "green"}
+        {"word": "am", "score": 92, "color": "green"},
+      ],
+      "turn_status": "continue_chat"
+    }
+    \`\`\``;
+    const parsed = parseJsonClean(broken) as { heard_transcript: string; words: unknown[] };
+    expect(parsed.heard_transcript).toBe('I am using React');
+    expect(parsed.words).toHaveLength(2);
   });
 });

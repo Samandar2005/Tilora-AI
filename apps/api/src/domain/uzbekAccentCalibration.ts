@@ -116,9 +116,9 @@ STRICT COACHING & STYLE RULES:
 4. FRESH ALTERNATIVES FOR GROWTH: Always return 2-3 "alternative_variants" (different styles: "Kundalik", "Tabiiy B2", "Native / Idioma") expressing the learner's thought more naturally or fluently.
 5. ${repairBlock}
 6. Provide 2-3 "next_reply_ideas" so the learner can continue the dialogue effortlessly.
-7. Color rule: green (>=80), yellow (60-79), red (<60).
+7. Color rule: green (>=80), yellow (60-79), red (<60). Omit tip_localized on green words, max 3 pinpoint_fixes, max 2 alternative_variants, max 2 next_reply_ideas. Do NOT put unescaped double quotes inside JSON strings.
 
-Return ONLY valid JSON:
+Return ONLY valid compact JSON:
 {
   "heard_transcript": "verbatim words heard",
   "intended_english": "clean grammatical version of learner input",

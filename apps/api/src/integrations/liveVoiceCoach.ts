@@ -105,19 +105,30 @@ export interface DualVoiceTurnResult {
   latencyMs: number;
 }
 
-function parseJsonClean(raw: string): unknown {
-  const cleaned = raw
+export function parseJsonClean(raw: string): unknown {
+  const stripped = raw
     .trim()
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
     .replace(/```$/i, '')
     .trim();
-  const startIdx = cleaned.indexOf('{');
-  const endIdx = cleaned.lastIndexOf('}');
+  const startIdx = stripped.indexOf('{');
+  const endIdx = stripped.lastIndexOf('}');
   const jsonSlice =
-    startIdx >= 0 && endIdx > startIdx ? cleaned.slice(startIdx, endIdx + 1) : cleaned;
-  const parsed = JSON.parse(jsonSlice);
-  return Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
+    startIdx >= 0 && endIdx > startIdx ? stripped.slice(startIdx, endIdx + 1) : stripped;
+
+  const unwrap = (val: unknown) => (Array.isArray(val) && val.length === 1 ? val[0] : val);
+
+  try {
+    return unwrap(JSON.parse(jsonSlice));
+  } catch {
+    // Repair common LLM formatting glitches: missing commas between objects (`}\n{`), trailing commas
+    const repaired = jsonSlice
+      .replace(/\}\s+\{/g, '},{')
+      .replace(/\]\s+\[/g, '],[')
+      .replace(/,\s*([}\]])/g, '$1');
+    return unwrap(JSON.parse(repaired));
+  }
 }
 
 /**
@@ -244,36 +255,68 @@ export async function runDualVoiceCoachTurn(params: {
       },
     });
 
-    const interaction = await ai.interactions.create(
-      {
-        model: env.GEMINI_FLASH_MODEL,
-        store: false,
-        input: [
-          { type: 'text', text: promptText },
-          {
-            type: 'audio',
-            data: params.audioBuffer.toString('base64'),
-            mime_type: normalizedMime,
+    const invokeGemini = async (useGenerateContentFallback: boolean): Promise<string> => {
+      if (useGenerateContentFallback) {
+        const gen = await ai.models.generateContent({
+          model: env.GEMINI_FLASH_MODEL,
+          contents: [
+            { text: promptText },
+            {
+              inlineData: {
+                data: params.audioBuffer.toString('base64'),
+                mimeType: normalizedMime,
+              },
+            },
+          ],
+          config: {
+            temperature: 0.1,
+            maxOutputTokens: 2048,
+            responseMimeType: 'application/json',
           },
-        ],
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-        },
-        generation_config: {
-          temperature: 0.2,
-          max_output_tokens: 950,
-        },
-      },
-      { maxRetries: 1 },
-    );
+        });
+        return gen.text ?? '';
+      }
 
-    const rawText = interaction.output_text;
+      const interaction = await ai.interactions.create(
+        {
+          model: env.GEMINI_FLASH_MODEL,
+          store: false,
+          input: [
+            { type: 'text', text: promptText },
+            {
+              type: 'audio',
+              data: params.audioBuffer.toString('base64'),
+              mime_type: normalizedMime,
+            },
+          ],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+          },
+          generation_config: {
+            temperature: 0.2,
+            max_output_tokens: 2048,
+          },
+        },
+        { maxRetries: 1 },
+      );
+      return interaction.output_text ?? '';
+    };
+
+    let rawText = await invokeGemini(false);
     if (!rawText) {
       throw new Error('Live Voice Coach analyzer returned empty output');
     }
 
-    parsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(rawText));
+    try {
+      parsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(rawText));
+    } catch {
+      rawText = await invokeGemini(true);
+      if (!rawText) {
+        throw new Error('Live Voice Coach analyzer returned empty fallback output');
+      }
+      parsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(rawText));
+    }
   }
   const normalizedWords = parsed.words.map((w) => {
     const rule = w.uz_rule_id ? getRuleById(w.uz_rule_id) : undefined;
