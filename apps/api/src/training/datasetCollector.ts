@@ -3,6 +3,13 @@ import { resolve } from 'node:path';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { sanitizeTextForFreeAi } from '../security/piiFilter.js';
 
+export interface PhonemeErrorTag {
+  word: string;
+  canonical: string;
+  pronounced: string;
+  accuracy: number;
+}
+
 export interface OptInTrainingSample {
   sampleId: string;
   audioPath: string;
@@ -17,6 +24,12 @@ export interface OptInTrainingSample {
   uiLang: UiLang;
   region?: string;
   cefrLevel?: string;
+  sourceDataset?: string;
+  license?: string;
+  speakerLanguage?: string;
+  ipaTranscript?: string;
+  phonemeErrors?: PhonemeErrorTag[];
+  durationSec?: number;
   createdAtIso: string;
 }
 

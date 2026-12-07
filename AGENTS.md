@@ -71,7 +71,7 @@
 * `apps/voice-gateway/` — Go WebSocket RAM-only audio shlyuzi va Redis kvota guard
 * `apps/tma-web/` — React + Vite Telegram Mini App (Variant B Jonli Ovozli Yordamchi + Hands-Free VAD + ikki ovozli ijro, 60s Aksent Rentgeni, 12 Qoida, 9:16 Viral Story Card, ovozli Roleplay/Imtihon va Pro Waitlist)
 * `apps/mobile/` — Flutter 3.47.7 mobil ilovasi (Android/iOS, Variant B Jonli Ovozli Yordamchi `LiveCoachView`, SM-2 lug'at, oflayn mashqlar, Opus 16kbps/VAD/Auto-Resume)
-* `training/` — 4-qatlamli O'zbek Aksent AI O'qitish quvuri (`train_whisper_lora.py`, `train_phoneme_gop.py`, `export_gemini_sft.ts`, `requirements.txt`, `README.md`)
+* `training/` — 4-qatlamli O'zbek Aksent AI O'qitish quvuri (`fetch_public_datasets.py`, `train_whisper_lora.py`, `train_phoneme_gop.py`, `export_gemini_sft.ts`, `test_training_pipeline.py`, `requirements.txt`, `README.md`)
 * `infra/docker-compose.oracle.yml` — Oracle VM uchun yagona Docker Compose steki
 * `.github/workflows/ci.yml` & `deploy.yml` — CI/CD pipeline'lar
 
@@ -84,7 +84,9 @@ npm run typecheck
 npm run build
 npm test
 npm run stress:50
-python -m py_compile apps/kokoro-tts/app.py training/train_whisper_lora.py training/train_phoneme_gop.py
+python -m py_compile apps/kokoro-tts/app.py training/fetch_public_datasets.py training/train_whisper_lora.py training/train_phoneme_gop.py training/test_training_pipeline.py
+python -m unittest discover -s training -p "test_*.py" -v
+npm run training:fetch-datasets
 npm run training:export-sft
 cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
 ```
@@ -99,7 +101,7 @@ cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
 * **[Yakunlandi — Server/To'lovsiz qismi] 4/5-Bosqich Kodi:** `@tiloraAi_bot` webhook & long-polling dvigateli (`telegramBot.ts`), TMA ovozli Roleplay + Imtihon Band Score UI (`/api/v1/chat/voice-turn`), `smartCostRouter.ts` (80/20 Pro routing), `b2bTeachers.ts` (UTF-8 BOM CSV eksport), hamda `apps/mobile` Flutter ilovasi (SM-2 lug'at, oflayn DTM/IELTS/Shadowing, Opus/VAD/RNNoise/Auto-Resume, 4 alifbo).
 * **[Yakunlandi] 6-Bosqich (Variant B Dual-Voice Live Coach & O'zbek Aksent AI O'qitish):**
   * Backend `POST /api/v1/coach/live-voice-turn` (`liveVoiceCoach.ts` + `uzbekAccentCalibration.ts`): 12 juft O'zbek-L1 akustik chalg'ish matritsasi bilan tahlil qilib, parallel ravishda **Northern Uzbek (`gemini-3.8-flash-lite-tts`) tushuntirish audiosi** va **US/UK inglizcha talaffuz namunasi**ni yaratadi (`store: false`, PII-tozalangan).
-  * 4-qatlamli O'zbek Aksent AI o'qitish quvuri: `datasetCollector.ts` (opt-in PII-siz `WAV` + `manifest.jsonl`), `training/train_whisper_lora.py`, `training/train_phoneme_gop.py`, `training/export_gemini_sft.ts` (`npm run training:export-sft`).
+  * 4-qatlamli O'zbek Aksent AI o'qitish quvuri: `datasetCollector.ts` (opt-in PII-siz `WAV` + `manifest.jsonl`), `training/fetch_public_datasets.py` (internetdan `changelinglab/speechaccentarchive-pr` `uzbek1..3` + qardosh L1 hamda `mispeech/speechocean762` `apache-2.0` -> 78 ta `16kHz` WAV / 24.05 MB bootstrap qilindi), `training/train_whisper_lora.py`, `training/train_phoneme_gop.py`, `training/export_gemini_sft.ts` (`78` ta umumiy va `60` ta tijorat SFT namunasi eksport qilindi).
   * `apps/tma-web` (`LiveVoiceCoach.tsx`, hands-free PCM VAD) va `apps/mobile` (`LiveCoachView`, `sendLiveVoiceCoachTurn`) da asosiy birinchi tab sifatida real-vaqt ikki ovozli murabbiy ishga tushirildi.
-  * Tekshiruvlar: API `25/25`, TMA `2/2`, Flutter `4/4` (`flutter analyze` 0 xato), `stress:50` `50/50` (`0 MB` disk), `py_compile` muvaffaqiyatli.
+  * Tekshiruvlar: API `25/25`, TMA `2/2`, Python training `4/4`, Flutter `4/4` (`flutter analyze` 0 xato), `stress:50` `50/50` (`0 MB` disk), `py_compile` muvaffaqiyatli.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

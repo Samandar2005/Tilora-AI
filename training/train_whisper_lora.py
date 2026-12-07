@@ -20,7 +20,13 @@ def load_manifest(manifest_path: Path) -> list[dict]:
     return records
 
 
-def train_whisper_lora(manifest_path: Path, output_dir: Path, epochs: int, batch_size: int) -> None:
+def train_whisper_lora(
+    manifest_path: Path,
+    output_dir: Path,
+    epochs: int,
+    batch_size: int,
+    commercial_only: bool = False,
+) -> None:
     import torch
     from datasets import Audio, Dataset
     from peft import LoraConfig, get_peft_model
@@ -33,13 +39,15 @@ def train_whisper_lora(manifest_path: Path, output_dir: Path, epochs: int, batch
 
     base_dir = manifest_path.parent
     raw_rows = load_manifest(manifest_path)
+    if commercial_only:
+        raw_rows = [r for r in raw_rows if not str(r.get("license", "")).lower().startswith("cc-by-nc")]
     if not raw_rows:
         raise RuntimeError(f"No samples found in {manifest_path}")
 
     dataset_rows = [
         {
             "audio": str((base_dir / row["audioPath"]).resolve()),
-            "text": row.get("heardTranscript") or row["expectedText"],
+            "text": (row.get("expectedText") or row.get("heardTranscript", ""))[:400],
         }
         for row in raw_rows
         if (base_dir / row["audioPath"]).exists()
@@ -65,7 +73,8 @@ def train_whisper_lora(manifest_path: Path, output_dir: Path, epochs: int, batch
 
     def prepare_batch(batch: dict) -> dict:
         audio = batch["audio"]
-        feats = processor.feature_extractor(audio["array"], sampling_rate=16000).input_features[0]
+        waveform = audio["array"][: 30 * 16000]
+        feats = processor.feature_extractor(waveform, sampling_rate=16000).input_features[0]
         labels = processor.tokenizer(batch["text"]).input_ids
         return {"input_features": feats, "labels": labels}
 
@@ -109,8 +118,9 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("training/outputs/whisper-uz-lora"))
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--commercial-only", action="store_true")
     opts = parser.parse_args()
-    train_whisper_lora(opts.manifest, opts.output, opts.epochs, opts.batch_size)
+    train_whisper_lora(opts.manifest, opts.output, opts.epochs, opts.batch_size, opts.commercial_only)
 
 
 if __name__ == "__main__":

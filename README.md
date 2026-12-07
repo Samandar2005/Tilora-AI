@@ -58,8 +58,9 @@
    flutter analyze
    flutter test
    ```
-5. O'zbek aksent AI SFT datasetini eksport qilish (opt-in namunalar mavjud bo'lsa):
+5. O'zbek aksent AI ochiq datasetini yuklash va SFT eksport qilish:
    ```bash
+   npm run training:fetch-datasets
    npm run training:export-sft
    ```
 6. Docker Compose orqali barcha servislarni ko'tarish:

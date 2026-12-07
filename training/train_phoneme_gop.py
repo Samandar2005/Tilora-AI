@@ -10,7 +10,12 @@ import json
 from pathlib import Path
 
 
-def train_phoneme_gop(manifest_path: Path, output_dir: Path, epochs: int) -> None:
+def train_phoneme_gop(
+    manifest_path: Path,
+    output_dir: Path,
+    epochs: int,
+    commercial_only: bool = False,
+) -> None:
     import torch
     from datasets import Audio, Dataset
     from transformers import (
@@ -27,12 +32,14 @@ def train_phoneme_gop(manifest_path: Path, output_dir: Path, epochs: int) -> Non
             if not line.strip():
                 continue
             item = json.loads(line)
+            if commercial_only and str(item.get("license", "")).lower().startswith("cc-by-nc"):
+                continue
             wav_path = (base_dir / item["audioPath"]).resolve()
             if wav_path.exists():
                 rows.append(
                     {
                         "audio": str(wav_path),
-                        "transcript": (item.get("heardTranscript") or item["expectedText"]).upper(),
+                        "transcript": (item.get("expectedText") or item.get("heardTranscript", "")).upper(),
                     }
                 )
 
@@ -51,7 +58,8 @@ def train_phoneme_gop(manifest_path: Path, output_dir: Path, epochs: int) -> Non
 
     def prepare(batch: dict) -> dict:
         audio = batch["audio"]
-        processed = processor(audio["array"], sampling_rate=16000)
+        waveform = audio["array"][: 30 * 16000]
+        processed = processor(waveform, sampling_rate=16000)
         batch["input_values"] = processed.input_values[0]
         batch["labels"] = processor.tokenizer(batch["transcript"]).input_ids
         return batch
@@ -94,8 +102,9 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path, default=Path("training-data/manifest.jsonl"))
     parser.add_argument("--output", type=Path, default=Path("training/outputs/wav2vec2-uz-gop"))
     parser.add_argument("--epochs", type=int, default=5)
+    parser.add_argument("--commercial-only", action="store_true")
     opts = parser.parse_args()
-    train_phoneme_gop(opts.manifest, opts.output, opts.epochs)
+    train_phoneme_gop(opts.manifest, opts.output, opts.epochs, opts.commercial_only)
 
 
 if __name__ == "__main__":
