@@ -1,0 +1,141 @@
+// apps/api/prisma/schema.prisma (Tilora AI v4.0 — Zero-Budget Tracking & Top-12 Phonetics)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UiLang {
+  uz_latn
+  uz_cyrl
+  ru
+  en
+}
+
+enum AccentTarget {
+  US
+  UK
+}
+
+enum SessionMode {
+  FREE_TALK
+  ROLEPLAY
+  DTM_CEFR
+  IELTS
+  DISPATCH
+  VISA
+}
+
+enum PaymentProvider {
+  PAYME
+  CLICK
+  UZUM
+  APPLE_IAP
+  GOOGLE_PLAY
+  B2B_INVOICE
+}
+
+model User {
+  id            String       @id @default(cuid())
+  telegramId    BigInt?      @unique // 0 so'm SMS xarajatli Telegram Login
+  phone         String?      @unique
+  uiLang        UiLang       @default(uz_latn)
+  targetAccent  AccentTarget @default(US)
+  cefrLevel     String       @default("A2")
+  learningGoal  String       @default("IELTS") // IELTS | DTM_C1 | DISPATCH | IT | VISA
+  region        String?      // Viloyat/OTM ligalari uchun
+  currentStreak Int          @default(0)
+  totalXp       Int          @default(0)
+  createdAt     DateTime     @default(now())
+
+  sessions        ConversationSession[]
+  phonemeStats    PhonemeStat[]
+  subscriptions   Subscription[]
+  dailyQuotas     DailyQuota[]
+  waitlistEntries WaitlistEntry[]
+}
+
+model ConversationSession {
+  id              String      @id @default(cuid())
+  userId          String
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mode            SessionMode
+  scenarioSlug    String?
+  llmProvider     String      @default("gemini-flash-free") // Qaysi bepul/pullik provayder ishladi
+  accentProvider  String      @default("azure-f0")          // azure-f0 | gemini-native-audio
+  activeSpeechSec Int         @default(0)                   // Faqat VAD aniqlagan real soniyalar
+  overallScore    Float?
+  examBandScore   String?                                   // "6.5" (IELTS) yoki "64/75 B2" (DTM)
+  feedbackJson    Json?
+  createdAt       DateTime    @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model DailyQuota {
+  id              String @id @default(cuid())
+  userId          String
+  user            User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dateKey         String // "2026-12-06" (Toshkent UTC+5)
+  accentTestsUsed Int    @default(0) // $0 Beta limit: max 1 / kun
+  voiceSecUsed    Int    @default(0) // $0 Beta limit: max 180 sek (3 daq) / kun
+
+  @@unique([userId, dateKey])
+}
+
+model Subscription {
+  id           String          @id @default(cuid())
+  userId       String
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider     PaymentProvider
+  planCode     String          // UZ_WEEKLY | UZ_MONTHLY | UZ_3M | UZ_YEARLY
+  amountUzs    Int?
+  externalTxId String?         @unique
+  status       String          @default("ACTIVE")
+  expiresAt    DateTime
+  createdAt    DateTime        @default(now())
+
+  @@index([userId, status, expiresAt])
+}
+
+model PhonemeStat {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ruleId    Int      // 1..12 (Top-12 Uzbek L1 phonetic interference rules)
+  attempts  Int      @default(0)
+  avgScore  Float    @default(0)
+  lastScore Float?
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, ruleId])
+}
+
+model Scenario {
+  id              String      @id @default(cuid())
+  slug            String      @unique
+  mode            SessionMode
+  titleJson       Json        // { uz_latn, uz_cyrl, ru, en }
+  descriptionJson Json        // { uz_latn, uz_cyrl, ru, en }
+  cefrTarget      String      @default("B1")
+  personaPrompt   String
+  missionTasks    String
+  isFreeTier      Boolean     @default(false)
+  sortOrder       Int         @default(0)
+  createdAt       DateTime    @default(now())
+
+  @@index([mode, isFreeTier])
+}
+
+model WaitlistEntry {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  desiredPlan String   @default("UZ_MONTHLY")
+  note        String?
+  createdAt   DateTime @default(now())
+}

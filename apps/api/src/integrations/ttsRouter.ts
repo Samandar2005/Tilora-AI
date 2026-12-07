@@ -2,9 +2,11 @@ import { GoogleGenAI } from '@google/genai';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import type { AccentTarget } from '../domain/phonetics.js';
 import { isAzureF0Configured, synthesizeWithAzureF0 } from './azureF0.js';
+import { buildR2AudioObjectKey, getCachedAudioFromR2, putCachedAudioToR2 } from './r2Cache.js';
 import { isFallbackEligibleError, ProviderNotConfiguredError, ProviderUnavailableError } from './zeroBudgetRouter.js';
 
 export type TtsProviderName =
+  | 'r2-cache'
   | 'kokoro-82m'
   | 'azure-f0'
   | 'deepgram-aura'
@@ -149,16 +151,32 @@ async function synthesizeWithGeminiTts(
 
 /**
  * TTS Fallback Chain (Section 3.2 & 3.4):
- * Kokoro-82M (self-hosted Oracle VPS) -> Azure F0 -> Deepgram Aura -> Gemini TTS (local PoC fallback)
+ * Cloudflare R2 static cache ($0) -> Kokoro-82M (Oracle VPS) -> Azure F0 -> Deepgram Aura -> Gemini TTS
  */
 export async function synthesizeWithFallback(params: {
   text: string;
   targetAccent?: AccentTarget;
   timeoutMs?: number;
+  cacheStatic?: boolean;
 }): Promise<TtsResult> {
   const targetAccent = params.targetAccent ?? 'US';
   const timeoutMs = params.timeoutMs ?? 20_000;
   const start = performance.now();
+  const r2Key = params.cacheStatic
+    ? buildR2AudioObjectKey({ text: params.text, targetAccent })
+    : null;
+
+  if (r2Key) {
+    const cached = await getCachedAudioFromR2(r2Key);
+    if (cached) {
+      return {
+        provider: 'r2-cache',
+        audioBuffer: cached,
+        mimeType: 'audio/wav',
+        latencyMs: Math.round(performance.now() - start),
+      };
+    }
+  }
 
   const chain: Array<{
     name: TtsProviderName;
@@ -197,6 +215,9 @@ export async function synthesizeWithFallback(params: {
   for (const provider of chain) {
     try {
       const { buffer, mimeType } = await provider.fn();
+      if (r2Key) {
+        void putCachedAudioToR2(r2Key, buffer, mimeType);
+      }
       return {
         provider: provider.name,
         audioBuffer: buffer,

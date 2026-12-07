@@ -25,6 +25,7 @@ loadMonorepoEnv();
 const EnvSchema = z.object({
   APP_ENV: z.enum(['development', 'staging', 'production', 'content']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
+  HOST: z.string().default('0.0.0.0'),
 
   // 4 separate Gemini accounts per Section 3.3 (never rotate across keys in production)
   GEMINI_API_KEY_DEV: z.string().optional().default(''),
@@ -40,7 +41,17 @@ const EnvSchema = z.object({
 
   TELEGRAM_BOT_USERNAME: z.string().default('tiloraAi_bot'),
   TELEGRAM_BOT_TOKEN: z.string().optional().default(''),
+  TMA_ALLOWED_ORIGIN: z.string().default('*'),
 
+  // Auth & Inter-Service Secrets
+  JWT_SECRET: z.string().default('tilora-dev-jwt-secret-change-in-prod'),
+  INTERNAL_GATEWAY_SECRET: z.string().default('tilora-dev-gateway-secret-change-in-prod'),
+
+  // Free Tier Daily Quota Limits (Section 2.1 & 4.2, Toshkent UTC+5)
+  FREE_DAILY_ACCENT_TESTS: z.coerce.number().int().positive().default(1),
+  FREE_DAILY_VOICE_SEC: z.coerce.number().int().positive().default(180),
+
+  // Free Tier Fallback LLM & STT Providers
   GROQ_API_KEY: z.string().optional().default(''),
   GROQ_LLM_MODEL: z.string().default('openai/gpt-oss-120b'),
   GROQ_STT_MODEL: z.string().default('whisper-large-v3-turbo'),
@@ -59,6 +70,14 @@ const EnvSchema = z.object({
   AZURE_F0_SWITCH_THRESHOLD: z.coerce.number().min(0.1).max(1).default(0.85),
 
   KOKORO_TTS_URL: z.string().optional().default(''),
+
+  // Stage 1 Infrastructure (Oracle Free VPS / Cloudflare R2)
+  DATABASE_URL: z.string().optional().default(''),
+  REDIS_URL: z.string().optional().default(''),
+  CLOUDFLARE_R2_ENDPOINT: z.string().optional().default(''),
+  CLOUDFLARE_R2_BUCKET: z.string().optional().default(''),
+  CLOUDFLARE_R2_ACCESS_KEY_ID: z.string().optional().default(''),
+  CLOUDFLARE_R2_SECRET_ACCESS_KEY: z.string().optional().default(''),
 });
 
 export type TiloraEnv = z.infer<typeof EnvSchema>;

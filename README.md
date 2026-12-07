@@ -6,7 +6,13 @@ O'zbekistondagi ingliz tili o'rganuvchilar (DTM B2/C1, IELTS, US Logistics/Dispa
 
 Loyiha arxitekturasi va 16 haftalik reja [Tilora_AI_Loyiha_Instruksiyasi-v4.docx](./Tilora_AI_Loyiha_Instruksiyasi-v4.docx) asosida qurilmoqda.
 
-## Hozirgi Holat: 0-Bosqich ($0 AI PoC + CI/CD)
+## Hozirgi Holat: 1-Bosqich Yakunlandi (Backend API, Prisma DB, Go Voice Gateway, Kokoro-82M & Oracle Compose)
+
+* **Backend REST API (`apps/api`):** Fastify + TypeScript, Telegram `initData` HMAC-SHA256 Auth + HS256 JWT, Toshkent (`UTC+5`) kunlik kvota guard (1 aksent testi + 180s suhbat/kun), RAM-only audio tahlili, 14 ta mahalliylashtirilgan ssenariy va Waitlist API.
+* **PostgreSQL & Prisma (`apps/api/prisma`):** `User`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` modellari va `202612070001_init` migratsiyasi.
+* **Self-Hosted TTS (`apps/kokoro-tts`):** ARM64/x86_64 mos ONNX Kokoro-82M FastAPI konteyneri (`$0` cheksiz US/UK ovoz) + Cloudflare R2 statik audio kesh (`r2Cache.ts`).
+* **Go WebSocket Voice Gateway (`apps/voice-gateway`):** RAM-only audio buferi (diskka 0 MB) + Redis kvota guard.
+* **Oracle Always Free Steki (`infra/docker-compose.oracle.yml`):** Bitta 24 GB RAM / 4 ARM OCPU VM da PostgreSQL, Redis, Kokoro-82M, Node API va Go Voice Gateway.
 
 * **Multi-Provider Fallback LLM (`zeroBudgetRouter.ts`):** `Gemini` <-> `Groq` -> `Cerebras` -> `OpenRouter (:free)`
 * **RAM-Only Audio Pipeline (`sttRouter.ts`, `ttsRouter.ts`, `accentAnalyzer.ts`):**
@@ -35,4 +41,12 @@ Loyiha arxitekturasi va 16 haftalik reja [Tilora_AI_Loyiha_Instruksiyasi-v4.docx
    ```bash
    npm run poc:verify
    npm run poc:recorder
+   ```
+4. Backend API serverini lokal ishga tushirish (DB/Redis ixtiyoriy, bo'lmasa InMemory rejimda):
+   ```bash
+   npm --workspace @tilora/api run dev
+   ```
+5. Oracle Cloud Always Free VM da to'liq stekni ko'tarish:
+   ```bash
+   docker compose -f infra/docker-compose.oracle.yml --env-file .env up -d --build
    ```

@@ -1,0 +1,115 @@
+# Tilora AI v4.0 — Oracle Cloud Always Free (4 ARM OCPU, 24 GB RAM) — $0/oy
+# Ishga tushirish: docker compose -f infra/docker-compose.oracle.yml --env-file .env up -d --build
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tilora-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tilora}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tilora_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-tilora}
+      TZ: Asia/Tashkent
+    volumes:
+      - tilora_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tilora}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  redis:
+    image: redis:7-alpine
+    container_name: tilora-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - tilora_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+
+  kokoro-tts:
+    build:
+      context: ../apps/kokoro-tts
+    container_name: tilora-kokoro-tts
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8880/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 3G
+
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    container_name: tilora-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-tilora}:${POSTGRES_PASSWORD:-tilora_change_me}@postgres:5432/${POSTGRES_DB:-tilora}?schema=public
+      REDIS_URL: redis://redis:6379
+      KOKORO_TTS_URL: http://kokoro-tts:8880
+    # RAM-only audio policy (Section 4.3): keep /tmp strictly in tmpfs
+    tmpfs:
+      - /tmp:size=128m,noexec,nosuid
+    ports:
+      - "3000:3000"
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  voice-gateway:
+    build:
+      context: ../apps/voice-gateway
+    container_name: tilora-voice-gateway
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
+    environment:
+      VOICE_GATEWAY_PORT: 8080
+      API_INTERNAL_URL: http://api:3000
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-tilora-dev-jwt-secret-change-in-prod}
+      INTERNAL_GATEWAY_SECRET: ${INTERNAL_GATEWAY_SECRET:-tilora-dev-gateway-secret-change-in-prod}
+      FREE_DAILY_VOICE_SEC: ${FREE_DAILY_VOICE_SEC:-180}
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    ports:
+      - "8080:8080"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+volumes:
+  tilora_pg_data:
+  tilora_redis_data:

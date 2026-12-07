@@ -1,0 +1,516 @@
+import cors from '@fastify/cors';
+import multipart from '@fastify/multipart';
+import type { SessionMode } from '@prisma/client';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import {
+  signTiloraToken,
+  verifyTelegramInitData,
+  verifyTiloraToken,
+  type TiloraTokenClaims,
+} from './auth/telegramAuth.js';
+import { env, getActiveGeminiKey } from './config/env.js';
+import {
+  POC_DIAGNOSTIC_SENTENCES,
+  UZBEK_L1_RULES,
+  type AccentTarget,
+  type UiLang,
+} from './domain/phonetics.js';
+import { analyzeAccent, type AccentAnalysisResult } from './integrations/accentAnalyzer.js';
+import { isAzureF0Configured } from './integrations/azureF0.js';
+import { transcribeWithFallback } from './integrations/sttRouter.js';
+import { synthesizeWithFallback } from './integrations/ttsRouter.js';
+import { generateWithFallback } from './integrations/zeroBudgetRouter.js';
+import { buildExamExaminerPrompt, buildRoleplayPrompt } from './prompts/tiloraPrompts.js';
+import { createAnonymousSessionUuid } from './security/piiFilter.js';
+import { QuotaExceededError, type QuotaGuard } from './services/quotaGuard.js';
+import type { TiloraStore } from './store/tiloraStore.js';
+
+export interface ServerDeps {
+  store: TiloraStore;
+  quotaGuard: QuotaGuard;
+  analyzeAccentFn?: typeof analyzeAccent;
+  transcribeFn?: typeof transcribeWithFallback;
+  synthesizeFn?: typeof synthesizeWithFallback;
+  generateLlmFn?: typeof generateWithFallback;
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    authClaims?: TiloraTokenClaims;
+  }
+}
+
+const AuthTelegramBody = z.object({
+  initData: z.string().min(10),
+});
+
+const ChatTurnBody = z.object({
+  scenarioSlug: z.string().min(1),
+  userUtterance: z.string().min(1).max(2000),
+  activeSpeechSec: z.coerce.number().int().min(0).max(600).default(15),
+  targetAccent: z.enum(['US', 'UK']).optional(),
+  uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
+  examPart: z.string().optional(),
+});
+
+const TtsSpeakBody = z.object({
+  text: z.string().min(1).max(500),
+  targetAccent: z.enum(['US', 'UK']).default('US'),
+  cacheStatic: z.boolean().default(true),
+});
+
+const WaitlistBody = z.object({
+  desiredPlan: z.enum(['UZ_WEEKLY', 'UZ_MONTHLY', 'UZ_3M', 'UZ_YEARLY']).default('UZ_MONTHLY'),
+  note: z.string().max(240).optional(),
+});
+
+function extractBearer(req: FastifyRequest): string | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  return header.slice('Bearer '.length).trim();
+}
+
+export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: env.APP_ENV !== 'development' ? true : false,
+    bodyLimit: 6 * 1024 * 1024, // 6MB max RAM payload for compressed audio
+  });
+
+  await app.register(cors, {
+    origin: env.TMA_ALLOWED_ORIGIN === '*' ? true : env.TMA_ALLOWED_ORIGIN.split(','),
+  });
+  await app.register(multipart, {
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  });
+
+  const analyzeFn = deps.analyzeAccentFn ?? analyzeAccent;
+  const sttFn = deps.transcribeFn ?? transcribeWithFallback;
+  const ttsFn = deps.synthesizeFn ?? synthesizeWithFallback;
+  const llmFn = deps.generateLlmFn ?? generateWithFallback;
+
+  const requireAuth = async (req: FastifyRequest): Promise<TiloraTokenClaims> => {
+    const token = extractBearer(req);
+    if (!token) {
+      const err = new Error('Authorization Bearer token talab qilinadi') as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 401;
+      throw err;
+    }
+    try {
+      const claims = verifyTiloraToken(token, env.JWT_SECRET);
+      req.authClaims = claims;
+      return claims;
+    } catch (e) {
+      const err = new Error(e instanceof Error ? e.message : 'Invalid token') as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 401;
+      throw err;
+    }
+  };
+
+  app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
+    if (err instanceof QuotaExceededError) {
+      return reply.status(429).send({
+        error: 'QUOTA_EXCEEDED',
+        quotaType: err.quotaType,
+        message: err.message,
+      });
+    }
+    if (err instanceof z.ZodError) {
+      return reply.status(400).send({
+        error: 'VALIDATION_ERROR',
+        details: err.issues,
+      });
+    }
+    const status = err.statusCode ?? 500;
+    return reply.status(status).send({
+      error: status >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR',
+      message: err.message,
+    });
+  });
+
+  // 1) Health Check
+  app.get('/health', async () => {
+    const activeGemini = getActiveGeminiKey(env);
+    return {
+      status: 'ok',
+      service: 'tilora-api',
+      env: env.APP_ENV,
+      bot: `@${env.TELEGRAM_BOT_USERNAME}`,
+      providers: {
+        gemini: Boolean(activeGemini.key),
+        groq: Boolean(env.GROQ_API_KEY),
+        cerebras: Boolean(env.CEREBRAS_API_KEY),
+        openrouter: Boolean(env.OPENROUTER_API_KEY),
+        deepgram: Boolean(env.DEEPGRAM_API_KEY),
+        azureF0: isAzureF0Configured(),
+        kokoroTts: Boolean(env.KOKORO_TTS_URL),
+      },
+    };
+  });
+
+  // 2) Telegram Mini App Auth (0 so'm SMS Login)
+  app.post('/api/v1/auth/telegram', async (req) => {
+    const body = AuthTelegramBody.parse(req.body);
+    const verified = verifyTelegramInitData(body.initData, env.TELEGRAM_BOT_TOKEN);
+
+    const user = await deps.store.upsertTelegramUser({
+      telegramId: verified.telegramId,
+      uiLang: verified.inferredUiLang,
+    });
+    const quota = await deps.quotaGuard.getQuotaState(user.id, user.isPro);
+    const token = signTiloraToken(
+      {
+        sub: user.id,
+        tgId: verified.telegramId.toString(),
+        isPro: user.isPro,
+        uiLang: user.uiLang,
+      },
+      env.JWT_SECRET,
+    );
+
+    return {
+      token,
+      user: {
+        id: user.id,
+        uiLang: user.uiLang,
+        targetAccent: user.targetAccent,
+        cefrLevel: user.cefrLevel,
+        learningGoal: user.learningGoal,
+        currentStreak: user.currentStreak,
+        totalXp: user.totalXp,
+        isPro: user.isPro,
+      },
+      quota,
+    };
+  });
+
+  // 3) Top-12 Phonetic Rules & User Mastery
+  app.get('/api/v1/phonetics/rules', async (req) => {
+    const token = extractBearer(req);
+    let userStats: Awaited<ReturnType<TiloraStore['listPhonemeStats']>> = [];
+    if (token) {
+      const claims = verifyTiloraToken(token, env.JWT_SECRET);
+      userStats = await deps.store.listPhonemeStats(claims.sub);
+    }
+
+    return {
+      rules: UZBEK_L1_RULES,
+      diagnosticSentences: POC_DIAGNOSTIC_SENTENCES.slice(0, 3),
+      stats: userStats,
+    };
+  });
+
+  // 4) Localized Scenarios Catalog
+  app.get('/api/v1/scenarios', async (req) => {
+    const query = z
+      .object({
+        mode: z
+          .enum(['FREE_TALK', 'ROLEPLAY', 'DTM_CEFR', 'IELTS', 'DISPATCH', 'VISA'])
+          .optional(),
+      })
+      .parse(req.query);
+
+    const scenarios = await deps.store.listScenarios(query.mode as SessionMode | undefined);
+    return { scenarios };
+  });
+
+  // 5) RAM-Only 60s Accent X-Ray Endpoint (Never writes audio to disk)
+  app.post('/api/v1/accent/analyze', async (req) => {
+    const claims = await requireAuth(req);
+    const user = await deps.store.getUserById(claims.sub);
+    const isPro = user?.isPro ?? claims.isPro;
+
+    // Consume quota before invoking paid/free-tier AI APIs
+    const quota = await deps.quotaGuard.consumeAccentTest(claims.sub, isPro);
+
+    let audioBuffer: Buffer | null = null;
+    let mimeType = 'audio/wav';
+    let expectedText = POC_DIAGNOSTIC_SENTENCES[0].text;
+    let targetAccent: AccentTarget = user?.targetAccent ?? 'US';
+    let uiLang: UiLang = user?.uiLang ?? claims.uiLang;
+
+    if (req.isMultipart()) {
+      const parts = req.parts();
+      for await (const part of parts) {
+        if (part.type === 'file' && part.fieldname === 'audio') {
+          audioBuffer = await part.toBuffer(); // Held strictly in RAM
+          mimeType = part.mimetype || 'audio/wav';
+        } else if (part.type === 'field') {
+          if (part.fieldname === 'expectedText') expectedText = String(part.value);
+          if (part.fieldname === 'targetAccent' && (part.value === 'US' || part.value === 'UK')) {
+            targetAccent = part.value;
+          }
+          if (
+            part.fieldname === 'uiLang' &&
+            ['uz_latn', 'uz_cyrl', 'ru', 'en'].includes(String(part.value))
+          ) {
+            uiLang = part.value as UiLang;
+          }
+        }
+      }
+    } else {
+      const jsonBody = z
+        .object({
+          audioBase64: z.string().min(10),
+          mimeType: z.string().default('audio/wav'),
+          expectedText: z.string().min(1),
+          targetAccent: z.enum(['US', 'UK']).optional(),
+          uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
+        })
+        .parse(req.body);
+
+      audioBuffer = Buffer.from(jsonBody.audioBase64, 'base64');
+      mimeType = jsonBody.mimeType;
+      expectedText = jsonBody.expectedText;
+      if (jsonBody.targetAccent) targetAccent = jsonBody.targetAccent;
+      if (jsonBody.uiLang) uiLang = jsonBody.uiLang;
+    }
+
+    if (!audioBuffer || audioBuffer.byteLength === 0) {
+      const err = new Error('Audio fayl topilmadi') as Error & { statusCode?: number };
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const sessionUuid = createAnonymousSessionUuid();
+    let result: AccentAnalysisResult;
+    try {
+      result = await analyzeFn({
+        audioBuffer,
+        mimeType,
+        expectedTextOrPrompt: expectedText,
+        targetAccent,
+        uiLang,
+        sessionUuid,
+      });
+    } finally {
+      // Explicit RAM buffer zeroing right after processing (Section 4.3)
+      audioBuffer.fill(0);
+    }
+
+    // Update user phoneme mastery & store lightweight JSON summary
+    for (const w of result.words) {
+      if (w.uz_rule_id && w.uz_rule_id >= 1 && w.uz_rule_id <= 12) {
+        await deps.store.upsertPhonemeStat(claims.sub, w.uz_rule_id, w.score);
+      }
+    }
+
+    await deps.store.createConversationSession({
+      userId: claims.sub,
+      mode: 'FREE_TALK',
+      scenarioSlug: 'accent-xray-60s',
+      llmProvider: result.coachProvider ?? 'gemini-native-audio',
+      accentProvider: result.accentProvider,
+      activeSpeechSec: 20,
+      overallScore: result.intelligibility_pct,
+      examBandScore: result.estimated_cefr,
+      feedbackJson: result,
+    });
+
+    return { result, quota };
+  });
+
+  // 6) Roleplay / Exam Turn Endpoint (Prompt #1 & #2)
+  app.post('/api/v1/chat/turn', async (req) => {
+    const claims = await requireAuth(req);
+    const body = ChatTurnBody.parse(req.body);
+    const user = await deps.store.getUserById(claims.sub);
+    const isPro = user?.isPro ?? claims.isPro;
+
+    const scenario = await deps.store.getScenarioBySlug(body.scenarioSlug);
+    if (!scenario) {
+      const err = new Error(`Ssenariy topilmadi: ${body.scenarioSlug}`) as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (!isPro && !scenario.isFreeTier) {
+      const err = new Error("Bu ssenariy Pro obunasida ochiladi.") as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const quota = await deps.quotaGuard.consumeVoiceSeconds(
+      claims.sub,
+      isPro,
+      body.activeSpeechSec,
+    );
+
+    const targetAccent = body.targetAccent ?? user?.targetAccent ?? 'US';
+    const uiLang = body.uiLang ?? user?.uiLang ?? claims.uiLang;
+    const sessionUuid = createAnonymousSessionUuid();
+
+    const isExam = scenario.mode === 'IELTS' || scenario.mode === 'DTM_CEFR';
+    const promptPair = isExam
+      ? buildExamExaminerPrompt({
+          examType: scenario.mode === 'IELTS' ? 'IELTS' : 'DTM_CEFR',
+          part: body.examPart ?? 'Part 1',
+          uiLang,
+          transcript: body.userUtterance,
+        })
+      : buildRoleplayPrompt({
+          targetAccent,
+          cefrLevel: user?.cefrLevel ?? scenario.cefrTarget,
+          scenarioTitle: scenario.titleJson.en ?? scenario.slug,
+          scenarioTasks: scenario.missionTasks,
+          userUtterance: body.userUtterance,
+        });
+
+    const llmRes = await llmFn(promptPair.userPrompt, 'en_roleplay', {
+      systemInstruction: promptPair.systemInstruction,
+      jsonMode: true,
+      sessionUuid,
+    });
+
+    await deps.store.createConversationSession({
+      userId: claims.sub,
+      mode: scenario.mode,
+      scenarioSlug: scenario.slug,
+      llmProvider: llmRes.provider,
+      accentProvider: 'none',
+      activeSpeechSec: body.activeSpeechSec,
+      feedbackJson: llmRes.data,
+    });
+
+    return {
+      provider: llmRes.provider,
+      latencyMs: llmRes.latencyMs,
+      responseRaw: llmRes.data,
+      quota,
+    };
+  });
+
+  // 7) Internal Voice Gateway Pipeline (called by Go WS Gateway over private Docker network)
+  app.post('/api/v1/internal/voice-turn', async (req, reply) => {
+    const gwSecret = req.headers['x-internal-gateway-secret'];
+    if (gwSecret !== env.INTERNAL_GATEWAY_SECRET) {
+      return reply.status(403).send({ error: 'FORBIDDEN_GATEWAY' });
+    }
+
+    const body = z
+      .object({
+        userId: z.string(),
+        scenarioSlug: z.string().default('free-talk-daily'),
+        audioBase64: z.string().min(10),
+        mimeType: z.string().default('audio/wav'),
+        activeSpeechSec: z.coerce.number().int().min(1).max(180).default(10),
+        targetAccent: z.enum(['US', 'UK']).default('US'),
+      })
+      .parse(req.body);
+
+    const sessionUuid = createAnonymousSessionUuid();
+    const audioBuf = Buffer.from(body.audioBase64, 'base64');
+    let transcript = '';
+    let sttProvider = 'none';
+
+    try {
+      const stt = await sttFn({
+        audioBuffer: audioBuf,
+        mimeType: body.mimeType,
+        sessionUuid,
+      });
+      transcript = stt.transcript;
+      sttProvider = stt.provider;
+    } finally {
+      audioBuf.fill(0);
+    }
+
+    const scenario =
+      (await deps.store.getScenarioBySlug(body.scenarioSlug)) ??
+      (await deps.store.getScenarioBySlug('free-talk-daily'));
+
+    const promptPair = buildRoleplayPrompt({
+      targetAccent: body.targetAccent,
+      cefrLevel: scenario?.cefrTarget ?? 'B1',
+      scenarioTitle: scenario?.titleJson.en ?? 'Everyday Conversation',
+      scenarioTasks: scenario?.missionTasks ?? 'Keep the conversation flowing naturally.',
+      userUtterance: transcript || 'Hello!',
+    });
+
+    const llmRes = await llmFn(promptPair.userPrompt, 'en_roleplay', {
+      systemInstruction: promptPair.systemInstruction,
+      jsonMode: true,
+      sessionUuid,
+    });
+
+    let replyText = llmRes.data;
+    let hints: unknown = null;
+    try {
+      const parsed = JSON.parse(llmRes.data) as { reply?: string; hints?: unknown };
+      if (parsed.reply) replyText = parsed.reply;
+      if (parsed.hints) hints = parsed.hints;
+    } catch {
+      // Keep plain text fallback
+    }
+
+    const tts = await ttsFn({
+      text: replyText,
+      targetAccent: body.targetAccent,
+    });
+
+    await deps.store.createConversationSession({
+      userId: body.userId,
+      mode: scenario?.mode ?? 'FREE_TALK',
+      scenarioSlug: scenario?.slug ?? 'free-talk-daily',
+      llmProvider: llmRes.provider,
+      accentProvider: sttProvider,
+      activeSpeechSec: body.activeSpeechSec,
+      feedbackJson: { transcript, replyText, hints },
+    });
+
+    return {
+      transcript,
+      sttProvider,
+      llmProvider: llmRes.provider,
+      ttsProvider: tts.provider,
+      replyText,
+      hints,
+      audioBase64: tts.audioBuffer.toString('base64'),
+      audioMimeType: tts.mimeType,
+    };
+  });
+
+  // 8) TTS Synthesis Endpoint (with R2 cache support)
+  app.post('/api/v1/tts/speak', async (req, reply) => {
+    await requireAuth(req);
+    const body = TtsSpeakBody.parse(req.body);
+    const tts = await ttsFn({
+      text: body.text,
+      targetAccent: body.targetAccent,
+      cacheStatic: body.cacheStatic,
+    });
+
+    reply.header('X-TTS-Provider', tts.provider);
+    reply.header('X-TTS-Latency-Ms', String(tts.latencyMs));
+    reply.type(tts.mimeType);
+    return tts.audioBuffer;
+  });
+
+  // 9) Pro Waitlist Endpoint (Week 8 Monetization Trigger: 60+ users)
+  app.post('/api/v1/waitlist', async (req) => {
+    const claims = await requireAuth(req);
+    const body = WaitlistBody.parse(req.body);
+    const res = await deps.store.addWaitlistEntry({
+      userId: claims.sub,
+      desiredPlan: body.desiredPlan,
+      note: body.note,
+    });
+
+    return {
+      status: 'joined',
+      entryId: res.id,
+      totalWaitlistCount: res.totalCount,
+      monetizationTriggerTarget: 60,
+    };
+  });
+
+  return app;
+}
