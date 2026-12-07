@@ -1,0 +1,16 @@
+{
+  "name": "tilora-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tilora AI v4.0 — Zero-Budget ($0 Start) & O'zbekiston Edition Monorepo",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm --workspace @tilora/api run build",
+    "poc:verify": "npm --workspace @tilora/api run poc:verify",
+    "poc:recorder": "npm --workspace @tilora/api run poc:recorder",
+    "test": "npm --workspace @tilora/api run test",
+    "typecheck": "npm --workspace @tilora/api run typecheck"
+  }
+}

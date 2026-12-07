@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+.vite/
+
+# Environment & Secrets (NEVER commit real keys)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Temporary & RAM/PoC audio artifacts
+tmp/
+audio-tmp/
+apps/api/samples/*.wav
+apps/api/samples/*.mp3
+apps/api/samples/*.ogg
+apps/api/samples/*.webm
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
