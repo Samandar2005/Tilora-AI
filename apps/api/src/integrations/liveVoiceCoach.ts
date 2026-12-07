@@ -21,41 +21,45 @@ const UzRuleIdSchema = z.preprocess((val) => {
 }, z.number().int().min(1).max(12).nullable());
 
 export const LiveVoiceAnalysisSchema = z.object({
-  heard_transcript: z.string(),
-  intended_english: z.string(),
-  better_native_variant: z.string().optional().default(''),
-  upgrade_reason_uz: z.string().optional().default(''),
-  intelligibility_pct: z.number().min(0).max(100),
-  accent_influence: z.string(),
+  heard_transcript: z.string().catch(''),
+  intended_english: z.string().catch(''),
+  better_native_variant: z.string().optional().default('').catch(''),
+  upgrade_reason_uz: z.string().optional().default('').catch(''),
+  intelligibility_pct: z.coerce.number().min(0).max(100).catch(75),
+  accent_influence: z.string().catch("O'rta"),
   estimated_cefr: z.enum(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']).catch('B1'),
-  words: z.array(
-    z.object({
-      word: z.string(),
-      score: z.number().min(0).max(100),
-      color: z.enum(['green', 'yellow', 'red']),
-      uz_rule_id: UzRuleIdSchema.optional().default(null),
-      tip_localized: z.string().optional().default(''),
-    }),
-  ),
-  turn_status: z
-    .enum(['needs_repair', 'fixed_and_continue', 'continue_chat'])
-    .optional()
-    .default('continue_chat'),
-  retry_target: z.string().optional().default(''),
-  ai_partner_reply: z.string().optional().default(''),
-  next_reply_ideas: z
+  words: z
     .array(
       z.object({
-        label_localized: z.string(),
-        english: z.string(),
-        level: z.string().optional().default('B1'),
+        word: z.string(),
+        score: z.coerce.number().min(0).max(100).catch(70),
+        color: z.enum(['green', 'yellow', 'red']).catch('yellow'),
+        uz_rule_id: UzRuleIdSchema.optional().default(null),
+        tip_localized: z.string().optional().default('').catch(''),
       }),
     )
     .optional()
-    .default([]),
-  spoken_feedback_localized: z.string(),
-  native_demo_phrase: z.string(),
-  followup_question_en: z.string().optional().default(''),
+    .default([])
+    .catch([]),
+  turn_status: z
+    .enum(['needs_repair', 'fixed_and_continue', 'continue_chat'])
+    .catch('continue_chat'),
+  retry_target: z.string().optional().default('').catch(''),
+  ai_partner_reply: z.string().optional().default('').catch(''),
+  next_reply_ideas: z
+    .array(
+      z.object({
+        label_localized: z.string().catch('Davom'),
+        english: z.string(),
+        level: z.string().optional().default('B1').catch('B1'),
+      }),
+    )
+    .optional()
+    .default([])
+    .catch([]),
+  spoken_feedback_localized: z.string().catch(''),
+  native_demo_phrase: z.string().catch(''),
+  followup_question_en: z.string().optional().default('').catch(''),
 });
 
 export type LiveVoiceAnalysis = z.infer<typeof LiveVoiceAnalysisSchema>;
