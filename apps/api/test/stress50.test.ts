@@ -144,7 +144,8 @@ describe('50-Parallel-Session 429 Stress & RAM-Only Verification', () => {
     expect(totalWallMs).toBeLessThan(5000);
 
     const tmpAfter = readdirSync(tmpdir()).filter((f) => f.toLowerCase().includes('tilora'));
-    expect(tmpAfter).toEqual(tmpBefore);
+    const newlyCreatedTmp = tmpAfter.filter((f) => !tmpBefore.includes(f));
+    expect(newlyCreatedTmp).toEqual([]);
 
     await app.close();
   });

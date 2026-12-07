@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { TRANSLATIONS } from '../i18n/translations.ts';
-import { ApiError, sendLiveVoiceCoachTurn, triggerHaptic } from '../lib/apiClient.ts';
+import {
+  ApiError,
+  sendLiveVoiceCoachTurn,
+  synthesizeSpeechBlob,
+  triggerHaptic,
+} from '../lib/apiClient.ts';
 import { startHandsFreeVadCapture, type HandsFreeVadController } from '../lib/audioRecorder.ts';
 import type {
   AccentTarget,
@@ -27,6 +32,21 @@ type CoachPhase =
   | 'thinking'
   | 'playing_uz'
   | 'playing_en';
+
+type ContextPreset = 'daily_life' | 'introduction' | 'work_it' | 'travel_visa' | 'dispatch' | 'ielts_dtm';
+
+interface ConversationTurnItem {
+  id: string;
+  heardText: string;
+  intendedEnglish: string;
+  betterVariant: string;
+  upgradeReasonUz: string;
+  aiReply: string;
+  turnStatus: 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
+  retryTarget: string;
+  intelligibilityPct: number;
+  cefr: string;
+}
 
 function playBase64Audio(base64: string, mimeType: string): Promise<void> {
   return new Promise((resolve) => {
@@ -57,17 +77,36 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
   const t = TRANSLATIONS[props.uiLang];
   const [phase, setPhase] = useState<CoachPhase>('idle');
   const [level, setLevel] = useState(0);
-  const [selectedPromptIdx, setSelectedPromptIdx] = useState<number>(-1); // -1 = Free speech
+  const [contextPreset, setContextPreset] = useState<ContextPreset>('daily_life');
+  const [customContext, setCustomContext] = useState('');
+  const [selectedPromptIdx, setSelectedPromptIdx] = useState<number>(-1); // -1 = Conversational mode
   const [optInDataset, setOptInDataset] = useState(false);
+
+  const [pendingRepair, setPendingRepair] = useState('');
+  const [chatHistory, setChatHistory] = useState<Array<{ role: 'user' | 'ai'; text: string }>>([]);
+  const [turnCards, setTurnCards] = useState<ConversationTurnItem[]>([]);
   const [lastTurn, setLastTurn] = useState<LiveVoiceCoachResponse | null>(null);
+  const [upgradesCount, setUpgradesCount] = useState(0);
+  const [repairsFixedCount, setRepairsFixedCount] = useState(0);
+  const [playingSampleText, setPlayingSampleText] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const vadRef = useRef<HandsFreeVadController | null>(null);
   const busyRef = useRef(false);
   const activeRef = useRef(false);
+  const utteranceHandlerRef = useRef<(blob: Blob, sec: number) => Promise<void>>(async () => {});
 
   const expectedText =
     selectedPromptIdx >= 0 ? props.sentences[selectedPromptIdx]?.text ?? '' : '';
+
+  const contextOptions: Array<{ id: ContextPreset; label: string }> = [
+    { id: 'daily_life', label: t.ctxDaily },
+    { id: 'introduction', label: t.ctxIntro },
+    { id: 'work_it', label: t.ctxWorkIt },
+    { id: 'travel_visa', label: t.ctxTravel },
+    { id: 'dispatch', label: t.ctxDispatch },
+    { id: 'ielts_dtm', label: t.ctxExam },
+  ];
 
   useEffect(() => {
     return () => {
@@ -76,7 +115,40 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
     };
   }, []);
 
-  const handleUtterance = async (wavBlob: Blob, durationSec: number) => {
+  const listenPhrase = async (text: string) => {
+    if (!text.trim() || playingSampleText === text) return;
+    setPlayingSampleText(text);
+    try {
+      const blob = await synthesizeSpeechBlob({
+        token: props.token,
+        text,
+        targetAccent: props.targetAccent,
+      });
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.onended = () => {
+        URL.revokeObjectURL(url);
+        setPlayingSampleText(null);
+      };
+      audio.onerror = () => {
+        URL.revokeObjectURL(url);
+        setPlayingSampleText(null);
+      };
+      await audio.play();
+    } catch {
+      setPlayingSampleText(null);
+    }
+  };
+
+  const resetConversation = () => {
+    setChatHistory([]);
+    setTurnCards([]);
+    setPendingRepair('');
+    setLastTurn(null);
+    setErrorMsg(null);
+  };
+
+  utteranceHandlerRef.current = async (wavBlob: Blob, durationSec: number) => {
     if (busyRef.current) return;
     busyRef.current = true;
     vadRef.current?.pause();
@@ -84,19 +156,65 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
     setErrorMsg(null);
 
     try {
+      const fullContext = customContext.trim()
+        ? `${contextPreset}: ${customContext.trim()}`
+        : contextPreset;
+
       const res = await sendLiveVoiceCoachTurn({
         token: props.token,
         audioBlob: wavBlob,
         expectedText: expectedText || undefined,
+        conversationContext: fullContext,
+        repairTarget: pendingRepair || undefined,
+        history: chatHistory,
         activeSpeechSec: durationSec,
         targetAccent: props.targetAccent,
         uiLang: props.uiLang,
         optInDataset,
       });
 
+      const a = res.analysis;
       setLastTurn(res);
       props.onQuotaUpdated(res.quota);
       triggerHaptic('success');
+
+      if (a.better_native_variant) {
+        setUpgradesCount((c) => c + 1);
+      }
+
+      if (a.turn_status === 'fixed_and_continue') {
+        setRepairsFixedCount((c) => c + 1);
+        setPendingRepair('');
+      } else if (a.turn_status === 'needs_repair' && a.retry_target) {
+        setPendingRepair(a.retry_target);
+      } else {
+        setPendingRepair('');
+      }
+
+      const nextHistory: Array<{ role: 'user' | 'ai'; text: string }> = [
+        ...chatHistory,
+        { role: 'user', text: a.intended_english || a.heard_transcript },
+      ];
+      if (a.turn_status !== 'needs_repair' && a.ai_partner_reply) {
+        nextHistory.push({ role: 'ai', text: a.ai_partner_reply });
+      }
+      setChatHistory(nextHistory.slice(-8));
+
+      setTurnCards((prev) => [
+        ...prev.slice(-4),
+        {
+          id: `${Date.now()}-${prev.length}`,
+          heardText: a.heard_transcript,
+          intendedEnglish: a.intended_english,
+          betterVariant: a.better_native_variant,
+          upgradeReasonUz: a.upgrade_reason_uz,
+          aiReply: a.ai_partner_reply,
+          turnStatus: a.turn_status,
+          retryTarget: a.retry_target,
+          intelligibilityPct: Math.round(a.intelligibility_pct),
+          cefr: a.estimated_cefr,
+        },
+      ]);
 
       if (res.uzbekFeedbackAudioBase64) {
         setPhase('playing_uz');
@@ -152,7 +270,7 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
           }
         },
         onUtteranceReady: (blob, sec) => {
-          void handleUtterance(blob, sec);
+          void utteranceHandlerRef.current(blob, sec);
         },
       });
       vadRef.current = vad;
@@ -203,6 +321,41 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
           </div>
         </div>
 
+        <div className="growth-strip">
+          <span>💬 {turnCards.length}</span>
+          <span>✨ +{upgradesCount}</span>
+          <span>✓ {repairsFixedCount}</span>
+          {turnCards.length > 0 && (
+            <button type="button" className="btn-reset-chat" onClick={resetConversation}>
+              ↺ {t.liveResetChat}
+            </button>
+          )}
+        </div>
+
+        <div className="filter-pills context-pills">
+          {contextOptions.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className={contextPreset === opt.id ? 'pill active' : 'pill'}
+              onClick={() => {
+                setContextPreset(opt.id);
+                resetConversation();
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <input
+          type="text"
+          className="context-input"
+          value={customContext}
+          onChange={(e) => setCustomContext(e.target.value)}
+          placeholder={t.liveCustomContextPlaceholder}
+        />
+
         <div className="prompt-picker">
           <select
             value={selectedPromptIdx}
@@ -217,6 +370,29 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
             ))}
           </select>
         </div>
+
+        {pendingRepair && (
+          <div className="repair-banner">
+            <div className="repair-top">
+              <strong>🎯 {t.liveRepairTitle}</strong>
+              <button
+                type="button"
+                className="btn-skip-repair"
+                onClick={() => setPendingRepair('')}
+              >
+                {t.liveSkipRepair}
+              </button>
+            </div>
+            <p className="repair-phrase">“{pendingRepair}”</p>
+            <button
+              type="button"
+              className="btn-secondary btn-compact"
+              onClick={() => void listenPhrase(pendingRepair)}
+            >
+              🔊 {pendingRepair}
+            </button>
+          </div>
+        )}
 
         {expectedText && (
           <div className="sentence-box">
@@ -275,6 +451,10 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
 
       {lastTurn && (
         <div className="result-card">
+          {lastTurn.analysis.turn_status === 'fixed_and_continue' && (
+            <div className="fixed-banner">{t.liveFixedBanner}</div>
+          )}
+
           <div className="metrics-grid">
             <div className="metric-box highlight">
               <span className="metric-val">{Math.round(lastTurn.analysis.intelligibility_pct)}%</span>
@@ -293,7 +473,6 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
           <p className="summary-text">
             <strong>{t.liveHeardLabel}</strong> “{lastTurn.analysis.heard_transcript}”
           </p>
-          <p className="summary-text">{lastTurn.analysis.spoken_feedback_localized}</p>
 
           <div className="words-wrap">
             {lastTurn.analysis.words.map((w, idx) => (
@@ -302,6 +481,55 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
               </span>
             ))}
           </div>
+
+          <p className="summary-text">{lastTurn.analysis.spoken_feedback_localized}</p>
+
+          {lastTurn.analysis.better_native_variant && (
+            <div className="upgrade-box">
+              <div className="upgrade-head">
+                <strong>✨ {t.liveBetterVariant}</strong>
+                <button
+                  type="button"
+                  className="btn-inline-listen"
+                  onClick={() => void listenPhrase(lastTurn.analysis.better_native_variant)}
+                >
+                  🔊 {t.listenExample}
+                </button>
+              </div>
+              <p className="upgrade-en">“{lastTurn.analysis.better_native_variant}”</p>
+              {lastTurn.analysis.upgrade_reason_uz && (
+                <p className="upgrade-why">{lastTurn.analysis.upgrade_reason_uz}</p>
+              )}
+            </div>
+          )}
+
+          {lastTurn.analysis.ai_partner_reply && (
+            <div className="partner-reply-box">
+              <strong>💬 {t.livePartnerLabel}</strong>
+              <p className="partner-reply-text">{lastTurn.analysis.ai_partner_reply}</p>
+            </div>
+          )}
+
+          {lastTurn.analysis.next_reply_ideas.length > 0 && (
+            <div className="ideas-box">
+              <strong className="ideas-title">{t.liveNextIdeasTitle}</strong>
+              <div className="ideas-list">
+                {lastTurn.analysis.next_reply_ideas.map((idea, idx) => (
+                  <button
+                    key={`${idea.label_localized}-${idx}`}
+                    type="button"
+                    className="idea-chip"
+                    onClick={() => void listenPhrase(idea.english)}
+                  >
+                    <span className="idea-meta">
+                      {idea.label_localized} · {idea.level} 🔊
+                    </span>
+                    <span className="idea-en">“{idea.english}”</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="sentence-actions">
             <button
@@ -328,6 +556,27 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
             >
               🇺🇸 {t.liveReplayEn}
             </button>
+          </div>
+        </div>
+      )}
+
+      {turnCards.length > 1 && (
+        <div className="result-card">
+          <div className="history-list">
+            {turnCards.slice(0, -1).map((item) => (
+              <div key={item.id} className="history-item">
+                <div className="history-user">
+                  <span>👤 {item.intendedEnglish || item.heardText}</span>
+                  <small>{item.intelligibilityPct}%</small>
+                </div>
+                {item.betterVariant && (
+                  <div className="history-upgrade">✨ {item.betterVariant}</div>
+                )}
+                {item.turnStatus !== 'needs_repair' && item.aiReply && (
+                  <div className="history-ai">💬 {item.aiReply}</div>
+                )}
+              </div>
+            ))}
           </div>
         </div>
       )}

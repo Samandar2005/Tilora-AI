@@ -223,6 +223,9 @@ export async function sendLiveVoiceCoachTurn(params: {
   token: string;
   audioBlob: Blob;
   expectedText?: string;
+  conversationContext?: string;
+  repairTarget?: string;
+  history?: Array<{ role: 'user' | 'ai'; text: string }>;
   activeSpeechSec: number;
   targetAccent: AccentTarget;
   uiLang: UiLang;
@@ -231,6 +234,11 @@ export async function sendLiveVoiceCoachTurn(params: {
   const form = new FormData();
   form.append('audio', params.audioBlob, 'coach.wav');
   if (params.expectedText) form.append('expectedText', params.expectedText);
+  if (params.conversationContext) form.append('conversationContext', params.conversationContext);
+  if (params.repairTarget) form.append('repairTarget', params.repairTarget);
+  if (params.history && params.history.length > 0) {
+    form.append('historyJson', JSON.stringify(params.history.slice(-6)));
+  }
   form.append('activeSpeechSec', String(params.activeSpeechSec));
   form.append('targetAccent', params.targetAccent);
   form.append('uiLang', params.uiLang);

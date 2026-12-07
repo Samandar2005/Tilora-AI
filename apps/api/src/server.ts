@@ -592,10 +592,20 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     let audioBuffer: Buffer | null = null;
     let mimeType = 'audio/wav';
     let expectedText = '';
+    let conversationContext = '';
+    let repairTarget = '';
+    let history: Array<{ role: 'user' | 'ai'; text: string }> = [];
     let activeSpeechSec = 10;
     let targetAccent: AccentTarget = user?.targetAccent ?? 'US';
     let uiLang: UiLang = user?.uiLang ?? claims.uiLang;
     let optInDataset = false;
+
+    const HistoryItemSchema = z.array(
+      z.object({
+        role: z.enum(['user', 'ai']),
+        text: z.string().max(1000),
+      }),
+    );
 
     if (req.isMultipart()) {
       for await (const part of req.parts()) {
@@ -604,6 +614,17 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           mimeType = part.mimetype || 'audio/wav';
         } else if (part.type === 'field') {
           if (part.fieldname === 'expectedText') expectedText = String(part.value);
+          if (part.fieldname === 'conversationContext') {
+            conversationContext = String(part.value).slice(0, 500);
+          }
+          if (part.fieldname === 'repairTarget') repairTarget = String(part.value).slice(0, 300);
+          if (part.fieldname === 'historyJson') {
+            try {
+              history = HistoryItemSchema.parse(JSON.parse(String(part.value))).slice(-6);
+            } catch {
+              history = [];
+            }
+          }
           if (part.fieldname === 'activeSpeechSec') {
             activeSpeechSec = Math.max(1, Math.min(180, Number(part.value) || 10));
           }
@@ -627,6 +648,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           audioBase64: z.string().min(10),
           mimeType: z.string().default('audio/wav'),
           expectedText: z.string().optional().default(''),
+          conversationContext: z.string().max(500).optional().default(''),
+          repairTarget: z.string().max(300).optional().default(''),
+          history: HistoryItemSchema.optional().default([]),
           activeSpeechSec: z.coerce.number().int().min(1).max(180).default(10),
           targetAccent: z.enum(['US', 'UK']).optional(),
           uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
@@ -637,6 +661,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       audioBuffer = Buffer.from(jsonBody.audioBase64, 'base64');
       mimeType = jsonBody.mimeType;
       expectedText = jsonBody.expectedText;
+      conversationContext = jsonBody.conversationContext;
+      repairTarget = jsonBody.repairTarget;
+      history = jsonBody.history.slice(-6);
       activeSpeechSec = jsonBody.activeSpeechSec;
       if (jsonBody.targetAccent) targetAccent = jsonBody.targetAccent;
       if (jsonBody.uiLang) uiLang = jsonBody.uiLang;
@@ -664,6 +691,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         audioBuffer,
         mimeType,
         expectedText: expectedText || undefined,
+        conversationContext: conversationContext || undefined,
+        repairTarget: repairTarget || undefined,
+        history,
         targetAccent,
         uiLang,
         sessionUuid,

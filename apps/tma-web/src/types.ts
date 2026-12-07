@@ -90,14 +90,28 @@ export interface WaitlistResult {
   monetizationTriggerTarget: number;
 }
 
+export type LiveTurnStatus = 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
+
+export interface NextReplyIdea {
+  label_localized: string;
+  english: string;
+  level: string;
+}
+
 export interface LiveVoiceCoachResponse {
   analysis: {
     heard_transcript: string;
     intended_english: string;
+    better_native_variant: string;
+    upgrade_reason_uz: string;
     intelligibility_pct: number;
     accent_influence: string;
     estimated_cefr: 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
     words: WordAssessment[];
+    turn_status: LiveTurnStatus;
+    retry_target: string;
+    ai_partner_reply: string;
+    next_reply_ideas: NextReplyIdea[];
     spoken_feedback_localized: string;
     native_demo_phrase: string;
     followup_question_en: string;

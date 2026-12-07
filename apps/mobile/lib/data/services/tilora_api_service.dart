@@ -23,6 +23,11 @@ class LiveVoiceCoachResult {
     required this.nativeDemoPhrase,
     required this.uzbekAudioBase64,
     required this.englishAudioBase64,
+    this.betterNativeVariant = '',
+    this.upgradeReasonUz = '',
+    this.turnStatus = 'continue_chat',
+    this.retryTarget = '',
+    this.aiPartnerReply = '',
   });
 
   final String heardTranscript;
@@ -32,6 +37,11 @@ class LiveVoiceCoachResult {
   final String nativeDemoPhrase;
   final String uzbekAudioBase64;
   final String englishAudioBase64;
+  final String betterNativeVariant;
+  final String upgradeReasonUz;
+  final String turnStatus;
+  final String retryTarget;
+  final String aiPartnerReply;
 }
 
 /// Cross-platform HTTP client using `package:http` (Android, iOS & Web).
@@ -145,6 +155,8 @@ class TiloraApiService {
     required String accentCode,
     required String uiLangCode,
     required bool optInDataset,
+    String conversationContext = 'daily_life',
+    String repairTarget = '',
   }) async {
     final token = await ensureDevToken(uiLangCode);
     final uri = Uri.parse(
@@ -161,6 +173,8 @@ class TiloraApiService {
             'audioBase64': base64Encode(wavBytes),
             'mimeType': 'audio/wav',
             'expectedText': expectedText,
+            'conversationContext': conversationContext,
+            'repairTarget': repairTarget,
             'activeSpeechSec': 8,
             'targetAccent': accentCode,
             'uiLang': uiLangCode,
@@ -183,6 +197,11 @@ class TiloraApiService {
       nativeDemoPhrase: (analysis['native_demo_phrase'] as String?) ?? '',
       uzbekAudioBase64: (json['uzbekFeedbackAudioBase64'] as String?) ?? '',
       englishAudioBase64: (json['englishDemoAudioBase64'] as String?) ?? '',
+      betterNativeVariant: (analysis['better_native_variant'] as String?) ?? '',
+      upgradeReasonUz: (analysis['upgrade_reason_uz'] as String?) ?? '',
+      turnStatus: (analysis['turn_status'] as String?) ?? 'continue_chat',
+      retryTarget: (analysis['retry_target'] as String?) ?? '',
+      aiPartnerReply: (analysis['ai_partner_reply'] as String?) ?? '',
     );
   }
 }

@@ -16,6 +16,9 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
     expect(UZ_L1_CONFUSION_MATRIX).toHaveLength(12);
     const prompt = buildCalibratedLiveVoiceCoachPrompt({
       expectedText: 'I think this weather is warm.',
+      conversationContext: 'introduction: Tanishish',
+      repairTarget: 'I work as a developer',
+      history: [{ role: 'user', text: 'Hello I work like developer' }],
       targetAccent: 'US',
       uiLang: 'uz_latn',
     });
@@ -23,11 +26,13 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
     expect(prompt).toContain('NO AUTO-CORRECTION');
     expect(prompt).toContain('think->sink');
     expect(prompt).toContain('Northern Uzbek');
-    expect(prompt).toContain('native_demo_phrase');
+    expect(prompt).toContain('better_native_variant');
+    expect(prompt).toContain('fixed_and_continue');
+    expect(prompt).toContain('I work as a developer');
   });
 
   it('saves anonymized opt-in training samples without PII into manifest.jsonl', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'tilora-train-test-'));
+    const dir = mkdtempSync(join(tmpdir(), 'dataset-flywheel-unit-'));
     try {
       const sample = await saveOptInTrainingSample({
         baseDir: dir,
@@ -60,67 +65,114 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
     const app = await buildApp({
       store,
       quotaGuard,
-      runDualVoiceCoachFn: async ({ sessionUuid }) => ({
-        analysis: {
-          heard_transcript: 'I sink zis vezer is vorm.',
-          intended_english: 'I think this weather is warm.',
-          intelligibility_pct: 64,
-          accent_influence: "O'rta",
-          estimated_cefr: 'B1',
-          words: [
-            {
-              word: 'think',
-              score: 45,
-              color: 'red',
-              uz_rule_id: 1,
-              tip_localized: 'Til uchini tishlar orasiga qo‘yib yumshoq havo chiqaring.',
-            },
-          ],
-          spoken_feedback_localized:
-            "Yaxshi urinish! Think so'zida s emas, til uchini tishlar orasiga qo'yib yumshoq havo chiqaring.",
-          native_demo_phrase: 'Think. I think this weather is warm.',
-          followup_question_en: 'Can you try saying that sentence once more?',
-        },
-        uzbekFeedbackAudioBase64: Buffer.from('RIFFuzbekWAV').toString('base64'),
-        uzbekFeedbackMimeType: 'audio/wav',
-        englishDemoAudioBase64: Buffer.from('RIFFenglishWAV').toString('base64'),
-        englishDemoMimeType: 'audio/wav',
-        providers: {
-          analyzer: 'gemini-3.5-flash-lite',
-          feedbackTts: 'gemini-3.8-flash-lite-tts',
-          englishDemoTts: 'kokoro-82m',
-        },
-        sessionUuid: sessionUuid ?? 'anon-coach-1',
-        latencyMs: 920,
-      }),
+      runDualVoiceCoachFn: async ({ sessionUuid, repairTarget, conversationContext }) => {
+        const isFixing = Boolean(repairTarget);
+        return {
+          analysis: {
+            heard_transcript: isFixing
+              ? 'I work as a developer.'
+              : 'Hello my name is Samandar, I work like developer.',
+            intended_english: 'Hello, my name is Samandar and I work as a developer.',
+            better_native_variant: "Hi, I'm Samandar — I work as a software developer.",
+            upgrade_reason_uz:
+              "Kasb haqida gapirganda 'work like' emas, 'work as a ...' tabiiyroq eshitiladi.",
+            intelligibility_pct: isFixing ? 90 : 64,
+            accent_influence: isFixing ? 'Past' : "O'rta",
+            estimated_cefr: 'B1',
+            words: [
+              {
+                word: 'developer',
+                score: isFixing ? 88 : 52,
+                color: isFixing ? 'green' : 'red',
+                uz_rule_id: 11,
+                tip_localized: "Urg'uni de-VE-lo-per bo'g'iniga bering.",
+              },
+            ],
+            turn_status: isFixing ? 'fixed_and_continue' : 'needs_repair',
+            retry_target: isFixing ? '' : 'I work as a developer',
+            ai_partner_reply: isFixing
+              ? 'Nice to meet you, Samandar! What kind of software do you build?'
+              : `Great context (${conversationContext ?? 'daily_life'}). Let us fix one phrase first!`,
+            next_reply_ideas: [
+              {
+                label_localized: 'Oson javob',
+                english: 'I build web and mobile applications.',
+                level: 'B1',
+              },
+              {
+                label_localized: 'Tabiiy C1',
+                english: 'I mostly focus on backend APIs and AI tools.',
+                level: 'C1',
+              },
+            ],
+            spoken_feedback_localized: isFixing
+              ? "Barakalla! Mana endi to'g'ri chiqdi. Suhbatni davom ettiramiz:"
+              : "Yaxshi urinish! 'Work like' emas 'I work as a developer' deb qaytarib ko'ring.",
+            native_demo_phrase: isFixing
+              ? 'Nice to meet you, Samandar! What kind of software do you build?'
+              : 'I work as a developer.',
+            followup_question_en: 'What kind of software do you build?',
+          },
+          uzbekFeedbackAudioBase64: Buffer.from('RIFFuzbekWAV').toString('base64'),
+          uzbekFeedbackMimeType: 'audio/wav',
+          englishDemoAudioBase64: Buffer.from('RIFFenglishWAV').toString('base64'),
+          englishDemoMimeType: 'audio/wav',
+          providers: {
+            analyzer: 'gemini-3.5-flash-lite',
+            feedbackTts: 'gemini-3.8-flash-lite-tts',
+            englishDemoTts: 'kokoro-82m',
+          },
+          sessionUuid: sessionUuid ?? 'anon-coach-1',
+          latencyMs: 920,
+        };
+      },
     });
 
     const auth = await app.inject({
       method: 'POST',
       url: '/api/v1/auth/dev',
-      payload: { uiLang: 'uz_latn', demoUserNumber: 777 },
+      payload: { uiLang: 'uz_latn', demoUserNumber: 7777, isPro: true },
     });
     const { token } = auth.json();
 
-    const res = await app.inject({
+    const turn1 = await app.inject({
       method: 'POST',
       url: '/api/v1/coach/live-voice-turn',
       headers: { authorization: `Bearer ${token}` },
       payload: {
         audioBase64: Buffer.from('RIFFinputWAV').toString('base64'),
         mimeType: 'audio/wav',
-        expectedText: 'I think this weather is warm.',
+        conversationContext: 'introduction: Ozingizni tanishtiring',
         activeSpeechSec: 8,
       },
     });
 
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body.analysis.heard_transcript).toContain('sink');
-    expect(body.uzbekFeedbackAudioBase64).toBeTruthy();
-    expect(body.englishDemoAudioBase64).toBeTruthy();
-    expect(body.providers.feedbackTts).toBe('gemini-3.8-flash-lite-tts');
-    expect(body.providers.englishDemoTts).toBe('kokoro-82m');
+    expect(turn1.statusCode).toBe(200);
+    const body1 = turn1.json();
+    expect(body1.analysis.turn_status).toBe('needs_repair');
+    expect(body1.analysis.retry_target).toBe('I work as a developer');
+    expect(body1.analysis.better_native_variant).toContain('software developer');
+    expect(body1.uzbekFeedbackAudioBase64).toBeTruthy();
+
+    const turn2 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/coach/live-voice-turn',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        audioBase64: Buffer.from('RIFFretryWAV').toString('base64'),
+        mimeType: 'audio/wav',
+        conversationContext: 'introduction: Ozingizni tanishtiring',
+        repairTarget: body1.analysis.retry_target,
+        history: [{ role: 'user', text: body1.analysis.heard_transcript }],
+        activeSpeechSec: 5,
+      },
+    });
+
+    expect(turn2.statusCode).toBe(200);
+    const body2 = turn2.json();
+    expect(body2.analysis.turn_status).toBe('fixed_and_continue');
+    expect(body2.analysis.ai_partner_reply).toContain('Samandar');
+    expect(body2.analysis.next_reply_ideas.length).toBeGreaterThanOrEqual(2);
 
     await app.close();
   });

@@ -53,11 +53,11 @@
 * `apps/api/src/auth/telegramAuth.ts` — Telegram `initData` HMAC-SHA256 + HS256 JWT
 * `apps/api/src/security/piiFilter.ts` — PII tozalovchi va anonim `sessionUuid`
 * `apps/api/src/domain/phonetics.ts` — Top-12 O'zbek L1 fonetik qoidalar (4 tilda) + 15 ta PoC gap
-* `apps/api/src/domain/uzbekAccentCalibration.ts` — 12 juft O'zbek-L1 akustik chalg'ish matritsasi (`UZ_L1_CONFUSION_MATRIX`) va kalibratsiyalangan Live Voice Coach prompt generatori
+* `apps/api/src/domain/uzbekAccentCalibration.ts` — 12 juft O'zbek-L1 akustik chalg'ish matritsasi (`UZ_L1_CONFUSION_MATRIX`), real-hayot suhbat kontekstlari (`daily_life`, `introduction`, `work_it`, `travel_visa`, `dispatch`, `ielts_dtm`) va interaktiv repair-then-continue Live Voice Coach prompt generatori
 * `apps/api/src/domain/scenarios.ts` & `seedScenarios.ts` — 14 ta mahalliylashtirilgan ssenariy
 * `apps/api/src/prompts/tiloraPrompts.ts` — 4 ta System Prompt (Roleplay, DTM/IELTS, Azure Coach, Gemini Native Audio)
 * `apps/api/src/integrations/zeroBudgetRouter.ts`, `smartCostRouter.ts` & `providerCooldown.ts` — Multi-provider LLM fallback, Pro 80/20 Smart Cost Router va 401/403 cooldown himoyasi
-* `apps/api/src/integrations/liveVoiceCoach.ts` — Variant B Real-Time Ikki Ovozli Yordamchi (akustik tahlil + parallel Northern Uzbek tushuntirish TTS va US/UK inglizcha talaffuz namunasi TTS)
+* `apps/api/src/integrations/liveVoiceCoach.ts` — Variant B Real-Time Ikki Ovozli Yordamchi va Suhbatdosh (`better_native_variant`, `turn_status: needs_repair | fixed_and_continue | continue_chat`, `ai_partner_reply`, `next_reply_ideas` + parallel Northern Uzbek TTS va US/UK inglizcha javob/namuna TTS)
 * `apps/api/src/training/datasetCollector.ts` — Rozilik asosidagi (`optInDataset`) PII-tozalangan WAV + `manifest.jsonl` o'quv dataset yig'uvchisi
 * `apps/api/src/audio/ramTranscoder.ts` — WebM/OGG/MP4 -> 16kHz PCM WAV RAM-pipe transkoderi (`0 MB` disk)
 * `apps/api/src/bot/telegramBot.ts` & `runPolling.ts` — `@tiloraAi_bot` webhook va yagona long-polling dvigateli (`index.ts` da dev rejimda avto-ishlaydi)
@@ -102,6 +102,6 @@ cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
 * **[Yakunlandi] 6-Bosqich (Variant B Dual-Voice Live Coach & O'zbek Aksent AI O'qitish):**
   * Backend `POST /api/v1/coach/live-voice-turn` (`liveVoiceCoach.ts` + `uzbekAccentCalibration.ts`): 12 juft O'zbek-L1 akustik chalg'ish matritsasi bilan tahlil qilib, parallel ravishda **Northern Uzbek (`gemini-3.8-flash-lite-tts`) tushuntirish audiosi** va **US/UK inglizcha talaffuz namunasi**ni yaratadi (`store: false`, PII-tozalangan).
   * 4-qatlamli O'zbek Aksent AI o'qitish quvuri: `datasetCollector.ts` (opt-in PII-siz `WAV` + `manifest.jsonl`), `training/fetch_public_datasets.py` (internetdan `changelinglab/speechaccentarchive-pr` `uzbek1..3` + qardosh L1 hamda `mispeech/speechocean762` `apache-2.0` -> 78 ta `16kHz` WAV / 24.05 MB bootstrap qilindi), `training/train_whisper_lora.py`, `training/train_phoneme_gop.py`, `training/export_gemini_sft.ts` (`78` ta umumiy va `60` ta tijorat SFT namunasi eksport qilindi).
-  * `apps/tma-web` (`LiveVoiceCoach.tsx`, hands-free PCM VAD) va `apps/mobile` (`LiveCoachView`, `sendLiveVoiceCoachTurn`) da asosiy birinchi tab sifatida real-vaqt ikki ovozli murabbiy ishga tushirildi.
+  * `apps/tma-web` (`LiveVoiceCoach.tsx`, hands-free PCM VAD) va `apps/mobile` (`LiveCoachView`, `sendLiveVoiceCoachTurn`) da asosiy birinchi tab sifatida real-vaqt ikki ovozli interaktiv murabbiy + suhbatdosh (vaziyat sozlash, `better_native_variant` o'sish tavsiyasi, xatoni tuzatib suhbatni davom ettirish `needs_repair -> fixed_and_continue` oqimi va `next_reply_ideas`) ishga tushirildi.
   * Tekshiruvlar: API `25/25`, TMA `2/2`, Python training `4/4`, Flutter `4/4` (`flutter analyze` 0 xato), `stress:50` `50/50` (`0 MB` disk), `py_compile` muvaffaqiyatli.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

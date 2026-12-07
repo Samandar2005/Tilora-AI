@@ -21,6 +21,20 @@ export interface TranslationPack {
   liveReplayEn: string;
   liveFreeSpeechOpt: string;
   liveOptInDataset: string;
+  liveCustomContextPlaceholder: string;
+  liveBetterVariant: string;
+  liveRepairTitle: string;
+  liveSkipRepair: string;
+  liveFixedBanner: string;
+  livePartnerLabel: string;
+  liveNextIdeasTitle: string;
+  liveResetChat: string;
+  ctxDaily: string;
+  ctxIntro: string;
+  ctxWorkIt: string;
+  ctxTravel: string;
+  ctxDispatch: string;
+  ctxExam: string;
   quotaTestsLeft: string;
   quotaVoiceLeft: string;
   proBadge: string;
@@ -103,8 +117,22 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     liveHeardLabel: 'Eshitilgan nutq:',
     liveReplayUz: 'O‘zbekcha izohni qayta eshitish',
     liveReplayEn: 'To‘g‘ri inglizcha talaffuzni eshitish',
-    liveFreeSpeechOpt: 'Erkin gapirish (matnsiz)',
+    liveFreeSpeechOpt: 'Erkin suhbat (AI bilan muloqot)',
     liveOptInDataset: 'O‘zbek aksentini o‘qitish uchun anonim ovoz hissasiga roziman',
+    liveCustomContextPlaceholder: 'Vaziyatni yozing (masalan: o‘zimni tanishtirish, kafe, do‘stlar bilan...)',
+    liveBetterVariant: 'Yaxshiroq tabiiy variant (O‘sish):',
+    liveRepairTitle: 'Xatoni tuzatib qayta ayting (so‘ng suhbat davom etadi):',
+    liveSkipRepair: 'O‘tkazib yuborish →',
+    liveFixedBanner: '✓ To‘g‘rilandi! Suhbat davom etdi',
+    livePartnerLabel: 'AI Suhbatdosh:',
+    liveNextIdeasTitle: 'Suhbatni davom ettirish g‘oyalari (eshtib takrorlang):',
+    liveResetChat: 'Yangi suhbat',
+    ctxDaily: 'Kundalik hayot',
+    ctxIntro: 'Tanishish',
+    ctxWorkIt: 'Ish & IT',
+    ctxTravel: 'Sayohat / Viza',
+    ctxDispatch: 'US Dispatch',
+    ctxExam: 'IELTS / DTM',
     quotaTestsLeft: 'Test:',
     quotaVoiceLeft: 'Suhbat:',
     proBadge: 'PRO',
@@ -178,8 +206,22 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     liveHeardLabel: 'Эшитилган нутқ:',
     liveReplayUz: 'Ўзбекча изоҳни эшитиш',
     liveReplayEn: 'Инглизча намунани эшитиш',
-    liveFreeSpeechOpt: 'Эркин гапириш (матнсиз)',
+    liveFreeSpeechOpt: 'Эркин суҳбат (AI билан мулоқот)',
     liveOptInDataset: 'Ўзбек акцентини ўқитиш учун аноним овоз ҳиссасига розиман',
+    liveCustomContextPlaceholder: 'Вазиятни ёзинг (масалан: ўзимни таништириш, дўстлар билан...)',
+    liveBetterVariant: 'Яхшироқ табиий вариант (Ўсиш):',
+    liveRepairTitle: 'Хатони тузатиб қайта айтинг (сўнг суҳбат давом этади):',
+    liveSkipRepair: 'Ўтказиб юбориш →',
+    liveFixedBanner: '✓ Тўғриланди! Суҳбат давом этди',
+    livePartnerLabel: 'AI Суҳбатдош:',
+    liveNextIdeasTitle: 'Суҳбатни давом эттириш ғоялари:',
+    liveResetChat: 'Янги суҳбат',
+    ctxDaily: 'Кундалик ҳаёт',
+    ctxIntro: 'Танишиш',
+    ctxWorkIt: 'Иш & IT',
+    ctxTravel: 'Саёҳат / Виза',
+    ctxDispatch: 'US Dispatch',
+    ctxExam: 'IELTS / ДТМ',
     quotaTestsLeft: 'Тест:',
     quotaVoiceLeft: 'Суҳбат:',
     proBadge: 'PRO',
@@ -253,8 +295,22 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     liveHeardLabel: 'Распознано:',
     liveReplayUz: 'Повторить разбор',
     liveReplayEn: 'Повторить образец',
-    liveFreeSpeechOpt: 'Свободная речь (без текста)',
+    liveFreeSpeechOpt: 'Свободный диалог с AI-собеседником',
     liveOptInDataset: 'Разрешаю анонимное использование записи для обучения узбекского акцента',
+    liveCustomContextPlaceholder: 'Свой сценарий (например: знакомство, кафе, повседневный диалог...)',
+    liveBetterVariant: 'Более естественный вариант (Рост):',
+    liveRepairTitle: 'Исправьте и повторите (затем продолжим диалог):',
+    liveSkipRepair: 'Пропустить →',
+    liveFixedBanner: '✓ Исправлено! Диалог продолжен',
+    livePartnerLabel: 'AI Собеседник:',
+    liveNextIdeasTitle: 'Идеи, как продолжить ответ:',
+    liveResetChat: 'Новый диалог',
+    ctxDaily: 'Повседневная жизнь',
+    ctxIntro: 'Знакомство',
+    ctxWorkIt: 'Работа / IT',
+    ctxTravel: 'Путешествия / Виза',
+    ctxDispatch: 'US Dispatch',
+    ctxExam: 'IELTS / ДТМ',
     quotaTestsLeft: 'Тест:',
     quotaVoiceLeft: 'Речь:',
     proBadge: 'PRO',
@@ -328,8 +384,22 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     liveHeardLabel: 'Heard verbatim:',
     liveReplayUz: 'Replay Coaching',
     liveReplayEn: 'Replay Native Demo',
-    liveFreeSpeechOpt: 'Free Speech (no script)',
+    liveFreeSpeechOpt: 'Interactive Free Conversation',
     liveOptInDataset: 'Allow anonymous audio contribution to train Uzbek-accent AI',
+    liveCustomContextPlaceholder: 'Custom topic (e.g. introducing myself, casual chat at cafe...)',
+    liveBetterVariant: 'More Natural Upgrade (Level Up):',
+    liveRepairTitle: 'Fix & repeat this phrase (then chat continues):',
+    liveSkipRepair: 'Skip retry →',
+    liveFixedBanner: '✓ Fixed! Conversation continued',
+    livePartnerLabel: 'AI Conversation Partner:',
+    liveNextIdeasTitle: 'Ideas to continue speaking:',
+    liveResetChat: 'New Chat',
+    ctxDaily: 'Daily Life',
+    ctxIntro: 'Introduce Yourself',
+    ctxWorkIt: 'Work & IT',
+    ctxTravel: 'Travel / Visa',
+    ctxDispatch: 'US Dispatch',
+    ctxExam: 'IELTS / DTM',
     quotaTestsLeft: 'Test:',
     quotaVoiceLeft: 'Voice:',
     proBadge: 'PRO',

@@ -106,6 +106,30 @@ class LiveCoachView extends StatelessWidget {
                   Text('Heard: "${res.heardTranscript}"'),
                   const SizedBox(height: 6),
                   Text(res.spokenFeedbackUz),
+                  if (res.betterNativeVariant.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '✨ Better: ${res.betterNativeVariant}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: TiloraTheme.emeraldTeal,
+                      ),
+                    ),
+                  ],
+                  if (res.retryTarget.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '🎯 Repeat: ${res.retryTarget}',
+                      style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF9E6200)),
+                    ),
+                  ],
+                  if (res.aiPartnerReply.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '💬 Partner: ${res.aiPartnerReply}',
+                      style: const TextStyle(fontWeight: FontWeight.w600, color: TiloraTheme.deepIndigo),
+                    ),
+                  ],
                   const SizedBox(height: 6),
                   Text(
                     'Native (${viewModel.targetAccent.code}): ${res.nativeDemoPhrase}',

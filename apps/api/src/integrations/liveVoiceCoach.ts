@@ -3,7 +3,10 @@ import { z } from 'zod';
 import { detectAudioContainer } from '../audio/ramTranscoder.js';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { getRuleById, type AccentTarget, type UiLang } from '../domain/phonetics.js';
-import { buildCalibratedLiveVoiceCoachPrompt } from '../domain/uzbekAccentCalibration.js';
+import {
+  buildCalibratedLiveVoiceCoachPrompt,
+  type LiveCoachTurnMessage,
+} from '../domain/uzbekAccentCalibration.js';
 import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
 import { scoreToColor } from './accentAnalyzer.js';
 import { synthesizeWithFallback } from './ttsRouter.js';
@@ -19,6 +22,8 @@ const UzRuleIdSchema = z.preprocess((val) => {
 export const LiveVoiceAnalysisSchema = z.object({
   heard_transcript: z.string(),
   intended_english: z.string(),
+  better_native_variant: z.string().optional().default(''),
+  upgrade_reason_uz: z.string().optional().default(''),
   intelligibility_pct: z.number().min(0).max(100),
   accent_influence: z.string(),
   estimated_cefr: z.enum(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']).catch('B1'),
@@ -31,6 +36,22 @@ export const LiveVoiceAnalysisSchema = z.object({
       tip_localized: z.string().optional().default(''),
     }),
   ),
+  turn_status: z
+    .enum(['needs_repair', 'fixed_and_continue', 'continue_chat'])
+    .optional()
+    .default('continue_chat'),
+  retry_target: z.string().optional().default(''),
+  ai_partner_reply: z.string().optional().default(''),
+  next_reply_ideas: z
+    .array(
+      z.object({
+        label_localized: z.string(),
+        english: z.string(),
+        level: z.string().optional().default('B1'),
+      }),
+    )
+    .optional()
+    .default([]),
   spoken_feedback_localized: z.string(),
   native_demo_phrase: z.string(),
   followup_question_en: z.string().optional().default(''),
@@ -58,6 +79,8 @@ const LIVE_COACH_SCHEMA = {
   properties: {
     heard_transcript: { type: 'string' },
     intended_english: { type: 'string' },
+    better_native_variant: { type: 'string' },
+    upgrade_reason_uz: { type: 'string' },
     intelligibility_pct: { type: 'number' },
     accent_influence: { type: 'string', enum: ['Past', "O'rta", 'Kuchli'] },
     estimated_cefr: { type: 'string', enum: ['A2', 'B1', 'B2', 'C1'] },
@@ -75,6 +98,24 @@ const LIVE_COACH_SCHEMA = {
         required: ['word', 'score', 'color', 'uz_rule_id', 'tip_localized'],
       },
     },
+    turn_status: {
+      type: 'string',
+      enum: ['needs_repair', 'fixed_and_continue', 'continue_chat'],
+    },
+    retry_target: { type: 'string' },
+    ai_partner_reply: { type: 'string' },
+    next_reply_ideas: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          label_localized: { type: 'string' },
+          english: { type: 'string' },
+          level: { type: 'string' },
+        },
+        required: ['label_localized', 'english', 'level'],
+      },
+    },
     spoken_feedback_localized: { type: 'string' },
     native_demo_phrase: { type: 'string' },
     followup_question_en: { type: 'string' },
@@ -82,10 +123,16 @@ const LIVE_COACH_SCHEMA = {
   required: [
     'heard_transcript',
     'intended_english',
+    'better_native_variant',
+    'upgrade_reason_uz',
     'intelligibility_pct',
     'accent_influence',
     'estimated_cefr',
     'words',
+    'turn_status',
+    'retry_target',
+    'ai_partner_reply',
+    'next_reply_ideas',
     'spoken_feedback_localized',
     'native_demo_phrase',
   ],
@@ -177,6 +224,9 @@ export async function runDualVoiceCoachTurn(params: {
   audioBuffer: Buffer;
   mimeType: string;
   expectedText?: string;
+  conversationContext?: string;
+  repairTarget?: string;
+  history?: LiveCoachTurnMessage[];
   targetAccent: AccentTarget;
   uiLang: UiLang;
   sessionUuid?: string;
@@ -193,9 +243,22 @@ export async function runDualVoiceCoachTurn(params: {
   const sanitizedExpected = params.expectedText
     ? sanitizeTextForFreeAi(params.expectedText, sessionUuid).sanitizedText
     : undefined;
+  const sanitizedContext = params.conversationContext
+    ? sanitizeTextForFreeAi(params.conversationContext, sessionUuid).sanitizedText
+    : undefined;
+  const sanitizedRepair = params.repairTarget
+    ? sanitizeTextForFreeAi(params.repairTarget, sessionUuid).sanitizedText
+    : undefined;
+  const sanitizedHistory = (params.history ?? []).slice(-6).map((item) => ({
+    role: item.role,
+    text: sanitizeTextForFreeAi(item.text, sessionUuid).sanitizedText,
+  }));
 
   const promptText = buildCalibratedLiveVoiceCoachPrompt({
     expectedText: sanitizedExpected,
+    conversationContext: sanitizedContext,
+    repairTarget: sanitizedRepair,
+    history: sanitizedHistory,
     targetAccent: params.targetAccent,
     uiLang: params.uiLang,
   });
@@ -248,20 +311,29 @@ export async function runDualVoiceCoachTurn(params: {
 
   const analysis: LiveVoiceAnalysis = {
     ...parsed,
+    better_native_variant: parsed.better_native_variant || parsed.intended_english,
+    ai_partner_reply:
+      parsed.ai_partner_reply || parsed.followup_question_en || parsed.native_demo_phrase,
+    retry_target: parsed.turn_status === 'needs_repair' ? parsed.retry_target : '',
     words: normalizedWords,
   };
 
   const feedbackTtsFn = params.synthesizeFeedbackFn ?? synthesizeLocalizedCoachVoice;
   const englishTtsFn = params.synthesizeEnglishFn ?? synthesizeWithFallback;
 
-  // Run Uzbek explanation TTS and native US/UK demo TTS in parallel to minimize latency
+  const englishSpeechText =
+    analysis.turn_status === 'needs_repair'
+      ? analysis.native_demo_phrase || analysis.retry_target || analysis.intended_english
+      : analysis.ai_partner_reply || analysis.native_demo_phrase || analysis.intended_english;
+
+  // Run Uzbek explanation TTS and English demo/partner TTS in parallel to minimize latency
   const [uzFeedbackAudio, enDemoAudio] = await Promise.all([
     feedbackTtsFn({
       text: analysis.spoken_feedback_localized,
       uiLang: params.uiLang,
     }),
     englishTtsFn({
-      text: analysis.native_demo_phrase || analysis.intended_english,
+      text: englishSpeechText,
       targetAccent: params.targetAccent,
     }),
   ]);
