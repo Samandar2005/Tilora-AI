@@ -151,7 +151,7 @@ Output ONLY valid JSON:
     try {
       const llmRes = await genFn(prompt, 'uz_feedback', {
         jsonMode: true,
-        timeoutMs: 8_000,
+        timeoutMs: 12_000,
         sessionUuid,
       });
       aiData = parseJsonClean(llmRes.data) as typeof aiData;

@@ -301,4 +301,68 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
     expect(parsed.heard_transcript).toBe('I am using React');
     expect(parsed.words).toHaveLength(2);
   });
+
+  it('falls back seamlessly via STT + ZeroBudgetRouter when primary Gemini audio is skipped or cooling down', async () => {
+    const prevKey = process.env.GEMINI_API_KEY_DEV;
+    const prevGeneric = process.env.GEMINI_API_KEY;
+    const { env } = await import('../src/config/env.js');
+    const savedDev = env.GEMINI_API_KEY_DEV;
+    const savedGen = env.GEMINI_API_KEY;
+    env.GEMINI_API_KEY_DEV = '';
+    env.GEMINI_API_KEY = '';
+
+    try {
+      const res = await runDualVoiceCoachTurn({
+        audioBuffer: Buffer.from('RIFFfallbackWAV'),
+        mimeType: 'audio/wav',
+        targetAccent: 'US',
+        uiLang: 'uz_latn',
+        skipTts: true,
+        transcribeFallbackFn: async () => ({
+          provider: 'groq-whisper',
+          transcript: 'I work on mobile development every morning.',
+          latencyMs: 120,
+          sessionUuid: 'anon-stt',
+        }),
+        llmFallbackFn: async () => ({
+          provider: 'groq-llama-3.3',
+          data: JSON.stringify({
+            heard_transcript: 'I work on mobile development every morning.',
+            intended_english: 'I work on mobile development every morning.',
+            better_native_variant: 'I focus on mobile engineering every morning.',
+            upgrade_reason_uz: 'Yanada tabiiy texnik ibora.',
+            alternative_variants: [
+              { style: 'Tabiiy', english: 'Every morning I spend time building mobile apps.' },
+            ],
+            pinpoint_fixes: [],
+            intelligibility_pct: 89,
+            accent_influence: 'Past',
+            estimated_cefr: 'B2',
+            words: [{ word: 'mobile', score: 86, color: 'green', uz_rule_id: 11, tip_localized: '' }],
+            turn_status: 'continue_chat',
+            retry_target: '',
+            ai_partner_reply: 'Nice! What part of mobile development do you enjoy most?',
+            next_reply_ideas: [
+              { label_localized: 'Javob', english: 'I love building fast user interfaces.', level: 'B2' },
+            ],
+            spoken_feedback_localized: 'Talaffuz aniq, iborani yangi variant bilan boyiting.',
+            native_demo_phrase: 'What part of mobile development do you enjoy most?',
+            followup_question_en: 'What part of mobile development do you enjoy most?',
+          }),
+          sessionUuid: 'anon-llm',
+          latencyMs: 190,
+          attempts: [],
+        }),
+      });
+
+      expect(res.providers.analyzer).toBe('groq-whisper+groq-llama-3.3');
+      expect(res.analysis.heard_transcript).toContain('mobile development');
+      expect(res.analysis.ai_partner_reply).toContain('mobile development');
+    } finally {
+      env.GEMINI_API_KEY_DEV = savedDev;
+      env.GEMINI_API_KEY = savedGen;
+      if (prevKey !== undefined) process.env.GEMINI_API_KEY_DEV = prevKey;
+      if (prevGeneric !== undefined) process.env.GEMINI_API_KEY = prevGeneric;
+    }
+  });
 });

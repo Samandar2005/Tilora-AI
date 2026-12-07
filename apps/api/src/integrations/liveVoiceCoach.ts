@@ -12,12 +12,15 @@ import {
 import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
 import { isAzureF0Configured } from './azureF0.js';
 import { scoreToColor } from './accentAnalyzer.js';
+import { audioProviderCooldown } from './providerCooldown.js';
+import { transcribeWithFallback } from './sttRouter.js';
 import {
   resolveKokoroServiceUrl,
   synthesizeGeminiTtsAudio,
   synthesizeLocalizedViaKokoro,
   synthesizeWithFallback,
 } from './ttsRouter.js';
+import { generateWithFallback, isFallbackEligibleError } from './zeroBudgetRouter.js';
 
 const UzRuleIdSchema = z.preprocess((val) => {
   if (val === null || val === undefined || val === '' || val === 0 || val === '0' || val === 'correct') {
@@ -201,6 +204,8 @@ export async function runDualVoiceCoachTurn(params: {
     audioBuffer: Buffer;
     normalizedMime: string;
   }) => Promise<LiveVoiceAnalysis>;
+  transcribeFallbackFn?: typeof transcribeWithFallback;
+  llmFallbackFn?: typeof generateWithFallback;
   synthesizeFeedbackFn?: typeof synthesizeLocalizedCoachVoice;
   synthesizeEnglishFn?: typeof synthesizeWithFallback;
 }): Promise<DualVoiceTurnResult> {
@@ -253,6 +258,29 @@ export async function runDualVoiceCoachTurn(params: {
   ) as 'audio/wav' | 'audio/mp3' | 'audio/webm' | 'audio/ogg' | 'audio/mp4';
 
   let parsed: LiveVoiceAnalysis;
+  let analyzerProvider: string = env.GEMINI_FLASH_MODEL;
+  const runSttLlmFallback = async (): Promise<{ analysis: LiveVoiceAnalysis; provider: string }> => {
+    const sttFn = params.transcribeFallbackFn ?? transcribeWithFallback;
+    const llmFn = params.llmFallbackFn ?? generateWithFallback;
+    const stt = await sttFn({
+      audioBuffer: params.audioBuffer,
+      mimeType: normalizedMime,
+      timeoutMs: 12_000,
+      sessionUuid,
+    });
+    const cleanTranscript = sanitizeTextForFreeAi(stt.transcript, sessionUuid).sanitizedText;
+    const fallbackPrompt = `${promptText}\n\nVERBATIM SPOKEN ENGLISH TRANSCRIPT: "${cleanTranscript || 'Hello'}"\nAnalyze this exact transcript strictly according to all rules above (NO empty flattery, exact pinpoint_fixes & alternative_variants) and return ONLY the valid compact JSON object.`;
+    const llm = await llmFn(fallbackPrompt, 'en_roleplay', {
+      jsonMode: true,
+      sessionUuid,
+      timeoutMs: 12_000,
+    });
+    return {
+      analysis: LiveVoiceAnalysisSchema.parse(parseJsonClean(llm.data)),
+      provider: `${stt.provider}+${llm.provider}`,
+    };
+  };
+
   if (params.analyzeAudioFn) {
     parsed = LiveVoiceAnalysisSchema.parse(
       await params.analyzeAudioFn({
@@ -263,79 +291,105 @@ export async function runDualVoiceCoachTurn(params: {
     );
   } else {
     const { key } = getActiveGeminiKey(env);
-    if (!key) {
-      throw new Error('Active Gemini API key is missing');
+    const geminiKeyCooldown = `analyzer:${env.GEMINI_FLASH_MODEL}`;
+    const canTryGemini = Boolean(key) && !audioProviderCooldown.isCoolingDown(geminiKeyCooldown);
+
+    let geminiParsed: LiveVoiceAnalysis | null = null;
+    if (canTryGemini) {
+      const ai = new GoogleGenAI({
+        apiKey: key,
+        httpOptions: {
+          apiVersion: 'v1beta',
+          // Gemini API strictly enforces X-Server-Timeout >= 10s (HTTP 400 below 10s).
+          timeout: 12_000,
+          retryOptions: { attempts: 1 },
+        },
+      });
+
+      const invokeGemini = async (useGenerateContentFallback: boolean): Promise<string> => {
+        if (useGenerateContentFallback) {
+          const gen = await ai.models.generateContent({
+            model: env.GEMINI_FLASH_MODEL,
+            contents: [
+              { text: promptText },
+              {
+                inlineData: {
+                  data: params.audioBuffer.toString('base64'),
+                  mimeType: normalizedMime,
+                },
+              },
+            ],
+            config: {
+              temperature: 0.1,
+              maxOutputTokens: 2048,
+              responseMimeType: 'application/json',
+            },
+          });
+          return gen.text ?? '';
+        }
+
+        const interaction = await ai.interactions.create(
+          {
+            model: env.GEMINI_FLASH_MODEL,
+            store: false,
+            input: [
+              { type: 'text', text: promptText },
+              {
+                type: 'audio',
+                data: params.audioBuffer.toString('base64'),
+                mime_type: normalizedMime,
+              },
+            ],
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+            },
+            generation_config: {
+              temperature: 0.2,
+              max_output_tokens: 2048,
+            },
+          },
+          { maxRetries: 0 },
+        );
+        return interaction.output_text ?? '';
+      };
+
+      try {
+        const rawText = await invokeGemini(false);
+        if (!rawText) {
+          throw new Error('Live Voice Coach analyzer returned empty output');
+        }
+        geminiParsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(rawText));
+      } catch (primaryErr) {
+        const { eligible, code } = isFallbackEligibleError(primaryErr);
+        if (eligible) {
+          audioProviderCooldown.markCooldown(
+            geminiKeyCooldown,
+            code === 401 || code === 403 ? 5 * 60_000 : 45_000,
+            `HTTP ${code}`,
+          );
+        } else {
+          try {
+            const fallbackRaw = await invokeGemini(true);
+            if (fallbackRaw) {
+              geminiParsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(fallbackRaw));
+            }
+          } catch (secondaryErr) {
+            const sec = isFallbackEligibleError(secondaryErr);
+            if (sec.eligible) {
+              audioProviderCooldown.markCooldown(geminiKeyCooldown, 45_000, `HTTP ${sec.code}`);
+            }
+          }
+        }
+      }
     }
 
-    const ai = new GoogleGenAI({
-      apiKey: key,
-      httpOptions: {
-        apiVersion: 'v1beta',
-        timeout: 8_000,
-        retryOptions: { attempts: 1 },
-      },
-    });
-
-    const invokeGemini = async (useGenerateContentFallback: boolean): Promise<string> => {
-      if (useGenerateContentFallback) {
-        const gen = await ai.models.generateContent({
-          model: env.GEMINI_FLASH_MODEL,
-          contents: [
-            { text: promptText },
-            {
-              inlineData: {
-                data: params.audioBuffer.toString('base64'),
-                mimeType: normalizedMime,
-              },
-            },
-          ],
-          config: {
-            temperature: 0.1,
-            maxOutputTokens: 2048,
-            responseMimeType: 'application/json',
-          },
-        });
-        return gen.text ?? '';
-      }
-
-      const interaction = await ai.interactions.create(
-        {
-          model: env.GEMINI_FLASH_MODEL,
-          store: false,
-          input: [
-            { type: 'text', text: promptText },
-            {
-              type: 'audio',
-              data: params.audioBuffer.toString('base64'),
-              mime_type: normalizedMime,
-            },
-          ],
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-          },
-          generation_config: {
-            temperature: 0.2,
-            max_output_tokens: 2048,
-          },
-        },
-        { maxRetries: 0 },
-      );
-      return interaction.output_text ?? '';
-    };
-
-    try {
-      const rawText = await invokeGemini(false);
-      if (!rawText) {
-        throw new Error('Live Voice Coach analyzer returned empty output');
-      }
-      parsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(rawText));
-    } catch {
-      const fallbackRaw = await invokeGemini(true);
-      if (!fallbackRaw) {
-        throw new Error('Live Voice Coach analyzer returned empty fallback output');
-      }
-      parsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(fallbackRaw));
+    if (geminiParsed) {
+      parsed = geminiParsed;
+    } else {
+      const crossProvider = await runSttLlmFallback();
+      parsed = crossProvider.analysis;
+      analyzerProvider = crossProvider.provider;
     }
   }
   const normalizedWords = parsed.words.map((w) => {
@@ -406,7 +460,7 @@ export async function runDualVoiceCoachTurn(params: {
       englishDemoAudioBase64: '',
       englishDemoMimeType: 'audio/wav',
       providers: {
-        analyzer: env.GEMINI_FLASH_MODEL,
+        analyzer: analyzerProvider,
         feedbackTts: 'deferred',
         englishDemoTts: 'browser-tts',
       },
@@ -432,7 +486,7 @@ export async function runDualVoiceCoachTurn(params: {
     englishDemoAudioBase64: enDemoAudio.audioBuffer.toString('base64'),
     englishDemoMimeType: enDemoAudio.mimeType,
     providers: {
-      analyzer: env.GEMINI_FLASH_MODEL,
+      analyzer: analyzerProvider,
       feedbackTts: uzFeedbackAudio.provider,
       englishDemoTts: enDemoAudio.provider,
     },

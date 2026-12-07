@@ -130,7 +130,7 @@ Return ONLY valid JSON:
   try {
     const res = await genFn(prompt, 'uz_feedback', {
       jsonMode: true,
-      timeoutMs: 8_000,
+      timeoutMs: 12_000,
     });
     const parsed = parseJsonClean(res.data) as { words?: Array<Partial<GeneratedVocabCandidate>> };
     for (const item of parsed.words ?? []) {
@@ -314,7 +314,7 @@ Return ONLY valid JSON:
   try {
     const res = await genFn(prompt, 'uz_feedback', {
       jsonMode: true,
-      timeoutMs: 9_000,
+      timeoutMs: 12_000,
     });
     const parsed = parseJsonClean(res.data) as {
       sentences?: Array<{ english?: string; localized?: string }>;

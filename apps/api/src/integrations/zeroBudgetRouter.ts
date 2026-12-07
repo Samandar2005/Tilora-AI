@@ -114,7 +114,10 @@ async function callGeminiFlash(ctx: Parameters<ProviderCallFn>[0]): Promise<stri
 
   const ai = new GoogleGenAI({
     apiKey: key,
-    httpOptions: { apiVersion: 'v1beta', timeout: ctx.timeoutMs },
+    httpOptions: {
+      apiVersion: 'v1beta',
+      timeout: Math.max(10_000, ctx.timeoutMs),
+    },
   });
 
   const interaction = await ai.interactions.create({

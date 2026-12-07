@@ -158,7 +158,7 @@ async function transcribeWithGemini(
 
   const ai = new GoogleGenAI({
     apiKey: key,
-    httpOptions: { apiVersion: 'v1beta', timeout: timeoutMs },
+    httpOptions: { apiVersion: 'v1beta', timeout: Math.max(10_000, timeoutMs) },
   });
 
   const container = detectAudioContainer(audioBuffer, mimeType);

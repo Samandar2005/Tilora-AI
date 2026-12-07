@@ -190,7 +190,7 @@ export async function synthesizeGeminiTtsAudio(params: {
     apiKey: key,
     httpOptions: {
       apiVersion: 'v1beta',
-      timeout: params.timeoutMs ?? 12_000,
+      timeout: Math.max(10_000, params.timeoutMs ?? 12_000),
       retryOptions: { attempts: 1 },
     },
   });
