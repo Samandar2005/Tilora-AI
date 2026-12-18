@@ -469,11 +469,16 @@ export async function synthesizeUzbekCoachSpeech(params: {
   );
 }
 
-export async function synthesizeSpeechBlob(params: {
+export async function synthesizeSpeechWithMeta(params: {
   token: string;
   text: string;
   targetAccent: AccentTarget;
-}): Promise<Blob> {
+  speed?: number;
+}): Promise<{ blob: Blob; speedApplied: boolean }> {
+  const safeSpeed =
+    typeof params.speed === 'number' && Number.isFinite(params.speed)
+      ? Math.max(0.6, Math.min(1.6, params.speed))
+      : 1.0;
   const res = await fetch(`${API_BASE}/api/v1/tts/speak`, {
     method: 'POST',
     headers: {
@@ -483,13 +488,25 @@ export async function synthesizeSpeechBlob(params: {
     body: JSON.stringify({
       text: params.text,
       targetAccent: params.targetAccent,
+      speed: safeSpeed,
       cacheStatic: true,
     }),
   });
   if (!res.ok) {
     throw new ApiError(res.status, 'TTS_ERROR', 'Audio yaratib bo‘lmadi');
   }
-  return res.blob();
+  const speedApplied = res.headers.get('X-TTS-Speed-Applied') !== 'false';
+  return { blob: await res.blob(), speedApplied };
+}
+
+export async function synthesizeSpeechBlob(params: {
+  token: string;
+  text: string;
+  targetAccent: AccentTarget;
+  speed?: number;
+}): Promise<Blob> {
+  const { blob } = await synthesizeSpeechWithMeta(params);
+  return blob;
 }
 
 export async function joinProWaitlist(params: {

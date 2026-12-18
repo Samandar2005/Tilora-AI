@@ -1394,6 +1394,71 @@ button:disabled {
   cursor: pointer;
 }
 
+.inline-listen-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.btn-slow-pill {
+  white-space: nowrap;
+}
+
+.voice-compare-bar {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #F3F8FC 0%, #EEF9F7 100%);
+  border: 1px solid #D3E6EE;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.voice-compare-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--indigo);
+}
+
+.voice-compare-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.btn-compare {
+  border: 1px solid #CBDCE8;
+  background: var(--white);
+  color: var(--indigo);
+  border-radius: 99px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-compare:hover:not(:disabled) {
+  border-color: var(--teal);
+  background: #F6FBFD;
+}
+
+.btn-compare-my {
+  background: #EEF3FA;
+  border-color: #B9CAE2;
+  color: var(--indigo-deep);
+}
+
+.btn-compare.is-playing {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: var(--white);
+  transform: scale(0.98);
+}
+
 .upgrade-en {
   margin: 6px 0 4px;
   font-size: 15px;

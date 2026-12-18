@@ -1,11 +1,15 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TRANSLATIONS } from '../i18n/translations.ts';
 import {
   analyzeAccentAudio,
   ApiError,
   triggerHaptic,
 } from '../lib/apiClient.ts';
-import { playServerTtsOrBrowserFallback } from '../lib/speechFallback.ts';
+import {
+  playAudioUrl,
+  playServerTtsOrBrowserFallback,
+  stopActiveAudioPlayback,
+} from '../lib/speechFallback.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import type {
   AccentAnalysisResult,
@@ -41,9 +45,30 @@ export function AccentXRay(props: AccentXRayProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<AccentAnalysisResult | null>(null);
   const [selectedWord, setSelectedWord] = useState<WordAssessment | null>(null);
-  const [playingNative, setPlayingNative] = useState(false);
+  const [playingMode, setPlayingMode] = useState<'my' | 'native_1x' | 'native_slow' | null>(null);
+  const [userAudioUrl, setUserAudioUrl] = useState<string | null>(null);
 
   const micRef = useRef<ActiveMicSession | null>(null);
+  const userAudioUrlRef = useRef<string | null>(null);
+
+  const replaceUserAudioUrl = (nextUrl: string | null) => {
+    if (userAudioUrlRef.current && userAudioUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(userAudioUrlRef.current);
+    }
+    userAudioUrlRef.current = nextUrl;
+    setUserAudioUrl(nextUrl);
+  };
+
+  useEffect(() => {
+    return () => {
+      stopActiveAudioPlayback();
+      void micRef.current?.stop();
+      if (userAudioUrlRef.current) {
+        URL.revokeObjectURL(userAudioUrlRef.current);
+        userAudioUrlRef.current = null;
+      }
+    };
+  }, []);
   const sentences = props.sentences.length > 0
     ? props.sentences
     : [
@@ -56,22 +81,53 @@ export function AccentXRay(props: AccentXRayProps) {
       ];
   const currentSentence = sentences[sentenceIdx % sentences.length];
 
-  const handlePlayNative = async () => {
+  const handlePlayNative = async (speed: 1.0 | 0.75 = 1.0) => {
+    const mode = speed < 1 ? 'native_slow' : 'native_1x';
     try {
-      setPlayingNative(true);
+      setPlayingMode(mode);
       setErrorMsg(null);
       await playServerTtsOrBrowserFallback({
         token: props.token,
         text: currentSentence.text,
         targetAccent: props.targetAccent,
+        speed,
       });
     } finally {
-      setPlayingNative(false);
+      setPlayingMode((curr) => (curr === mode ? null : curr));
+    }
+  };
+
+  const handlePlayWord = async (word: string, speed: 1.0 | 0.75) => {
+    const mode = speed < 1 ? 'native_slow' : 'native_1x';
+    try {
+      setPlayingMode(mode);
+      setErrorMsg(null);
+      await playServerTtsOrBrowserFallback({
+        token: props.token,
+        text: word,
+        targetAccent: props.targetAccent,
+        speed,
+      });
+    } finally {
+      setPlayingMode((curr) => (curr === mode ? null : curr));
+    }
+  };
+
+  const handlePlayMyVoice = async () => {
+    if (!userAudioUrl) return;
+    try {
+      setPlayingMode('my');
+      setErrorMsg(null);
+      await playAudioUrl(userAudioUrl);
+    } finally {
+      setPlayingMode((curr) => (curr === 'my' ? null : curr));
     }
   };
 
   const handleStartRecord = async () => {
     try {
+      stopActiveAudioPlayback();
+      replaceUserAudioUrl(null);
       setErrorMsg(null);
       setResult(null);
       setSelectedWord(null);
@@ -95,6 +151,8 @@ export function AccentXRay(props: AccentXRayProps) {
 
     try {
       const { blob } = await session.stop();
+      const tempRamUrl = URL.createObjectURL(blob);
+      replaceUserAudioUrl(tempRamUrl);
       const res = await analyzeAccentAudio({
         token: props.token,
         audioBlob: blob,
@@ -165,16 +223,27 @@ export function AccentXRay(props: AccentXRayProps) {
             <button
               type="button"
               className="btn-secondary"
-              disabled={playingNative || recording}
-              onClick={handlePlayNative}
+              disabled={playingMode !== null || recording}
+              onClick={() => void handlePlayNative(1.0)}
             >
-              {playingNative ? '...' : t.listenNative}
+              {playingMode === 'native_1x' ? '...' : `🔊 ${t.nativeNormalBtn}`}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary btn-slow-pill"
+              disabled={playingMode !== null || recording}
+              onClick={() => void handlePlayNative(0.75)}
+              title={t.nativeSlowBtn}
+            >
+              {playingMode === 'native_slow' ? '...' : '🐢 0.75x'}
             </button>
             <button
               type="button"
               className="btn-ghost"
               disabled={recording || analyzing}
               onClick={() => {
+                stopActiveAudioPlayback();
+                replaceUserAudioUrl(null);
                 setSentenceIdx((i) => (i + 1) % sentences.length);
                 setResult(null);
               }}
@@ -261,6 +330,39 @@ export function AccentXRay(props: AccentXRayProps) {
           </div>
 
           <p className="summary-text">{result.summary_localized}</p>
+
+          <div className="voice-compare-bar">
+            <span className="voice-compare-title">🎧 {t.compareVoiceTitle}</span>
+            <div className="voice-compare-actions">
+              {userAudioUrl && (
+                <button
+                  type="button"
+                  className={playingMode === 'my' ? 'btn-compare btn-compare-my is-playing' : 'btn-compare btn-compare-my'}
+                  disabled={recording}
+                  onClick={() => void handlePlayMyVoice()}
+                >
+                  ▶ {t.playMyVoice}
+                </button>
+              )}
+              <button
+                type="button"
+                className={playingMode === 'native_1x' ? 'btn-compare is-playing' : 'btn-compare'}
+                disabled={recording}
+                onClick={() => void handlePlayNative(1.0)}
+              >
+                🔊 {t.nativeNormalBtn}
+              </button>
+              <button
+                type="button"
+                className={playingMode === 'native_slow' ? 'btn-compare is-playing' : 'btn-compare'}
+                disabled={recording}
+                onClick={() => void handlePlayNative(0.75)}
+              >
+                🐢 {t.nativeSlowBtn}
+              </button>
+            </div>
+          </div>
+
           <p className="helper-label">{t.tapWordHint}</p>
 
           <div className="words-wrap">
@@ -280,11 +382,29 @@ export function AccentXRay(props: AccentXRayProps) {
             <div className="coaching-box">
               <div className="coaching-head">
                 <strong>{selectedWord.word}</strong>
-                {selectedRule && (
-                  <span className="rule-badge">
-                    #{selectedRule.id} {selectedRule.ipa}
-                  </span>
-                )}
+                <div className="inline-listen-group">
+                  {selectedRule && (
+                    <span className="rule-badge">
+                      #{selectedRule.id} {selectedRule.ipa}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-inline-listen"
+                    onClick={() => void handlePlayWord(selectedWord.word, 1.0)}
+                    title={t.nativeNormalBtn}
+                  >
+                    🔊
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-inline-listen"
+                    onClick={() => void handlePlayWord(selectedWord.word, 0.75)}
+                    title={t.nativeSlowBtn}
+                  >
+                    🐢 0.75x
+                  </button>
+                </div>
               </div>
               <p className="coaching-tip">
                 {selectedWord.tip_localized || selectedRule?.tip[props.uiLang]}

@@ -15,8 +15,11 @@ import {
 import { startHandsFreeVadCapture, type HandsFreeVadController } from '../lib/audioRecorder.ts';
 import {
   playAudioBlob,
+  playAudioUrl,
+  playBase64Audio,
   playServerTtsOrBrowserFallback,
   speakBrowserText,
+  stopActiveAudioPlayback,
 } from '../lib/speechFallback.ts';
 import type {
   AccentTarget,
@@ -111,31 +114,6 @@ function restoreLastTurnFromThread(
   };
 }
 
-function playBase64Audio(base64: string, mimeType: string): Promise<void> {
-  return new Promise((resolve) => {
-    const bin = atob(base64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i += 1) {
-      bytes[i] = bin.charCodeAt(i);
-    }
-    const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
-    const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
-    audio.onended = () => {
-      URL.revokeObjectURL(url);
-      resolve();
-    };
-    audio.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve();
-    };
-    void audio.play().catch(() => {
-      URL.revokeObjectURL(url);
-      resolve();
-    });
-  });
-}
-
 export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
   const t = TRANSLATIONS[props.uiLang];
   const [phase, setPhase] = useState<CoachPhase>('idle');
@@ -153,15 +131,17 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
   const [chatHistory, setChatHistory] = useState<Array<{ role: 'user' | 'ai'; text: string }>>([]);
   const [turnCards, setTurnCards] = useState<ChatTurnItem[]>([]);
   const [lastTurn, setLastTurn] = useState<LiveVoiceCoachResponse | null>(null);
+  const [lastUserAudioUrl, setLastUserAudioUrl] = useState<string | null>(null);
   const [englishReplayBlob, setEnglishReplayBlob] = useState<Blob | null>(null);
   const [upgradesCount, setUpgradesCount] = useState(0);
   const [repairsFixedCount, setRepairsFixedCount] = useState(0);
   const [levelUpNotice, setLevelUpNotice] = useState<{ prev: string; next: string } | null>(null);
-  const [playingSampleText, setPlayingSampleText] = useState<string | null>(null);
+  const [playingSampleKey, setPlayingSampleKey] = useState<string | null>(null);
   const [textDraft, setTextDraft] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const vadRef = useRef<HandsFreeVadController | null>(null);
+  const sessionAudioUrlsRef = useRef<Set<string>>(new Set());
   const busyRef = useRef(false);
   const activeRef = useRef(false);
   const phaseRef = useRef<CoachPhase>('idle');
@@ -182,7 +162,17 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
     { id: 'ielts_dtm', label: t.ctxExam },
   ];
 
+  const revokeSessionAudioUrls = () => {
+    for (const url of sessionAudioUrlsRef.current) {
+      URL.revokeObjectURL(url);
+    }
+    sessionAudioUrlsRef.current.clear();
+    setLastUserAudioUrl(null);
+  };
+
   const hydrateThread = (detail: ChatThreadDetail) => {
+    stopActiveAudioPlayback();
+    revokeSessionAudioUrls();
     setActiveThreadId(detail.id);
     saveActiveThreadId(props.user.id, detail.id);
     const validPresets: ContextPreset[] = [
@@ -246,25 +236,76 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
   useEffect(() => {
     return () => {
       activeRef.current = false;
+      stopActiveAudioPlayback();
+      for (const url of sessionAudioUrlsRef.current) {
+        URL.revokeObjectURL(url);
+      }
+      sessionAudioUrlsRef.current.clear();
       void vadRef.current?.stop();
     };
   }, []);
 
-  const listenPhrase = async (text: string) => {
-    if (!text.trim() || playingSampleText === text) return;
-    setPlayingSampleText(text);
+  const listenPhrase = async (text: string, speed: 1.0 | 0.75 = 1.0) => {
+    const key = `${speed}:${text.trim()}`;
+    if (!text.trim() || playingSampleKey === key) return;
+    setPlayingSampleKey(key);
     try {
       await playServerTtsOrBrowserFallback({
         token: props.token,
         text,
         targetAccent: props.targetAccent,
+        speed,
       });
     } finally {
-      setPlayingSampleText(null);
+      setPlayingSampleKey((curr) => (curr === key ? null : curr));
     }
   };
 
+  const playUserTurnAudio = async (audioUrl: string, key = 'my-voice') => {
+    if (!audioUrl) return;
+    setPlayingSampleKey(key);
+    try {
+      await playAudioUrl(audioUrl);
+    } finally {
+      setPlayingSampleKey((curr) => (curr === key ? null : curr));
+    }
+  };
+
+  const playEnglishDemo = async (speed: 1.0 | 0.75 = 1.0) => {
+    if (!lastTurn) return;
+    const rateOpts = speed < 1 ? { playbackRate: 0.75 } : undefined;
+    if (lastTurn.englishDemoAudioBase64) {
+      setPlayingSampleKey(`demo-${speed}`);
+      try {
+        await playBase64Audio(
+          lastTurn.englishDemoAudioBase64,
+          lastTurn.englishDemoMimeType,
+          rateOpts,
+        );
+      } finally {
+        setPlayingSampleKey((curr) => (curr === `demo-${speed}` ? null : curr));
+      }
+      return;
+    }
+    if (englishReplayBlob) {
+      setPlayingSampleKey(`demo-${speed}`);
+      try {
+        await playAudioBlob(englishReplayBlob, rateOpts);
+      } finally {
+        setPlayingSampleKey((curr) => (curr === `demo-${speed}` ? null : curr));
+      }
+      return;
+    }
+    const txt =
+      lastTurn.analysis.turn_status === 'needs_repair'
+        ? lastTurn.analysis.retry_target || lastTurn.analysis.native_demo_phrase
+        : lastTurn.analysis.ai_partner_reply || lastTurn.analysis.native_demo_phrase;
+    await listenPhrase(txt, speed);
+  };
+
   const resetConversation = () => {
+    stopActiveAudioPlayback();
+    revokeSessionAudioUrls();
     setActiveThreadId(null);
     saveActiveThreadId(props.user.id, null);
     setChatHistory([]);
@@ -338,6 +379,12 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
       });
 
       const a = res.analysis;
+      let turnUserAudioUrl: string | undefined;
+      if (input.audioBlob) {
+        turnUserAudioUrl = URL.createObjectURL(input.audioBlob);
+        sessionAudioUrlsRef.current.add(turnUserAudioUrl);
+      }
+      setLastUserAudioUrl(turnUserAudioUrl ?? null);
       setLastTurn(res);
       setEnglishReplayBlob(null);
       props.onQuotaUpdated(res.quota);
@@ -384,28 +431,35 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
       }
       setChatHistory(nextHistory.slice(-12));
 
-      setTurnCards((prev) => [
-        ...prev.slice(-29),
-        {
-          id: `${Date.now()}-${prev.length}`,
-          heardText: a.heard_transcript,
-          intendedEnglish: a.intended_english,
-          betterVariant: a.better_native_variant,
-          upgradeReasonUz: a.upgrade_reason_uz,
-          alternativeVariants: a.alternative_variants,
-          pinpointFixes: a.pinpoint_fixes,
-          words: a.words,
-          spokenFeedbackLocalized: a.spoken_feedback_localized,
-          nativeDemoPhrase: a.native_demo_phrase,
-          aiReply: a.ai_partner_reply,
-          nextReplyIdeas: a.next_reply_ideas,
-          turnStatus: a.turn_status,
-          retryTarget: a.retry_target,
-          intelligibilityPct: Math.round(a.intelligibility_pct),
-          cefr: a.estimated_cefr,
-          latencyMs: res.latencyMs,
-        },
-      ]);
+      setTurnCards((prev) => {
+        if (prev.length >= 30 && prev[0]?.userAudioUrl) {
+          URL.revokeObjectURL(prev[0].userAudioUrl);
+          sessionAudioUrlsRef.current.delete(prev[0].userAudioUrl);
+        }
+        return [
+          ...prev.slice(-29),
+          {
+            id: `${Date.now()}-${prev.length}`,
+            heardText: a.heard_transcript,
+            intendedEnglish: a.intended_english,
+            betterVariant: a.better_native_variant,
+            upgradeReasonUz: a.upgrade_reason_uz,
+            alternativeVariants: a.alternative_variants,
+            pinpointFixes: a.pinpoint_fixes,
+            words: a.words,
+            spokenFeedbackLocalized: a.spoken_feedback_localized,
+            nativeDemoPhrase: a.native_demo_phrase,
+            aiReply: a.ai_partner_reply,
+            nextReplyIdeas: a.next_reply_ideas,
+            turnStatus: a.turn_status,
+            retryTarget: a.retry_target,
+            intelligibilityPct: Math.round(a.intelligibility_pct),
+            cefr: a.estimated_cefr,
+            latencyMs: res.latencyMs,
+            userAudioUrl: turnUserAudioUrl,
+          },
+        ];
+      });
 
       const englishText =
         a.turn_status === 'needs_repair'
@@ -936,6 +990,68 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
             <strong>{t.liveHeardLabel}</strong> “{lastTurn.analysis.heard_transcript}”
           </p>
 
+          {(lastUserAudioUrl ||
+            lastTurn.analysis.better_native_variant ||
+            lastTurn.analysis.intended_english ||
+            lastTurn.analysis.native_demo_phrase) && (
+            <div className="voice-compare-bar">
+              <span className="voice-compare-title">🎧 {t.compareVoiceTitle}</span>
+              <div className="voice-compare-actions">
+                {lastUserAudioUrl && (
+                  <button
+                    type="button"
+                    className={
+                      playingSampleKey === 'my-voice'
+                        ? 'btn-compare btn-compare-my is-playing'
+                        : 'btn-compare btn-compare-my'
+                    }
+                    onClick={() => void playUserTurnAudio(lastUserAudioUrl, 'my-voice')}
+                  >
+                    ▶ {t.playMyVoice}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={
+                    playingSampleKey?.startsWith('1:')
+                      ? 'btn-compare is-playing'
+                      : 'btn-compare'
+                  }
+                  onClick={() =>
+                    void listenPhrase(
+                      lastTurn.analysis.better_native_variant ||
+                        lastTurn.analysis.intended_english ||
+                        lastTurn.analysis.native_demo_phrase ||
+                        lastTurn.analysis.ai_partner_reply,
+                      1.0,
+                    )
+                  }
+                >
+                  🔊 {t.nativeNormalBtn}
+                </button>
+                <button
+                  type="button"
+                  className={
+                    playingSampleKey?.startsWith('0.75:')
+                      ? 'btn-compare is-playing'
+                      : 'btn-compare'
+                  }
+                  onClick={() =>
+                    void listenPhrase(
+                      lastTurn.analysis.better_native_variant ||
+                        lastTurn.analysis.intended_english ||
+                        lastTurn.analysis.native_demo_phrase ||
+                        lastTurn.analysis.ai_partner_reply,
+                      0.75,
+                    )
+                  }
+                >
+                  🐢 {t.nativeSlowBtn}
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="words-wrap">
             {lastTurn.analysis.words.map((w, idx) => (
               <span key={`${w.word}-${idx}`} className={`word-chip chip-${w.color}`}>
@@ -955,13 +1071,24 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
                     <div className="pinpoint-head">
                       <strong>“{fix.word}”</strong>
                       <span className="pinpoint-part">{fix.wrong_part}</span>
-                      <button
-                        type="button"
-                        className="btn-inline-listen"
-                        onClick={() => void listenPhrase(fix.word)}
-                      >
-                        🔊
-                      </button>
+                      <div className="inline-listen-group">
+                        <button
+                          type="button"
+                          className="btn-inline-listen"
+                          onClick={() => void listenPhrase(fix.word, 1.0)}
+                          title={t.nativeNormalBtn}
+                        >
+                          🔊
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-inline-listen"
+                          onClick={() => void listenPhrase(fix.word, 0.75)}
+                          title={t.nativeSlowBtn}
+                        >
+                          🐢 0.75x
+                        </button>
+                      </div>
                     </div>
                     <p className="pinpoint-fix-text">{fix.how_to_fix_uz}</p>
                   </div>
@@ -974,13 +1101,23 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
             <div className="upgrade-box">
               <div className="upgrade-head">
                 <strong>✨ {t.liveBetterVariant}</strong>
-                <button
-                  type="button"
-                  className="btn-inline-listen"
-                  onClick={() => void listenPhrase(lastTurn.analysis.better_native_variant)}
-                >
-                  🔊 {t.listenExample}
-                </button>
+                <div className="inline-listen-group">
+                  <button
+                    type="button"
+                    className="btn-inline-listen"
+                    onClick={() => void listenPhrase(lastTurn.analysis.better_native_variant, 1.0)}
+                  >
+                    🔊 {t.listenExample}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-inline-listen"
+                    onClick={() => void listenPhrase(lastTurn.analysis.better_native_variant, 0.75)}
+                    title={t.nativeSlowBtn}
+                  >
+                    🐢 0.75x
+                  </button>
+                </div>
               </div>
               <p className="upgrade-en">“{lastTurn.analysis.better_native_variant}”</p>
               {lastTurn.analysis.upgrade_reason_uz && (
@@ -1073,24 +1210,17 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
             <button
               type="button"
               className="btn-teal"
-              onClick={() => {
-                if (lastTurn.englishDemoAudioBase64) {
-                  void playBase64Audio(
-                    lastTurn.englishDemoAudioBase64,
-                    lastTurn.englishDemoMimeType,
-                  );
-                } else if (englishReplayBlob) {
-                  void playAudioBlob(englishReplayBlob);
-                } else {
-                  const txt =
-                    lastTurn.analysis.turn_status === 'needs_repair'
-                      ? lastTurn.analysis.retry_target || lastTurn.analysis.native_demo_phrase
-                      : lastTurn.analysis.ai_partner_reply || lastTurn.analysis.native_demo_phrase;
-                  void listenPhrase(txt);
-                }
-              }}
+              onClick={() => void playEnglishDemo(1.0)}
             >
               🇺🇸 {t.liveReplayEn}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => void playEnglishDemo(0.75)}
+              title={t.nativeSlowBtn}
+            >
+              🐢 0.75x
             </button>
           </div>
         </div>
@@ -1103,7 +1233,19 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
               <div key={item.id} className="history-item">
                 <div className="history-user">
                   <span>👤 {item.intendedEnglish || item.heardText}</span>
-                  <small>{item.intelligibilityPct}%</small>
+                  <div className="inline-listen-group">
+                    {item.userAudioUrl && (
+                      <button
+                        type="button"
+                        className="btn-inline-listen"
+                        onClick={() => void playUserTurnAudio(item.userAudioUrl!, item.id)}
+                        title={t.playMyVoice}
+                      >
+                        ▶
+                      </button>
+                    )}
+                    <small>{item.intelligibilityPct}%</small>
+                  </div>
                 </div>
                 {item.betterVariant && (
                   <div className="history-upgrade">✨ {item.betterVariant}</div>

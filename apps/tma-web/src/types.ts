@@ -139,6 +139,8 @@ export interface ChatTurnItem {
   intelligibilityPct: number;
   cefr: string;
   latencyMs?: number;
+  /** Transient browser RAM blob URL for self-comparison playback; never persisted. */
+  userAudioUrl?: string;
 }
 
 export interface ChatThreadSummary {

@@ -97,6 +97,7 @@ const ChatTurnBody = z.object({
 const TtsSpeakBody = z.object({
   text: z.string().min(1).max(500),
   targetAccent: z.enum(['US', 'UK']).default('US'),
+  speed: z.coerce.number().min(0.6).max(1.6).default(1.0),
   cacheStatic: z.boolean().default(true),
 });
 
@@ -182,6 +183,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   await app.register(cors, {
     origin: env.TMA_ALLOWED_ORIGIN === '*' ? true : env.TMA_ALLOWED_ORIGIN.split(','),
+    exposedHeaders: ['X-TTS-Provider', 'X-TTS-Latency-Ms', 'X-TTS-Speed-Applied'],
   });
   await app.register(multipart, {
     limits: { fileSize: 5 * 1024 * 1024, files: 1 },
@@ -1315,11 +1317,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const tts = await ttsFn({
       text: body.text,
       targetAccent: body.targetAccent,
+      speed: body.speed,
       cacheStatic: body.cacheStatic,
     });
 
     reply.header('X-TTS-Provider', tts.provider);
     reply.header('X-TTS-Latency-Ms', String(tts.latencyMs));
+    reply.header('X-TTS-Speed-Applied', String(tts.speedApplied ?? true));
     reply.type(tts.mimeType);
     return tts.audioBuffer;
   });

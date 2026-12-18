@@ -131,6 +131,7 @@ export async function assessPronunciationWithAzureF0(params: {
 export async function synthesizeWithAzureF0(params: {
   text: string;
   targetAccent: AccentTarget;
+  speed?: number;
   timeoutMs?: number;
 }): Promise<Buffer> {
   if (!isAzureF0Configured()) {
@@ -139,12 +140,21 @@ export async function synthesizeWithAzureF0(params: {
 
   const locale = params.targetAccent === 'UK' ? 'en-GB' : 'en-US';
   const voice = params.targetAccent === 'UK' ? 'en-GB-SoniaNeural' : 'en-US-JennyNeural';
+  const safeSpeed = Math.max(
+    0.6,
+    Math.min(1.6, Number.isFinite(params.speed) ? Number(params.speed) : 1.0),
+  );
+  const ratePct = Math.round((safeSpeed - 1.0) * 100);
   const escapedText = params.text
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
 
-  const ssml = `<speak version='1.0' xml:lang='${locale}'><voice xml:lang='${locale}' name='${voice}'>${escapedText}</voice></speak>`;
+  const bodyText =
+    ratePct !== 0
+      ? `<prosody rate='${ratePct >= 0 ? `+${ratePct}` : `${ratePct}`}%'>${escapedText}</prosody>`
+      : escapedText;
+  const ssml = `<speak version='1.0' xml:lang='${locale}'><voice xml:lang='${locale}' name='${voice}'>${bodyText}</voice></speak>`;
   const url = `https://${env.AZURE_SPEECH_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`;
 
   const controller = new AbortController();

@@ -17,25 +17,38 @@ export type TtsProviderName =
   | 'text-fallback'
   | 'browser-tts';
 
-const ttsRamCache = new Map<string, { buffer: Buffer; mimeType: string }>();
+const ttsRamCache = new Map<string, { buffer: Buffer; mimeType: string; speedApplied: boolean }>();
 const MAX_TTS_RAM_CACHE = 120;
 
-function readRamTtsCache(key: string): { buffer: Buffer; mimeType: string } | undefined {
+function readRamTtsCache(
+  key: string,
+): { buffer: Buffer; mimeType: string; speedApplied: boolean } | undefined {
   return ttsRamCache.get(key);
 }
 
-function writeRamTtsCache(key: string, buffer: Buffer, mimeType: string): void {
+function writeRamTtsCache(
+  key: string,
+  buffer: Buffer,
+  mimeType: string,
+  speedApplied = true,
+): void {
   if (ttsRamCache.size >= MAX_TTS_RAM_CACHE) {
     const oldestKey = ttsRamCache.keys().next().value;
     if (oldestKey) ttsRamCache.delete(oldestKey);
   }
-  ttsRamCache.set(key, { buffer, mimeType });
+  ttsRamCache.set(key, { buffer, mimeType, speedApplied });
+}
+
+export function clampTtsSpeed(rawSpeed?: number): number {
+  if (typeof rawSpeed !== 'number' || !Number.isFinite(rawSpeed)) return 1.0;
+  return Math.round(Math.max(0.6, Math.min(1.6, rawSpeed)) * 100) / 100;
 }
 
 export interface TtsResult {
   provider: TtsProviderName;
   audioBuffer: Buffer;
   mimeType: string;
+  speedApplied?: boolean;
   latencyMs: number;
 }
 
@@ -52,6 +65,7 @@ async function callKokoroServerSpeech(params: {
   text: string;
   voice: string;
   lang: string;
+  speed?: number;
   timeoutMs: number;
 }): Promise<{ buffer: Buffer; mimeType: string }> {
   const baseUrl = resolveKokoroServiceUrl();
@@ -72,6 +86,7 @@ async function callKokoroServerSpeech(params: {
         input: params.text,
         voice: params.voice,
         lang: params.lang,
+        speed: clampTtsSpeed(params.speed),
         response_format: 'wav',
       }),
     });
@@ -111,12 +126,14 @@ export async function synthesizeLocalizedViaKokoro(params: {
 async function synthesizeWithKokoro(
   text: string,
   targetAccent: AccentTarget,
+  speed: number,
   timeoutMs: number,
 ): Promise<{ buffer: Buffer; mimeType: string }> {
   return callKokoroServerSpeech({
     text,
     voice: targetAccent === 'UK' ? 'bf_emma' : 'af_heart',
     lang: targetAccent === 'UK' ? 'en-gb' : 'en-us',
+    speed,
     timeoutMs,
   });
 }
@@ -275,13 +292,21 @@ export async function synthesizeGeminiTtsAudio(params: {
 async function synthesizeWithGeminiTts(
   text: string,
   targetAccent: AccentTarget,
+  speed: number,
   timeoutMs: number,
   preferSecondaryModel = false,
 ): Promise<{ buffer: Buffer; mimeType: string }> {
+  const safeSpeed = clampTtsSpeed(speed);
+  const paceNote =
+    safeSpeed < 0.9
+      ? ', spoken slowly and clearly at 0.75x learner pace'
+      : safeSpeed > 1.1
+        ? ', spoken briskly'
+        : ', natural pacing';
   const accentStyle =
     targetAccent === 'UK'
-      ? 'clear British RP English accent, natural pacing'
-      : 'clear General American English accent, natural pacing';
+      ? `clear British RP English accent${paceNote}`
+      : `clear General American English accent${paceNote}`;
   const preferModels = preferSecondaryModel
     ? ['gemini-3.8-flash-tts', env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-lite-tts']
     : [env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
@@ -290,7 +315,7 @@ async function synthesizeWithGeminiTts(
     text,
     style: accentStyle,
     voice: 'Kore',
-    cacheKey: `${targetAccent}:${text.trim()}`,
+    cacheKey: `${targetAccent}:${safeSpeed.toFixed(2)}:${text.trim()}`,
     timeoutMs,
     preferModels,
   });
@@ -300,6 +325,7 @@ async function synthesizeWithGeminiTts(
 async function synthesizeWithBasetenTts(
   text: string,
   targetAccent: AccentTarget,
+  speed: number,
   timeoutMs: number,
 ): Promise<{ buffer: Buffer; mimeType: string }> {
   const url = env.BASETEN_TTS_URL.trim();
@@ -322,6 +348,7 @@ async function synthesizeWithBasetenTts(
         model: 'kokoro',
         input: text,
         voice: targetAccent === 'UK' ? 'bf_emma' : 'af_heart',
+        speed: clampTtsSpeed(speed),
         response_format: 'wav',
       }),
     });
@@ -342,36 +369,45 @@ async function synthesizeWithBasetenTts(
 export async function synthesizeWithFallback(params: {
   text: string;
   targetAccent?: AccentTarget;
+  speed?: number;
   timeoutMs?: number;
   cacheStatic?: boolean;
   preferSecondaryGemini?: boolean;
 }): Promise<TtsResult> {
   const targetAccent = params.targetAccent ?? 'US';
+  const safeSpeed = clampTtsSpeed(params.speed);
+  const speedKey = safeSpeed.toFixed(2);
   const timeoutMs = params.timeoutMs ?? 20_000;
   const start = performance.now();
-  const ramKey = `${targetAccent}:${params.text.trim()}`;
+  const ramKey = `${targetAccent}:${speedKey}:${params.text.trim()}`;
   const cachedRam = readRamTtsCache(ramKey);
   if (cachedRam) {
     return {
       provider: 'memory-cache',
       audioBuffer: cachedRam.buffer,
       mimeType: cachedRam.mimeType,
+      speedApplied: cachedRam.speedApplied,
       latencyMs: Math.round(performance.now() - start),
     };
   }
 
   const r2Key = params.cacheStatic
-    ? buildR2AudioObjectKey({ text: params.text, targetAccent })
+    ? buildR2AudioObjectKey({
+        text: params.text,
+        targetAccent,
+        voice: speedKey === '1.00' ? undefined : `speed-${speedKey}`,
+      })
     : null;
 
   if (r2Key) {
     const cached = await getCachedAudioFromR2(r2Key);
     if (cached) {
-      writeRamTtsCache(ramKey, cached, 'audio/wav');
+      writeRamTtsCache(ramKey, cached, 'audio/wav', true);
       return {
         provider: 'r2-cache',
         audioBuffer: cached,
         mimeType: 'audio/wav',
+        speedApplied: true,
         latencyMs: Math.round(performance.now() - start),
       };
     }
@@ -379,14 +415,17 @@ export async function synthesizeWithFallback(params: {
 
   const chain: Array<{
     name: TtsProviderName;
+    appliesSpeed: boolean;
     fn: () => Promise<{ buffer: Buffer; mimeType: string }>;
   }> = [
     {
       name: 'kokoro-82m',
-      fn: () => synthesizeWithKokoro(params.text, targetAccent, timeoutMs),
+      appliesSpeed: true,
+      fn: () => synthesizeWithKokoro(params.text, targetAccent, safeSpeed, timeoutMs),
     },
     {
       name: 'azure-f0',
+      appliesSpeed: true,
       fn: async () => {
         if (!isAzureF0Configured()) {
           throw new ProviderNotConfiguredError('azure-f0');
@@ -395,6 +434,7 @@ export async function synthesizeWithFallback(params: {
           buffer: await synthesizeWithAzureF0({
             text: params.text,
             targetAccent,
+            speed: safeSpeed,
             timeoutMs,
           }),
           mimeType: 'audio/wav',
@@ -403,21 +443,25 @@ export async function synthesizeWithFallback(params: {
     },
     {
       name: 'deepgram-aura',
+      appliesSpeed: safeSpeed === 1.0,
       fn: () => synthesizeWithDeepgramAura(params.text, targetAccent, timeoutMs),
     },
     {
       name: 'gemini-tts',
+      appliesSpeed: true,
       fn: () =>
         synthesizeWithGeminiTts(
           params.text,
           targetAccent,
+          safeSpeed,
           timeoutMs,
           params.preferSecondaryGemini ?? false,
         ),
     },
     {
       name: 'baseten-tts',
-      fn: () => synthesizeWithBasetenTts(params.text, targetAccent, timeoutMs),
+      appliesSpeed: true,
+      fn: () => synthesizeWithBasetenTts(params.text, targetAccent, safeSpeed, timeoutMs),
     },
   ];
 
@@ -427,14 +471,15 @@ export async function synthesizeWithFallback(params: {
     }
     try {
       const { buffer, mimeType } = await provider.fn();
-      writeRamTtsCache(ramKey, buffer, mimeType);
-      if (r2Key) {
+      writeRamTtsCache(ramKey, buffer, mimeType, provider.appliesSpeed);
+      if (r2Key && provider.appliesSpeed) {
         void putCachedAudioToR2(r2Key, buffer, mimeType);
       }
       return {
         provider: provider.name,
         audioBuffer: buffer,
         mimeType,
+        speedApplied: provider.appliesSpeed,
         latencyMs: Math.round(performance.now() - start),
       };
     } catch (err) {

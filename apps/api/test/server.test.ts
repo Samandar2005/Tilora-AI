@@ -274,4 +274,74 @@ describe('Tilora Fastify API Endpoints', () => {
 
     await app.close();
   });
+
+  it('forwards speed (0.75x) to /api/v1/tts/speak and exposes X-TTS-Speed-Applied header', async () => {
+    const store = new InMemoryTiloraStore();
+    const quotaGuard = new QuotaGuard(store, null);
+    const observedCalls: Array<{ speed?: number; targetAccent?: string }> = [];
+    let simulateUnapplied = false;
+
+    const app = await buildApp({
+      store,
+      quotaGuard,
+      synthesizeFn: async (params) => {
+        observedCalls.push({ speed: params.speed, targetAccent: params.targetAccent });
+        return {
+          provider: simulateUnapplied ? 'deepgram-aura' : 'kokoro-82m',
+          audioBuffer: Buffer.from('RIFFslowWAVE'),
+          mimeType: 'audio/wav',
+          speedApplied: !simulateUnapplied,
+          latencyMs: 35,
+        };
+      },
+    });
+
+    const auth = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/dev',
+      payload: { uiLang: 'uz_latn', demoUserNumber: 7070, isPro: false },
+    });
+    const { token } = auth.json();
+
+    const slowRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/tts/speak',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        text: 'Three months weather',
+        targetAccent: 'UK',
+        speed: 0.75,
+        cacheStatic: true,
+      },
+    });
+    expect(slowRes.statusCode).toBe(200);
+    expect(slowRes.headers['x-tts-provider']).toBe('kokoro-82m');
+    expect(slowRes.headers['x-tts-speed-applied']).toBe('true');
+    expect(observedCalls[0]).toEqual({ speed: 0.75, targetAccent: 'UK' });
+
+    simulateUnapplied = true;
+    const dgRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/tts/speak',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        text: 'Three months weather',
+        targetAccent: 'US',
+        speed: 0.75,
+      },
+    });
+    expect(dgRes.statusCode).toBe(200);
+    expect(dgRes.headers['x-tts-provider']).toBe('deepgram-aura');
+    expect(dgRes.headers['x-tts-speed-applied']).toBe('false');
+
+    const badSpeed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/tts/speak',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { text: 'Test', targetAccent: 'US', speed: 0.3 },
+    });
+    expect(badSpeed.statusCode).toBe(400);
+
+    await app.close();
+  });
 });

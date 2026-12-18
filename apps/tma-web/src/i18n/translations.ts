@@ -107,6 +107,10 @@ export interface TranslationPack {
   xraySubtitle: string;
   stepLabel: string;
   listenNative: string;
+  compareVoiceTitle: string;
+  playMyVoice: string;
+  nativeNormalBtn: string;
+  nativeSlowBtn: string;
   startRecord: string;
   stopAnalyze: string;
   recordingHint: string;
@@ -269,6 +273,10 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     xraySubtitle: 'Quyidagi gapni ovoz chiqarib o‘qing va 12 ta o‘zbekcha talaffuz xatosini darhol aniqlang.',
     stepLabel: 'Gap',
     listenNative: 'Native namunani eshitish',
+    compareVoiceTitle: 'Mening ovozimga qiyos',
+    playMyVoice: 'Mening ovozim',
+    nativeNormalBtn: 'Native (1.0x)',
+    nativeSlowBtn: 'Sekin (0.75x)',
     startRecord: 'Mikrofonni yoqish va o‘qish',
     stopAnalyze: 'To‘xtatish va tahlil qilish',
     recordingHint: 'Gapiring... Aniq va tabiiy ohangda o‘qing',
@@ -422,6 +430,10 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     xraySubtitle: 'Қуйидаги гапни овоз чиқариб ўқинг ва 12 та ўзбекча талаффуз хатосини дарҳол аниқланг.',
     stepLabel: 'Гап',
     listenNative: 'Native намунани эшитиш',
+    compareVoiceTitle: 'Менинг овозимга қиёс',
+    playMyVoice: 'Менинг овозим',
+    nativeNormalBtn: 'Native (1.0x)',
+    nativeSlowBtn: 'Секин (0.75x)',
     startRecord: 'Микрофонни ёқиш ва ўқиш',
     stopAnalyze: 'Тўхтатиш ва таҳлил қилиш',
     recordingHint: 'Гапиринг... Аниқ ва табиий оҳангда ўқинг',
@@ -575,6 +587,10 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     xraySubtitle: 'Прочитайте фразу вслух и получите мгновенный разбор 12 типичных ошибок узбекского и русского акцента.',
     stepLabel: 'Фраза',
     listenNative: 'Послушать образец',
+    compareVoiceTitle: 'Сравнить с моим голосом',
+    playMyVoice: 'Мой голос',
+    nativeNormalBtn: 'Образец (1.0x)',
+    nativeSlowBtn: 'Медленно (0.75x)',
     startRecord: 'Записать голос',
     stopAnalyze: 'Остановить и проверить',
     recordingHint: 'Говорите... Читайте чётко и естественно',
@@ -728,6 +744,10 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     xraySubtitle: 'Read the sentence aloud to diagnose Uzbek L1 interference across 12 key phonetic targets.',
     stepLabel: 'Prompt',
     listenNative: 'Hear Native Sample',
+    compareVoiceTitle: 'Compare with My Voice',
+    playMyVoice: 'My Voice',
+    nativeNormalBtn: 'Native (1.0x)',
+    nativeSlowBtn: 'Slow (0.75x)',
     startRecord: 'Record Voice',
     stopAnalyze: 'Stop & Analyze',
     recordingHint: 'Speak now... Read naturally and clearly',
