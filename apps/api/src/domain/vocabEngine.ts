@@ -1,12 +1,117 @@
 import { parseJsonClean } from '../integrations/jsonExtractor.js';
 import { generateWithFallback } from '../integrations/zeroBudgetRouter.js';
+import { getTashkentDateKey } from '../services/quotaGuard.js';
 import type {
   UserMemoryProfileRecord,
   UserVocabWordRecord,
   VocabExampleSentence,
 } from '../store/tiloraStore.js';
-import { CEFR_BANDS, normalizeCefrLevel } from './cefrProgress.js';
+import { CEFR_BANDS, normalizeCefrLevel, shiftDateKeyDays } from './cefrProgress.js';
 import type { UiLang } from './phonetics.js';
+
+export type VocabReviewGrade = 'hard' | 'good' | 'easy';
+
+export interface Sm2ReviewOutcome {
+  grade: VocabReviewGrade;
+  easeFactor: number;
+  intervalDays: number;
+  lastUsedAt: string;
+  nextReviewDate: string;
+  status: UserVocabWordRecord['status'];
+}
+
+/**
+ * Computes SuperMemo-2 (SM-2) spacing progression matching Tilora's mobile scheduler,
+ * using Tashkent (UTC+5) calendar dates for due scheduling without requiring extra DB columns.
+ */
+export function computeSm2ReviewUpdate(
+  word: Pick<UserVocabWordRecord, 'easeFactor' | 'intervalDays' | 'status' | 'lastUsedAt'>,
+  grade: VocabReviewGrade,
+  now: Date = new Date(),
+): Sm2ReviewOutcome {
+  const qualityMap: Record<VocabReviewGrade, number> = {
+    hard: 2,
+    good: 4,
+    easy: 5,
+  };
+  const q = qualityMap[grade];
+  const baseEase =
+    typeof word.easeFactor === 'number' && Number.isFinite(word.easeFactor)
+      ? Math.max(1.3, Math.min(3.0, word.easeFactor))
+      : 2.5;
+  const currentInterval =
+    typeof word.intervalDays === 'number' && Number.isFinite(word.intervalDays)
+      ? Math.max(1, Math.round(word.intervalDays))
+      : 1;
+  const isFirstReview = !word.lastUsedAt;
+
+  let nextInterval: number;
+  if (grade === 'hard') {
+    nextInterval = 1;
+  } else if (grade === 'good') {
+    if (isFirstReview) {
+      nextInterval = 2;
+    } else if (currentInterval <= 2) {
+      nextInterval = 6;
+    } else {
+      nextInterval = Math.max(1, Math.min(365, Math.round(currentInterval * baseEase)));
+    }
+  } else {
+    if (isFirstReview) {
+      nextInterval = 4;
+    } else if (currentInterval <= 2) {
+      nextInterval = 9;
+    } else {
+      nextInterval = Math.max(1, Math.min(365, Math.round(currentInterval * baseEase * 1.3)));
+    }
+  }
+
+  const delta = 0.1 - (5 - q) * (0.08 + (5 - q) * 0.02);
+  const nextEase = Math.round(Math.max(1.3, Math.min(3.0, baseEase + delta)) * 100) / 100;
+
+  let nextStatus: UserVocabWordRecord['status'];
+  if (grade === 'hard') {
+    nextStatus = 'learning';
+  } else if (nextInterval >= 14 || (word.status === 'mastered' && grade === 'easy')) {
+    nextStatus = 'mastered';
+  } else {
+    nextStatus = 'learning';
+  }
+
+  const todayKey = getTashkentDateKey(now);
+  const nextReviewDate = shiftDateKeyDays(todayKey, nextInterval);
+
+  return {
+    grade,
+    easeFactor: nextEase,
+    intervalDays: nextInterval,
+    lastUsedAt: now.toISOString(),
+    nextReviewDate,
+    status: nextStatus,
+  };
+}
+
+export function getVocabNextReviewDateKey(
+  word: Pick<UserVocabWordRecord, 'intervalDays' | 'lastUsedAt'>,
+  todayKey: string = getTashkentDateKey(),
+): string {
+  if (!word.lastUsedAt) return todayKey;
+  const parsed = new Date(word.lastUsedAt);
+  if (Number.isNaN(parsed.getTime())) return todayKey;
+  const lastDateKey = getTashkentDateKey(parsed);
+  const interval = Math.max(1, Math.round(word.intervalDays || 1));
+  return shiftDateKeyDays(lastDateKey, interval);
+}
+
+export function isVocabWordDueToday(
+  word: Pick<UserVocabWordRecord, 'status' | 'intervalDays' | 'lastUsedAt'>,
+  todayKey: string = getTashkentDateKey(),
+): boolean {
+  if (!word.lastUsedAt) {
+    return word.status !== 'mastered';
+  }
+  return getVocabNextReviewDateKey(word, todayKey) <= todayKey;
+}
 
 export interface GeneratedVocabCandidate {
   word: string;
@@ -360,10 +465,14 @@ Return ONLY valid JSON:
 export function selectActiveTargetVocabForChat(
   words: UserVocabWordRecord[],
   maxCount = 5,
+  todayKey: string = getTashkentDateKey(),
 ): UserVocabWordRecord[] {
   return [...words]
     .filter((w) => w.status !== 'mastered' || w.usageCountInChat < w.targetUseCount)
     .sort((a, b) => {
+      const aDue = isVocabWordDueToday(a, todayKey) ? 1 : 0;
+      const bDue = isVocabWordDueToday(b, todayKey) ? 1 : 0;
+      if (aDue !== bDue) return bDue - aDue;
       if (a.usageCountInChat !== b.usageCountInChat) {
         return a.usageCountInChat - b.usageCountInChat;
       }

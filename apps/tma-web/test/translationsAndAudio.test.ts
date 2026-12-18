@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { LANG_LABELS, TRANSLATIONS } from '../src/i18n/translations.ts';
 import { encodePcmWavBytes } from '../src/lib/audioRecorder.ts';
-import type { UiLang } from '../src/types.ts';
+import { isVocabWordDueOnDate, previewSm2NextIntervals } from '../src/lib/vocabSm2.ts';
+import type { UiLang, UserVocabWord } from '../src/types.ts';
 
 describe('Tilora TMA 4-Alphabet i18n & PCM WAV Recorder', () => {
   it('provides complete localized copy across all 4 scripts (uz_latn, uz_cyrl, ru, en)', () => {
@@ -30,7 +31,49 @@ describe('Tilora TMA 4-Alphabet i18n & PCM WAV Recorder', () => {
       expect(TRANSLATIONS[lang].nativeSlowBtn).toContain('0.75x');
       expect(TRANSLATIONS[lang].themeDarkLabel.length).toBeGreaterThan(4);
       expect(TRANSLATIONS[lang].themeLightLabel.length).toBeGreaterThan(4);
+      expect(TRANSLATIONS[lang].vocabFilterDue.length).toBeGreaterThan(4);
+      expect(TRANSLATIONS[lang].vocabSm2Hard.length).toBeGreaterThan(2);
+      expect(TRANSLATIONS[lang].vocabSm2Good.length).toBeGreaterThan(2);
+      expect(TRANSLATIONS[lang].vocabSm2Easy.length).toBeGreaterThan(2);
+      expect(TRANSLATIONS[lang].vocabSm2DaysShort(4)).toContain('4');
     }
+  });
+
+  it('computes SM-2 due state and interval previews accurately on client', () => {
+    const baseWord: UserVocabWord = {
+      id: 'w1',
+      userId: 'u1',
+      assignedDate: '2026-12-18',
+      word: 'resilient',
+      ipa: '/rɪˈzɪljənt/',
+      partOfSpeech: 'adjective',
+      cefrLevel: 'B2',
+      topic: 'general',
+      meaningLocalized: 'chidamli',
+      examplesJson: [],
+      status: 'new',
+      usageCountInChat: 0,
+      targetUseCount: 3,
+      easeFactor: 2.5,
+      intervalDays: 1,
+      lastUsedAt: null,
+      createdAt: '',
+      updatedAt: '',
+    };
+
+    expect(isVocabWordDueOnDate(baseWord, '2026-12-18')).toBe(true);
+    expect(previewSm2NextIntervals(baseWord)).toEqual({ hard: 1, good: 2, easy: 4 });
+
+    const reviewedToday: UserVocabWord = {
+      ...baseWord,
+      status: 'learning',
+      intervalDays: 4,
+      easeFactor: 2.6,
+      lastUsedAt: '2026-12-18T12:00:00.000Z',
+    };
+    expect(isVocabWordDueOnDate(reviewedToday, '2026-12-18')).toBe(false);
+    expect(isVocabWordDueOnDate(reviewedToday, '2026-12-22')).toBe(true);
+    expect(previewSm2NextIntervals(reviewedToday)).toEqual({ hard: 1, good: 10, easy: 14 });
   });
 
   it('encodes valid 16kHz mono PCM WAV headers in RAM', () => {

@@ -3,15 +3,18 @@ import { TRANSLATIONS } from '../i18n/translations.ts';
 import {
   fetchTenWordSentences,
   generateMoreDailyVocab,
+  reviewVocabWordSm2,
   updateVocabWordStatus,
 } from '../lib/apiClient.ts';
 import { playServerTtsOrBrowserFallback } from '../lib/speechFallback.ts';
+import { isVocabWordDueOnDate, previewSm2NextIntervals } from '../lib/vocabSm2.ts';
 import type {
   AccentTarget,
   DailyVocabPayload,
   UiLang,
   UserProfile,
   UserVocabWord,
+  VocabReviewGrade,
 } from '../types.ts';
 
 interface VocabularyLabProps {
@@ -24,7 +27,7 @@ interface VocabularyLabProps {
   onPracticeSentenceInChat: (sentence: string, word: string) => void;
 }
 
-type VocabFilter = 'today' | 'all' | 'mastered';
+type VocabFilter = 'today' | 'due' | 'all' | 'mastered';
 
 export function VocabularyLab(props: VocabularyLabProps) {
   const t = TRANSLATIONS[props.uiLang];
@@ -32,18 +35,26 @@ export function VocabularyLab(props: VocabularyLabProps) {
   const [topicInput, setTopicInput] = useState('');
   const [generatingBatch, setGeneratingBatch] = useState(false);
   const [loadingWordId, setLoadingWordId] = useState<string | null>(null);
+  const [reviewingWordId, setReviewingWordId] = useState<string | null>(null);
   const [expandedWordId, setExpandedWordId] = useState<string | null>(null);
   const [playingText, setPlayingText] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const vocab = props.vocab;
+  const dueWords: UserVocabWord[] = !vocab
+    ? []
+    : vocab.dueWords ?? vocab.allWords.filter((w) => isVocabWordDueOnDate(w, vocab.dateKey));
+  const dueCount = vocab?.stats.dueTodayCount ?? dueWords.length;
+
   const visibleWords: UserVocabWord[] = !vocab
     ? []
-    : filter === 'today'
-      ? vocab.todayWords
-      : filter === 'mastered'
-        ? vocab.allWords.filter((w) => w.status === 'mastered')
-        : vocab.allWords;
+    : filter === 'due'
+      ? dueWords
+      : filter === 'today'
+        ? vocab.todayWords
+        : filter === 'mastered'
+          ? vocab.allWords.filter((w) => w.status === 'mastered')
+          : vocab.allWords;
 
   const listenText = async (text: string) => {
     if (!text.trim() || playingText === text) return;
@@ -80,13 +91,22 @@ export function VocabularyLab(props: VocabularyLabProps) {
       list.map((w) => (w.id === updatedWord.id ? updatedWord : w));
     const nextAll = patchList(vocab.allWords);
     const nextToday = patchList(vocab.todayWords);
+    const mergedById = new Map<string, UserVocabWord>();
+    for (const w of [...(vocab.dueWords ?? []), ...nextAll]) {
+      mergedById.set(w.id, w.id === updatedWord.id ? updatedWord : w);
+    }
+    const nextDue = Array.from(mergedById.values()).filter((w) =>
+      isVocabWordDueOnDate(w, vocab.dateKey),
+    );
     props.onVocabUpdated({
       ...vocab,
       todayWords: nextToday,
+      dueWords: nextDue,
       allWords: nextAll,
       targetForChat: patchList(vocab.targetForChat),
       stats: {
         ...vocab.stats,
+        dueTodayCount: nextDue.length,
         learnedCount: nextAll.filter((w) => w.status === 'learning' || w.status === 'mastered').length,
         masteredCount: nextAll.filter((w) => w.status === 'mastered').length,
         totalChatReuses: nextAll.reduce((sum, w) => sum + w.usageCountInChat, 0),
@@ -129,6 +149,20 @@ export function VocabularyLab(props: VocabularyLabProps) {
     }
   };
 
+  const handleSm2Review = async (word: UserVocabWord, grade: VocabReviewGrade) => {
+    if (reviewingWordId === word.id) return;
+    setReviewingWordId(word.id);
+    setErrorMsg(null);
+    try {
+      const res = await reviewVocabWordSm2(props.token, word.id, grade);
+      replaceWordInPayload(res.word);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'SM-2 saqlashda xato');
+    } finally {
+      setReviewingWordId((curr) => (curr === word.id ? null : curr));
+    }
+  };
+
   const statusLabel = (st: UserVocabWord['status']) =>
     st === 'mastered'
       ? t.vocabStatusMastered
@@ -154,6 +188,13 @@ export function VocabularyLab(props: VocabularyLabProps) {
             <span>
               📚 {vocab.stats.todayCount}/{vocab.stats.dailyTarget}
             </span>
+            <button
+              type="button"
+              className="growth-due-jump"
+              onClick={() => setFilter('due')}
+            >
+              🔁 {t.vocabFilterDue}: {dueCount}
+            </button>
             <span>✓ {vocab.stats.masteredCount}</span>
             <span>
               💬 {t.vocabChatReusesLabel} {vocab.stats.totalChatReuses}
@@ -189,6 +230,19 @@ export function VocabularyLab(props: VocabularyLabProps) {
           </button>
           <button
             type="button"
+            className={
+              filter === 'due'
+                ? 'pill active'
+                : dueCount > 0
+                  ? 'pill pill-due-highlight'
+                  : 'pill'
+            }
+            onClick={() => setFilter('due')}
+          >
+            🔁 {t.vocabFilterDue} ({dueCount})
+          </button>
+          <button
+            type="button"
             className={filter === 'all' ? 'pill active' : 'pill'}
             onClick={() => setFilter('all')}
           >
@@ -206,10 +260,19 @@ export function VocabularyLab(props: VocabularyLabProps) {
         {errorMsg && <div className="error-banner">{errorMsg}</div>}
       </div>
 
+      {filter === 'due' && visibleWords.length === 0 && (
+        <div className="result-card vocab-empty-due">
+          <span>🎉 {t.vocabSm2EmptyDue}</span>
+        </div>
+      )}
+
       <div className="vocab-list">
         {visibleWords.map((w) => {
           const isExpanded = expandedWordId === w.id;
           const isLoading = loadingWordId === w.id;
+          const isReviewing = reviewingWordId === w.id;
+          const isDue = vocab ? isVocabWordDueOnDate(w, vocab.dateKey) : false;
+          const previews = previewSm2NextIntervals(w);
           return (
             <article
               key={w.id}
@@ -236,6 +299,15 @@ export function VocabularyLab(props: VocabularyLabProps) {
                   <span className={`vocab-status-pill status-${w.status}`}>
                     {statusLabel(w.status)}
                   </span>
+                  {isDue ? (
+                    <span className="vocab-due-badge">⏰ {t.vocabSm2DueBadge}</span>
+                  ) : (
+                    w.lastUsedAt && (
+                      <span className="vocab-next-badge">
+                        ⏱ {t.vocabSm2DaysShort(w.intervalDays)} · EF {w.easeFactor.toFixed(1)}
+                      </span>
+                    )
+                  )}
                 </div>
               </div>
 
@@ -268,6 +340,39 @@ export function VocabularyLab(props: VocabularyLabProps) {
                 >
                   {w.status === 'mastered' ? t.vocabMarkLearning : t.vocabMarkMastered}
                 </button>
+              </div>
+
+              <div className="sm2-review-bar" role="group" aria-label="SM-2 review">
+                <span className="sm2-label">SM-2</span>
+                <div className="sm2-btn-row">
+                  <button
+                    type="button"
+                    className="btn-sm2 sm2-hard"
+                    disabled={isReviewing}
+                    onClick={() => void handleSm2Review(w, 'hard')}
+                  >
+                    <span>{t.vocabSm2Hard}</span>
+                    <small>{t.vocabSm2DaysShort(previews.hard)}</small>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-sm2 sm2-good"
+                    disabled={isReviewing}
+                    onClick={() => void handleSm2Review(w, 'good')}
+                  >
+                    <span>{t.vocabSm2Good}</span>
+                    <small>{t.vocabSm2DaysShort(previews.good)}</small>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-sm2 sm2-easy"
+                    disabled={isReviewing}
+                    onClick={() => void handleSm2Review(w, 'easy')}
+                  >
+                    <span>{t.vocabSm2Easy}</span>
+                    <small>{t.vocabSm2DaysShort(previews.easy)}</small>
+                  </button>
+                </div>
               </div>
 
               {isExpanded && w.examplesJson.length > 0 && (

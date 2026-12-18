@@ -24,9 +24,11 @@ import { analyzeAccent, type AccentAnalysisResult } from './integrations/accentA
 import { isAzureF0Configured } from './integrations/azureF0.js';
 import { parseJsonClean } from './integrations/jsonExtractor.js';
 import {
+  computeSm2ReviewUpdate,
   detectLearnedWordsUsedInText,
   generateDailyVocabularyBatch,
   generateTenSentencesForWord,
+  isVocabWordDueToday,
   selectActiveTargetVocabForChat,
 } from './domain/vocabEngine.js';
 import {
@@ -237,14 +239,17 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const todayKey = getTashkentDateKey();
     const allWords = await deps.store.listVocabWords(userId);
     const todayWords = allWords.filter((w) => w.assignedDate === todayKey);
-    const targetForChat = selectActiveTargetVocabForChat(allWords, 5);
+    const dueWords = allWords.filter((w) => isVocabWordDueToday(w, todayKey));
+    const targetForChat = selectActiveTargetVocabForChat(allWords, 5, todayKey);
     return {
       dateKey: todayKey,
       todayWords,
+      dueWords,
       allWords: allWords.slice(0, 60),
       targetForChat,
       stats: {
         todayCount: todayWords.length,
+        dueTodayCount: dueWords.length,
         dailyTarget: 10,
         learnedCount: allWords.filter((w) => w.status === 'learning' || w.status === 'mastered').length,
         masteredCount: allWords.filter((w) => w.status === 'mastered').length,
@@ -1559,6 +1564,35 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     });
     scheduleMemoryRefresh(claims.sub);
     return { word: updated };
+  });
+
+  app.post('/api/v1/vocab/words/:id/review', async (req, reply) => {
+    const claims = await requireAuth(req);
+    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
+    const word = await deps.store.getVocabWordById(claims.sub, id);
+    if (!word) {
+      return reply.status(404).send({ error: 'WORD_NOT_FOUND', message: 'So‘z topilmadi.' });
+    }
+
+    const body = z
+      .object({
+        grade: z.enum(['hard', 'good', 'easy']),
+      })
+      .parse(req.body ?? {});
+
+    const review = computeSm2ReviewUpdate(word, body.grade);
+    const updated = await deps.store.upsertVocabWord({
+      userId: claims.sub,
+      assignedDate: word.assignedDate,
+      word: word.word,
+      meaningLocalized: word.meaningLocalized,
+      status: review.status,
+      easeFactor: review.easeFactor,
+      intervalDays: review.intervalDays,
+      lastUsedAt: review.lastUsedAt,
+    });
+    scheduleMemoryRefresh(claims.sub);
+    return { word: updated, review };
   });
 
   // 13) Dedicated Cross-App Learner Memory & Analysis AI Endpoints

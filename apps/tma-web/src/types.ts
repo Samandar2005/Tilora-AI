@@ -220,13 +220,26 @@ export interface UserVocabWord {
   updatedAt: string;
 }
 
+export type VocabReviewGrade = 'hard' | 'good' | 'easy';
+
+export interface VocabReviewMeta {
+  grade: VocabReviewGrade;
+  easeFactor: number;
+  intervalDays: number;
+  lastUsedAt: string;
+  nextReviewDate: string;
+  status: UserVocabWord['status'];
+}
+
 export interface DailyVocabPayload {
   dateKey: string;
   todayWords: UserVocabWord[];
+  dueWords?: UserVocabWord[];
   allWords: UserVocabWord[];
   targetForChat: UserVocabWord[];
   stats: {
     todayCount: number;
+    dueTodayCount?: number;
     dailyTarget: number;
     learnedCount: number;
     masteredCount: number;

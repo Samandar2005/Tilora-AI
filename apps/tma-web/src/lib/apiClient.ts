@@ -16,6 +16,8 @@ import type {
   UiLang,
   UserProfile,
   UserVocabWord,
+  VocabReviewGrade,
+  VocabReviewMeta,
   WaitlistResult,
 } from '../types.ts';
 
@@ -567,6 +569,18 @@ export async function updateVocabWordStatus(
   return apiRequest(
     `/api/v1/vocab/words/${encodeURIComponent(wordId)}`,
     { method: 'PATCH', body: JSON.stringify({ status }) },
+    token,
+  );
+}
+
+export async function reviewVocabWordSm2(
+  token: string,
+  wordId: string,
+  grade: VocabReviewGrade,
+): Promise<{ word: UserVocabWord; review: VocabReviewMeta }> {
+  return apiRequest(
+    `/api/v1/vocab/words/${encodeURIComponent(wordId)}/review`,
+    { method: 'POST', body: JSON.stringify({ grade }) },
     token,
   );
 }

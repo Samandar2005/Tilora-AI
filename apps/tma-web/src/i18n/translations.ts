@@ -12,8 +12,15 @@ export interface TranslationPack {
   vocabTopicPlaceholder: string;
   vocabGenerateBtn: string;
   vocabFilterToday: string;
+  vocabFilterDue: string;
   vocabFilterAll: string;
   vocabFilterMastered: string;
+  vocabSm2Hard: string;
+  vocabSm2Good: string;
+  vocabSm2Easy: string;
+  vocabSm2DueBadge: string;
+  vocabSm2DaysShort: (days: number) => string;
+  vocabSm2EmptyDue: string;
   vocabChatReusesLabel: string;
   vocabOpenTenSentences: string;
   vocabHideSentences: string;
@@ -180,8 +187,15 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     vocabTopicPlaceholder: 'Mavzu yozing (masalan: IT, restoran, sayohat...)',
     vocabGenerateBtn: '+ Yangi 10 ta so‘z',
     vocabFilterToday: 'Bugun',
+    vocabFilterDue: 'Bugun takrorlash',
     vocabFilterAll: 'Hammasi',
     vocabFilterMastered: 'Yodlangan',
+    vocabSm2Hard: 'Qiyin',
+    vocabSm2Good: 'O‘rta',
+    vocabSm2Easy: 'Oson',
+    vocabSm2DueBadge: 'Bugun takror',
+    vocabSm2DaysShort: (days) => `${days} kun`,
+    vocabSm2EmptyDue: 'Bugun takrorlanadigan barcha so‘zlar ko‘rib chiqildi!',
     vocabChatReusesLabel: 'Chatda ishlatildi:',
     vocabOpenTenSentences: '10 ta gap tuzish / ko‘rish',
     vocabHideSentences: 'Gaplarni yopish',
@@ -339,8 +353,15 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     vocabTopicPlaceholder: 'Мавзу ёзинг (масалан: IT, саёҳат, иш...)',
     vocabGenerateBtn: '+ Янги 10 та сўз',
     vocabFilterToday: 'Бугун',
+    vocabFilterDue: 'Бугун такрорлаш',
     vocabFilterAll: 'Ҳаммаси',
     vocabFilterMastered: 'Ёдланган',
+    vocabSm2Hard: 'Қийин',
+    vocabSm2Good: 'Ўрта',
+    vocabSm2Easy: 'Осон',
+    vocabSm2DueBadge: 'Бугун такрор',
+    vocabSm2DaysShort: (days) => `${days} кун`,
+    vocabSm2EmptyDue: 'Бугун такрорланадиган барча сўзлар кўриб чиқилди!',
     vocabChatReusesLabel: 'Чатда ишлатилди:',
     vocabOpenTenSentences: '10 та гап тузиш / кўриш',
     vocabHideSentences: 'Гапларни ёпиш',
@@ -498,8 +519,15 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     vocabTopicPlaceholder: 'Тема (например: IT, ресторан, путешествие...)',
     vocabGenerateBtn: '+ Новые 10 слов',
     vocabFilterToday: 'Сегодня',
+    vocabFilterDue: 'Повторить сегодня',
     vocabFilterAll: 'Все',
     vocabFilterMastered: 'Выучено',
+    vocabSm2Hard: 'Сложно',
+    vocabSm2Good: 'Норм',
+    vocabSm2Easy: 'Легко',
+    vocabSm2DueBadge: 'Пора повторить',
+    vocabSm2DaysShort: (days) => `${days} дн.`,
+    vocabSm2EmptyDue: 'Все слова на сегодня повторены!',
     vocabChatReusesLabel: 'В диалоге:',
     vocabOpenTenSentences: 'Составить / открыть 10 фраз',
     vocabHideSentences: 'Скрыть фразы',
@@ -657,8 +685,15 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     vocabTopicPlaceholder: 'Custom topic (e.g. software, cafe, travel...)',
     vocabGenerateBtn: '+ 10 New Words',
     vocabFilterToday: 'Today',
+    vocabFilterDue: 'Due Today',
     vocabFilterAll: 'All',
     vocabFilterMastered: 'Mastered',
+    vocabSm2Hard: 'Hard',
+    vocabSm2Good: 'Good',
+    vocabSm2Easy: 'Easy',
+    vocabSm2DueBadge: 'Due now',
+    vocabSm2DaysShort: (days) => `${days}d`,
+    vocabSm2EmptyDue: 'All caught up! No cards due for review right now.',
     vocabChatReusesLabel: 'Used in chat:',
     vocabOpenTenSentences: 'Generate / View 10 Sentences',
     vocabHideSentences: 'Hide Sentences',

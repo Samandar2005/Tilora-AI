@@ -3,9 +3,11 @@ import {
   buildCalibratedLiveVoiceCoachPrompt,
 } from '../src/domain/uzbekAccentCalibration.js';
 import {
+  computeSm2ReviewUpdate,
   detectLearnedWordsUsedInText,
   generateDailyVocabularyBatch,
   generateTenSentencesForWord,
+  isVocabWordDueToday,
 } from '../src/domain/vocabEngine.js';
 import { analyzeAndUpdateLearnerMemory } from '../src/integrations/learnerMemoryAi.js';
 import { buildApp } from '../src/server.js';
@@ -278,6 +280,100 @@ describe('Daily 10-Word Vocabulary, 10 Sentences per Word & Cross-App Learner Me
       },
     ]);
     expect(matched).toHaveLength(1);
+    await app.close();
+  });
+
+  it('schedules SM-2 vocabulary reviews (hard/good/easy), updates due queue, and persists via /api/v1/vocab/words/:id/review', async () => {
+    const now = new Date('2026-12-18T12:00:00.000Z'); // 2026-12-18 17:00 Tashkent
+    const todayKey = '2026-12-18';
+
+    // Fresh unreviewed word is due today
+    const freshWord = {
+      status: 'new' as const,
+      easeFactor: 2.5,
+      intervalDays: 1,
+      lastUsedAt: null,
+    };
+    expect(isVocabWordDueToday(freshWord, todayKey)).toBe(true);
+
+    // 1) Good -> 2d, then 6d, then ease-scaled -> mastered at >=14d
+    const r1 = computeSm2ReviewUpdate(freshWord, 'good', now);
+    expect(r1.intervalDays).toBe(2);
+    expect(r1.nextReviewDate).toBe('2026-12-20');
+    expect(isVocabWordDueToday(r1, '2026-12-19')).toBe(false);
+    expect(isVocabWordDueToday(r1, '2026-12-20')).toBe(true);
+
+    const r2 = computeSm2ReviewUpdate(r1, 'good', new Date('2026-12-20T10:00:00.000Z'));
+    expect(r2.intervalDays).toBe(6);
+
+    const r3 = computeSm2ReviewUpdate(r2, 'easy', new Date('2026-12-26T10:00:00.000Z'));
+    expect(r3.intervalDays).toBeGreaterThanOrEqual(14);
+    expect(r3.status).toBe('mastered');
+
+    // Hard resets interval back to 1 day & status back to learning
+    const hardReset = computeSm2ReviewUpdate(r3, 'hard', new Date('2027-01-15T10:00:00.000Z'));
+    expect(hardReset.intervalDays).toBe(1);
+    expect(hardReset.easeFactor).toBeLessThan(r3.easeFactor);
+    expect(hardReset.status).toBe('learning');
+
+    // 2) HTTP endpoint flow
+    const store = new InMemoryTiloraStore();
+    const quotaGuard = new QuotaGuard(store, null);
+    const app = await buildApp({
+      store,
+      quotaGuard,
+      generateLlmFn: async () => ({
+        provider: 'groq-llama-3.3',
+        sessionUuid: 'anon-sm2',
+        latencyMs: 25,
+        attempts: [],
+        data: JSON.stringify({
+          words: [
+            { word: 'resilient', ipa: '/rɪˈzɪljənt/', partOfSpeech: 'adjective', cefrLevel: 'B2', topic: 'IT', meaningLocalized: 'chidamli' },
+          ],
+        }),
+      }),
+    });
+
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/register',
+      payload: {
+        username: 'sm2_learner',
+        displayName: 'SM2 Learner',
+        password: 'Password123!',
+      },
+    });
+    const { token } = reg.json();
+
+    const dailyBefore = await app.inject({
+      method: 'GET',
+      url: '/api/v1/vocab/daily',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(dailyBefore.statusCode).toBe(200);
+    expect(dailyBefore.json().stats.dueTodayCount).toBe(10);
+    const targetWord = dailyBefore.json().todayWords[0];
+
+    const reviewRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/vocab/words/${targetWord.id}/review`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { grade: 'easy' },
+    });
+    expect(reviewRes.statusCode).toBe(200);
+    expect(reviewRes.json().word.intervalDays).toBe(4);
+    expect(reviewRes.json().word.easeFactor).toBeCloseTo(2.6, 2);
+    expect(reviewRes.json().review.grade).toBe('easy');
+
+    const dailyAfter = await app.inject({
+      method: 'GET',
+      url: '/api/v1/vocab/daily',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(dailyAfter.statusCode).toBe(200);
+    expect(dailyAfter.json().stats.dueTodayCount).toBe(9);
+
     await app.close();
   });
 });
