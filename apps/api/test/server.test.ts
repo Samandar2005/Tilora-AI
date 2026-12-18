@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { env } from '../src/config/env.js';
+import { llmProviderCooldown } from '../src/integrations/providerCooldown.js';
 import { buildApp } from '../src/server.js';
 import { QuotaGuard } from '../src/services/quotaGuard.js';
 import { InMemoryTiloraStore } from '../src/store/tiloraStore.js';
@@ -243,6 +244,33 @@ describe('Tilora Fastify API Endpoints', () => {
     });
     expect(prodBlocked.statusCode).toBe(404);
     env.APP_ENV = prevEnv;
+
+    // Internal provider telemetry endpoint (requires gateway secret, exposes zero keys)
+    const forbiddenStatus = await app.inject({
+      method: 'GET',
+      url: '/api/v1/internal/providers/status',
+    });
+    expect(forbiddenStatus.statusCode).toBe(403);
+
+    const statusRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/internal/providers/status',
+      headers: { 'x-internal-gateway-secret': env.INTERNAL_GATEWAY_SECRET },
+    });
+    expect(statusRes.statusCode).toBe(200);
+    expect(statusRes.json().llm).toHaveLength(18);
+    expect(health.json().llmSummary.totalSupported).toBe(18);
+
+    llmProviderCooldown.markCooldown('baseten', 60_000, 'HTTP 402', Date.now(), 'credit_exhausted');
+    expect(llmProviderCooldown.isCoolingDown('baseten')).toBe(true);
+    const resetRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/internal/providers/reset',
+      headers: { 'x-internal-gateway-secret': env.INTERNAL_GATEWAY_SECRET },
+      payload: { provider: 'baseten', scope: 'llm' },
+    });
+    expect(resetRes.statusCode).toBe(200);
+    expect(llmProviderCooldown.isCoolingDown('baseten')).toBe(false);
 
     await app.close();
   });

@@ -13,6 +13,7 @@ export type TtsProviderName =
   | 'azure-f0'
   | 'deepgram-aura'
   | 'gemini-tts'
+  | 'baseten-tts'
   | 'text-fallback'
   | 'browser-tts';
 
@@ -296,6 +297,44 @@ async function synthesizeWithGeminiTts(
   return { buffer: res.buffer, mimeType: res.mimeType };
 }
 
+async function synthesizeWithBasetenTts(
+  text: string,
+  targetAccent: AccentTarget,
+  timeoutMs: number,
+): Promise<{ buffer: Buffer; mimeType: string }> {
+  const url = env.BASETEN_TTS_URL.trim();
+  const key = env.BASETEN_API_KEY.trim();
+  if (!url || !key) {
+    throw new ProviderNotConfiguredError('baseten-tts');
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'kokoro',
+        input: text,
+        voice: targetAccent === 'UK' ? 'bf_emma' : 'af_heart',
+        response_format: 'wav',
+      }),
+    });
+    if (!res.ok) {
+      throw new ProviderUnavailableError(`Baseten TTS HTTP ${res.status}`, { status: res.status });
+    }
+    const ctype = res.headers.get('content-type')?.split(';')[0]?.trim() || 'audio/wav';
+    return { buffer: Buffer.from(await res.arrayBuffer()), mimeType: ctype };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * TTS Fallback Chain (Section 3.2 & 3.4):
  * RAM Cache ($0) -> Cloudflare R2 static cache ($0) -> Kokoro-82M (Oracle VPS) -> Azure F0 -> Deepgram Aura -> Gemini TTS (lite <-> flash)
@@ -375,6 +414,10 @@ export async function synthesizeWithFallback(params: {
           timeoutMs,
           params.preferSecondaryGemini ?? false,
         ),
+    },
+    {
+      name: 'baseten-tts',
+      fn: () => synthesizeWithBasetenTts(params.text, targetAccent, timeoutMs),
     },
   ];
 

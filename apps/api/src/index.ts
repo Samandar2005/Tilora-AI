@@ -5,6 +5,7 @@ import { Redis } from 'ioredis';
 import { startTelegramPolling } from './bot/telegramBot.js';
 import { env } from './config/env.js';
 import { seedScenarios } from './domain/seedScenarios.js';
+import { attachCooldownRedis, llmProviderCooldown } from './integrations/providerCooldown.js';
 import { buildApp } from './server.js';
 import { ensureDefaultProAccount } from './services/accountService.js';
 import { QuotaGuard } from './services/quotaGuard.js';
@@ -40,10 +41,27 @@ async function bootstrap(): Promise<void> {
   if (env.REDIS_URL.trim()) {
     redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 2 });
     await redis.ping();
-    console.log('[TiloraAPI] Redis kvota himoyasi ulandi.');
+    await attachCooldownRedis(redis);
+    console.log('[TiloraAPI] Redis kvota himoyasi va AI cooldown xotirasi ulandi.');
   } else {
     console.warn('[TiloraAPI] REDIS_URL kiritilmagan — DB/xotira kvota rejimida ishlamoqda.');
   }
+
+  llmProviderCooldown.setCreditExhaustedListener(({ provider, reason }) => {
+    console.warn(`[TiloraAIAlert] One-time/quota exhausted for ${provider}: ${reason}`);
+    const botToken = env.TELEGRAM_BOT_TOKEN.trim();
+    const adminChat = env.TELEGRAM_ADMIN_CHAT_ID.trim();
+    if (botToken && adminChat) {
+      void fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: adminChat,
+          text: `⚠️ Tilora AI Alert (${env.APP_ENV}): "${provider}" krediti tugadi (${reason}). Avtomatik zaxira provayderga o'tildi.`,
+        }),
+      }).catch(() => undefined);
+    }
+  });
 
   const quotaGuard = new QuotaGuard(store, redis);
   const app = await buildApp({ store, quotaGuard });

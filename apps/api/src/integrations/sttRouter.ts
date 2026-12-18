@@ -3,14 +3,21 @@ import { detectAudioContainer, transcodeToWavInRam } from '../audio/ramTranscode
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import { isAzureF0Configured } from './azureF0.js';
-import { audioProviderCooldown } from './providerCooldown.js';
+import {
+  audioProviderCooldown,
+  computeCooldownDurationMs,
+  llmProviderCooldown,
+} from './providerCooldown.js';
 import { isFallbackEligibleError, ProviderNotConfiguredError, ProviderUnavailableError } from './zeroBudgetRouter.js';
 
 export type SttProviderName =
   | 'deepgram-nova'
   | 'groq-whisper'
+  | 'cloudflare-whisper'
   | 'azure-f0'
-  | 'gemini-transcribe';
+  | 'gemini-transcribe'
+  | 'fireworks-whisper'
+  | 'baseten-whisper';
 
 export interface SttResult {
   provider: SttProviderName;
@@ -158,7 +165,11 @@ async function transcribeWithGemini(
 
   const ai = new GoogleGenAI({
     apiKey: key,
-    httpOptions: { apiVersion: 'v1beta', timeout: Math.max(10_000, timeoutMs) },
+    httpOptions: {
+      apiVersion: 'v1beta',
+      timeout: Math.max(10_000, timeoutMs),
+      retryOptions: { attempts: 1 },
+    },
   });
 
   const container = detectAudioContainer(audioBuffer, mimeType);
@@ -188,9 +199,129 @@ async function transcribeWithGemini(
   return response.text?.trim() ?? '';
 }
 
+async function transcribeWithCloudflareWhisper(
+  audioBuffer: Buffer,
+  timeoutMs: number,
+): Promise<string> {
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID.trim();
+  const token = env.CLOUDFLARE_AI_TOKEN.trim();
+  if (!accountId || !token) {
+    throw new ProviderNotConfiguredError('cloudflare-whisper');
+  }
+  if (
+    llmProviderCooldown.isDailyBudgetExceeded('cloudflare-workers-ai', {
+      maxDailyNeurons: env.CLOUDFLARE_DAILY_NEURON_LIMIT,
+    })
+  ) {
+    throw new ProviderUnavailableError('Cloudflare daily neuron budget reached', { status: 429 });
+  }
+
+  const model = env.CLOUDFLARE_AI_STT_MODEL.trim();
+  const isTurbo = model.includes('v3-turbo');
+  const bodyPayload = isTurbo
+    ? JSON.stringify({
+        audio: audioBuffer.toString('base64'),
+        task: 'transcribe',
+        language: 'en',
+      })
+    : JSON.stringify({
+        audio: Array.from(audioBuffer),
+      });
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`,
+      {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: bodyPayload,
+      },
+    );
+
+    if (!res.ok) {
+      throw new ProviderUnavailableError(`Cloudflare STT HTTP ${res.status}`, {
+        status: res.status,
+      });
+    }
+
+    const json = (await res.json()) as { result?: { text?: string } };
+    llmProviderCooldown.recordUsage('cloudflare-workers-ai', {
+      success: true,
+      estimatedNeurons: 25,
+    });
+    return json.result?.text?.trim() ?? '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function transcribeWithOpenAiWhisperEndpoint(opts: {
+  providerName: SttProviderName;
+  endpoint: string;
+  apiKey: string;
+  model: string;
+  audioBuffer: Buffer;
+  mimeType: string;
+  timeoutMs: number;
+}): Promise<string> {
+  if (!opts.apiKey) {
+    throw new ProviderNotConfiguredError(opts.providerName);
+  }
+
+  const ext = opts.mimeType.includes('wav')
+    ? 'wav'
+    : opts.mimeType.includes('mp3')
+      ? 'mp3'
+      : 'webm';
+  const form = new FormData();
+  form.append(
+    'file',
+    new Blob([new Uint8Array(opts.audioBuffer)], { type: opts.mimeType }),
+    `clip.${ext}`,
+  );
+  form.append('model', opts.model);
+  form.append('language', 'en');
+  form.append('response_format', 'json');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
+
+  try {
+    const res = await fetch(opts.endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${opts.apiKey}`,
+      },
+      body: form,
+    });
+
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '');
+      throw new ProviderUnavailableError(`${opts.providerName} HTTP ${res.status}`, {
+        status: res.status,
+        responseBody: bodyText.slice(0, 300),
+      });
+    }
+
+    const json = (await res.json()) as { text?: string };
+    return json.text?.trim() ?? '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Speech-to-Text Fallback Chain (Section 3.2 & 3.4):
- * Deepgram Nova ($200 credit) -> Groq Whisper-v3-turbo (free) -> Azure Speech F0 -> Gemini Transcribe
+ * Speech-to-Text Fallback Chain:
+ * Deepgram Nova -> Groq Whisper-v3-turbo (2h/day free) -> Cloudflare Whisper -> Azure Speech F0 ->
+ * Gemini Transcribe -> Fireworks Whisper ($1 buffer) -> Baseten Whisper ($30 buffer)
  * All audio stays strictly in RAM (Buffer).
  */
 export async function transcribeWithFallback(params: {
@@ -213,6 +344,10 @@ export async function transcribeWithFallback(params: {
       fn: () => transcribeWithGroqWhisper(params.audioBuffer, params.mimeType, timeoutMs),
     },
     {
+      name: 'cloudflare-whisper',
+      fn: () => transcribeWithCloudflareWhisper(params.audioBuffer, timeoutMs),
+    },
+    {
       name: 'azure-f0',
       fn: () => transcribeWithAzureF0(params.audioBuffer, params.mimeType, timeoutMs),
     },
@@ -220,9 +355,38 @@ export async function transcribeWithFallback(params: {
       name: 'gemini-transcribe',
       fn: () => transcribeWithGemini(params.audioBuffer, params.mimeType, timeoutMs),
     },
+    {
+      name: 'fireworks-whisper',
+      fn: () =>
+        transcribeWithOpenAiWhisperEndpoint({
+          providerName: 'fireworks-whisper',
+          endpoint: 'https://api.fireworks.ai/inference/v1/audio/transcriptions',
+          apiKey: env.FIREWORKS_API_KEY.trim(),
+          model: env.FIREWORKS_STT_MODEL,
+          audioBuffer: params.audioBuffer,
+          mimeType: params.mimeType,
+          timeoutMs,
+        }),
+    },
+    {
+      name: 'baseten-whisper',
+      fn: () =>
+        transcribeWithOpenAiWhisperEndpoint({
+          providerName: 'baseten-whisper',
+          endpoint: env.BASETEN_STT_URL.trim(),
+          apiKey: env.BASETEN_API_KEY.trim(),
+          model: 'whisper-large-v3',
+          audioBuffer: params.audioBuffer,
+          mimeType: params.mimeType,
+          timeoutMs,
+        }),
+    },
   ];
 
   for (const provider of chain) {
+    if (provider.name === 'baseten-whisper' && !env.BASETEN_STT_URL.trim()) {
+      continue;
+    }
     if (audioProviderCooldown.isCoolingDown(`stt:${provider.name}`)) {
       continue;
     }
@@ -238,10 +402,16 @@ export async function transcribeWithFallback(params: {
       if (err instanceof ProviderNotConfiguredError) {
         continue;
       }
-      const { eligible, code } = isFallbackEligibleError(err);
+      const { eligible, code, category, shouldCooldown } = isFallbackEligibleError(err);
       if (eligible) {
-        if (code === 401 || code === 403) {
-          audioProviderCooldown.markCooldown(`stt:${provider.name}`, 5 * 60_000, `HTTP ${code}`);
+        if (shouldCooldown && category) {
+          audioProviderCooldown.markCooldown(
+            `stt:${provider.name}`,
+            computeCooldownDurationMs(category),
+            `HTTP ${code}`,
+            Date.now(),
+            category,
+          );
         }
         console.warn(`[STTRouter] ${provider.name} band (${code}), zaxiraga o'tilmoqda...`);
         continue;

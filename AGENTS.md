@@ -38,10 +38,10 @@
 * **Telegram Mini App (`apps/tma-web`):** React 19, Vite 6, TypeScript, 4-alifbo i18n, WebAudio 16kHz PCM WAV & continuous VAD hands-free yozuvchi, dual-voice ijro, HTML5 1080×1920 Canvas Stories generatori.
 * **Flutter Mobile (`apps/mobile`):** Flutter 3.47.7 / Dart 3.13.5 MVVM arxitekturasi, Real-Time Dual-Voice Live Coach, SM-2 takrorlash algoritmi, oflayn DTM/IELTS/Shadowing kesh, Opus 16kbps/VAD/RNNoise/Auto-Resume audio yadrosi va 4 alifbo.
 * **Faol LLM/Audio Modellar (`.env.example` & `env.ts`):**
-  * Gemini LLM: `gemini-3.5-flash-lite` | STT: `gemini-3.5-transcribe` | TTS: `gemini-3.8-flash-lite-tts`
-  * Groq LLM: `openai/gpt-oss-120b` | STT: `whisper-large-v3-turbo`
-  * Cerebras LLM: `gpt-oss-120b`
-  * OpenRouter LLM: `nvidia/nemotron-3.5-lightning:free`
+  * Google AI Studio (bitta kalit ichida model zanjiri): `gemini-4-hydrogen` / `gemini-3.5-flash-lite` / `gemma-4-31b-it` | STT: `gemini-3.5-transcribe` | TTS: `gemini-3.8-flash-lite-tts`
+  * 1-Qator (Speaking): `Groq` (`openai/gpt-oss-120b` -> `llama-3.3-70b-versatile`, Whisper `whisper-large-v3-turbo`) -> `Cerebras` (`gpt-oss-120b` -> `qwen-3.8-27b`, 5 RPM guard) -> `SambaNova`
+  * 3-Qator (Kunlik/Haftalik Zaxira): `OpenRouter` (`:free` / `openrouter/free`), `Z.ai` (`glm-4.7-flash`), `Cloudflare Workers AI` (`10k neuron/kun` + Whisper), `GitHub Models`, `Token Harbor` (7 kunlik), `NVIDIA NIM` (faqat `dev/staging/content`)
+  * 4-Qator (Bir Martalik Kredit Buferi): `Tooken Club`, `Baseten`, `Alibaba Qwen` (90 kun), `Scaleway`, `Fireworks AI`, `Nebius AI`, `Unikey`, `OpenCode Zen`
   * Self-Hosted TTS: `Kokoro-82M` (`kokoro-onnx`, ARM64/x86_64 Docker)
 
 ---
@@ -57,7 +57,7 @@
 * `apps/api/src/domain/uzbekAccentCalibration.ts` — 12 juft O'zbek-L1 akustik chalg'ish matritsasi (`UZ_L1_CONFUSION_MATRIX`), real-hayot suhbat kontekstlari, so'z qismi xatosini ko'rsatish (`pinpoint_fixes`), yangi variantlar (`alternative_variants`) va maqtovsiz tabiiy mentor prompti
 * `apps/api/src/domain/scenarios.ts` & `seedScenarios.ts` — 14 ta mahalliylashtirilgan ssenariy
 * `apps/api/src/prompts/tiloraPrompts.ts` — 4 ta System Prompt (Roleplay, DTM/IELTS, Azure Coach, Gemini Native Audio)
-* `apps/api/src/integrations/zeroBudgetRouter.ts`, `smartCostRouter.ts` & `providerCooldown.ts` — Multi-provider LLM fallback, Pro 80/20 Smart Cost Router va 401/403 cooldown himoyasi
+* `apps/api/src/integrations/zeroBudgetRouter.ts`, `smartCostRouter.ts`, `providerCooldown.ts` & `jsonExtractor.ts` — 18 ta provayderli 4-qatorli Task-Aware LLM fallback router, `402`/`400` himoya, `<think>`/JSON tozalovchi, Cerebras RPM va Cloudflare neuron limiterlari, Redis-gibrid cooldown va `/api/v1/internal/providers/status` telemetriyasi
 * `apps/api/src/integrations/liveVoiceCoach.ts` — Variant B Real-Time Ikki Ovozli Yordamchi va Suhbatdosh (`better_native_variant`, `alternative_variants`, `pinpoint_fixes`, `turn_status`, `ai_partner_reply`, `next_reply_ideas` + `MadinaNeural`/`Kore` o'zbekcha ayol ovozi va `AriaNeural`/`SoniaNeural`/`Kore` inglizcha ayol ovozi)
 * `apps/api/src/training/datasetCollector.ts` — Rozilik asosidagi (`optInDataset`) PII-tozalangan WAV + `manifest.jsonl` o'quv dataset yig'uvchisi
 * `apps/api/src/audio/ramTranscoder.ts` — WebM/OGG/MP4 -> 16kHz PCM WAV RAM-pipe transkoderi (`0 MB` disk)
@@ -117,4 +117,9 @@ cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
   * `apps/tma-web`: 5-tabli navigatsiyaga `VocabularyLab.tsx` (`So'zlar` — 10 so'z, 10 ta gap, "Ovozli AI da mashq"), `LiveVoiceCoach.tsx` ichida AI Xotira + nishon so'zlar paneli va `AccountModal.tsx` ichida shaxsiy AI tahlil kartasi ulandi.
   * Gemini API Barqarorligi (`400 <10s` & `503` Failover): Barcha `@google/genai` mijozlarida minimal `timeout >= 10_000ms` (`12s`) o'rnatildi hamda `liveVoiceCoach.ts` va `accentAnalyzer.ts` da Gemini `503 UNAVAILABLE` / `429` paytida 45s cooldown + `Groq whisper-large-v3-turbo` -> `Groq gpt-oss-120b / Cerebras / OpenRouter` zaxira zanjiriga avtomatik o'tish ishga tushirildi.
   * Tekshiruvlar: API `34/34`, TMA `2/2`, `stress:50` `50/50` (`0 MB` disk audio, `max: 122ms`).
+* **[Yakunlandi] 9-Bosqich (18 ta Bepul va Bir Martalik Kreditli AI Provayderlarga Moslashtirish):**
+  * `env.ts` & `.env.example`: barcha 18 ta provayder uchun konfiguratsiya, karta bilan ochiladigan `OpenRouter` (`1000 RPD`), `Cerebras` (`CEREBRAS_RPM_LIMIT` 5->30), `SambaNova` (`$5`) yo'riqnomalari, `NVIDIA_NIM_ALLOW_PROD=false` litsenziya himoyasi, `ALIBABA_QUOTA_EXPIRES_AT`, hamda Google AI Studio bitta kalit ichidagi model zanjiri (`GEMINI_ANALYSIS_MODEL` / `GEMINI_FLASH_MODEL` / `GEMINI_FLASH_LITE_MODEL` / `GEMINI_GEMMA_MODEL`) qo'shildi.
+  * `providerCooldown.ts` + `index.ts`: ko'p darajali cooldown (`rpm_burst`, `daily_limit`, `weekly_limit`, `credit_exhausted`, `auth_or_retired`), ketma-ket `2` ta transient timeout karantini (`recordTransientFailure`), EWMA kechikish kuzatuvi (`avgLatencyMs`), Redis (`SCAN`/`SET PX`/`HINCRBY`) persistence, lokal RPM token-bucket (Cerebras/GitHub/OpenRouter/TokenHarbor) va Cloudflare kunlik neuron hisoblagichlari ishga tushirildi.
+  * `zeroBudgetRouter.ts`, `jsonExtractor.ts`, `uzbekAccentCalibration.ts`, `vocabEngine.ts`, `learnerMemoryAi.ts`, `liveVoiceCoach.ts`, `accentAnalyzer.ts`, `sttRouter.ts`, `ttsRouter.ts`, `smartCostRouter.ts`, `server.ts`: 4-qatorli Task-Aware routing (`speaking_realtime`, `long_context_analysis`, `batch_vocab_uz`), umumiy wall-clock vaqt byudjeti (`totalBudgetMs`), `long_context_analysis` da ishonchsiz relay (`Tooken Club`, `Unikey`) / promo (`OpenCode Zen`) lardan shaxsiy xotira maxfiyligi himoyasi (`skipped_policy`), rasmiy/Yevropa kreditlar (`Baseten`, `Scaleway`, `Alibaba Qwen`) ustuvorligi, Gemini Native Audio multi-model fallback (`liveVoiceCoach` + `accentAnalyzer`), `402`/`400` himoya, `<think>` JSON tozalovchi, ixcham fallback prompt (`compact: true`), Cloudflare/Fireworks/Baseten STT & Baseten TTS zaxiralari hamda `/api/v1/internal/providers/status` & `/api/v1/internal/providers/reset` endpointlari qo'shildi.
+  * Tekshiruvlar: API `42/42`, TMA `2/2`, `stress:50` `50/50` (`0 MB` disk audio).
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

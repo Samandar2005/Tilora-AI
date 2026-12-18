@@ -12,6 +12,7 @@ import {
 import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
 import { isAzureF0Configured } from './azureF0.js';
 import { scoreToColor } from './accentAnalyzer.js';
+import { parseJsonClean } from './jsonExtractor.js';
 import { audioProviderCooldown } from './providerCooldown.js';
 import { transcribeWithFallback } from './sttRouter.js';
 import {
@@ -21,6 +22,8 @@ import {
   synthesizeWithFallback,
 } from './ttsRouter.js';
 import { generateWithFallback, isFallbackEligibleError } from './zeroBudgetRouter.js';
+
+export { parseJsonClean };
 
 const UzRuleIdSchema = z.preprocess((val) => {
   if (val === null || val === undefined || val === '' || val === 0 || val === '0' || val === 'correct') {
@@ -108,32 +111,6 @@ export interface DualVoiceTurnResult {
   };
   sessionUuid: string;
   latencyMs: number;
-}
-
-export function parseJsonClean(raw: string): unknown {
-  const stripped = raw
-    .trim()
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/```$/i, '')
-    .trim();
-  const startIdx = stripped.indexOf('{');
-  const endIdx = stripped.lastIndexOf('}');
-  const jsonSlice =
-    startIdx >= 0 && endIdx > startIdx ? stripped.slice(startIdx, endIdx + 1) : stripped;
-
-  const unwrap = (val: unknown) => (Array.isArray(val) && val.length === 1 ? val[0] : val);
-
-  try {
-    return unwrap(JSON.parse(jsonSlice));
-  } catch {
-    // Repair common LLM formatting glitches: missing commas between objects (`}\n{`), trailing commas
-    const repaired = jsonSlice
-      .replace(/\}\s+\{/g, '},{')
-      .replace(/\]\s+\[/g, '],[')
-      .replace(/,\s*([}\]])/g, '$1');
-    return unwrap(JSON.parse(repaired));
-  }
 }
 
 /**
@@ -269,11 +246,30 @@ export async function runDualVoiceCoachTurn(params: {
       sessionUuid,
     });
     const cleanTranscript = sanitizeTextForFreeAi(stt.transcript, sessionUuid).sanitizedText;
-    const fallbackPrompt = `${promptText}\n\nVERBATIM SPOKEN ENGLISH TRANSCRIPT: "${cleanTranscript || 'Hello'}"\nAnalyze this exact transcript strictly according to all rules above (NO empty flattery, exact pinpoint_fixes & alternative_variants) and return ONLY the valid compact JSON object.`;
-    const llm = await llmFn(fallbackPrompt, 'en_roleplay', {
+    const compactPromptText = buildCalibratedLiveVoiceCoachPrompt({
+      expectedText: sanitizedExpected,
+      conversationContext: sanitizedContext,
+      repairTarget: sanitizedRepair,
+      history: sanitizedHistory,
+      learnerMemory: sanitizedMemory,
+      targetVocab: params.targetVocab,
+      targetAccent: params.targetAccent,
+      uiLang: params.uiLang,
+      compact: true,
+    });
+    const fallbackPrompt = `${compactPromptText}\n\nVERBATIM SPOKEN ENGLISH TRANSCRIPT: "${cleanTranscript || 'Hello'}"\nAnalyze this exact transcript strictly according to all rules above (NO empty flattery, exact pinpoint_fixes & alternative_variants) and return ONLY the valid compact JSON object.`;
+    const llm = await llmFn(fallbackPrompt, 'speaking_realtime', {
       jsonMode: true,
       sessionUuid,
       timeoutMs: 12_000,
+      validateOutput: (raw) => {
+        try {
+          LiveVoiceAnalysisSchema.parse(parseJsonClean(raw));
+          return true;
+        } catch {
+          return false;
+        }
+      },
     });
     return {
       analysis: LiveVoiceAnalysisSchema.parse(parseJsonClean(llm.data)),
@@ -291,11 +287,16 @@ export async function runDualVoiceCoachTurn(params: {
     );
   } else {
     const { key } = getActiveGeminiKey(env);
-    const geminiKeyCooldown = `analyzer:${env.GEMINI_FLASH_MODEL}`;
-    const canTryGemini = Boolean(key) && !audioProviderCooldown.isCoolingDown(geminiKeyCooldown);
+    const geminiModels = Array.from(
+      new Set(
+        [env.GEMINI_FLASH_MODEL, env.GEMINI_ANALYSIS_MODEL, env.GEMINI_FLASH_LITE_MODEL].filter(
+          Boolean,
+        ),
+      ),
+    ).filter((model) => !audioProviderCooldown.isCoolingDown(`analyzer:${model}`));
 
     let geminiParsed: LiveVoiceAnalysis | null = null;
-    if (canTryGemini) {
+    if (key && geminiModels.length > 0) {
       const ai = new GoogleGenAI({
         apiKey: key,
         httpOptions: {
@@ -306,10 +307,13 @@ export async function runDualVoiceCoachTurn(params: {
         },
       });
 
-      const invokeGemini = async (useGenerateContentFallback: boolean): Promise<string> => {
+      const invokeGemini = async (
+        model: string,
+        useGenerateContentFallback: boolean,
+      ): Promise<string> => {
         if (useGenerateContentFallback) {
           const gen = await ai.models.generateContent({
-            model: env.GEMINI_FLASH_MODEL,
+            model,
             contents: [
               { text: promptText },
               {
@@ -330,7 +334,7 @@ export async function runDualVoiceCoachTurn(params: {
 
         const interaction = await ai.interactions.create(
           {
-            model: env.GEMINI_FLASH_MODEL,
+            model,
             store: false,
             input: [
               { type: 'text', text: promptText },
@@ -354,25 +358,33 @@ export async function runDualVoiceCoachTurn(params: {
         return interaction.output_text ?? '';
       };
 
-      try {
-        const rawText = await invokeGemini(false);
-        if (!rawText) {
-          throw new Error('Live Voice Coach analyzer returned empty output');
-        }
-        geminiParsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(rawText));
-      } catch (primaryErr) {
-        const { eligible, code } = isFallbackEligibleError(primaryErr);
-        if (eligible) {
-          audioProviderCooldown.markCooldown(
-            geminiKeyCooldown,
-            code === 401 || code === 403 ? 5 * 60_000 : 45_000,
-            `HTTP ${code}`,
-          );
-        } else {
+      for (const model of geminiModels) {
+        const geminiKeyCooldown = `analyzer:${model}`;
+        try {
+          const rawText = await invokeGemini(model, false);
+          if (!rawText) {
+            throw new Error(`Live Voice Coach analyzer (${model}) returned empty output`);
+          }
+          geminiParsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(rawText));
+          analyzerProvider = model;
+          break;
+        } catch (primaryErr) {
+          const { eligible, code } = isFallbackEligibleError(primaryErr);
+          if (eligible) {
+            audioProviderCooldown.markCooldown(
+              geminiKeyCooldown,
+              code === 401 || code === 403 ? 5 * 60_000 : 45_000,
+              `HTTP ${code}`,
+            );
+            if (code === 401 || code === 403) break;
+            continue;
+          }
           try {
-            const fallbackRaw = await invokeGemini(true);
+            const fallbackRaw = await invokeGemini(model, true);
             if (fallbackRaw) {
               geminiParsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(fallbackRaw));
+              analyzerProvider = model;
+              break;
             }
           } catch (secondaryErr) {
             const sec = isFallbackEligibleError(secondaryErr);

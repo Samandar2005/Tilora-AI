@@ -18,6 +18,7 @@ import {
   isAzureF0Configured,
   type AzureF0QuotaTracker,
 } from './azureF0.js';
+import { parseJsonClean } from './jsonExtractor.js';
 import { audioProviderCooldown } from './providerCooldown.js';
 import { transcribeWithFallback } from './sttRouter.js';
 import { generateWithFallback, isFallbackEligibleError } from './zeroBudgetRouter.js';
@@ -65,14 +66,7 @@ export function scoreToColor(score: number): AccentColor {
 }
 
 function normalizeJsonOutput(raw: string): unknown {
-  const cleaned = raw
-    .trim()
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/```$/i, '')
-    .trim();
-  const parsed = JSON.parse(cleaned);
-  return Array.isArray(parsed) && parsed.length === 1 ? parsed[0] : parsed;
+  return parseJsonClean(raw);
 }
 
 const GEMINI_ACCENT_JSON_SCHEMA = {
@@ -124,8 +118,13 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
   const start = performance.now();
   const sessionUuid = params.sessionUuid ?? createAnonymousSessionUuid();
   const { key } = getActiveGeminiKey(env);
-  const cooldownKey = `accent:${env.GEMINI_FLASH_MODEL}`;
-  const canTryGemini = Boolean(key) && !audioProviderCooldown.isCoolingDown(cooldownKey);
+  const geminiModels = Array.from(
+    new Set(
+      [env.GEMINI_FLASH_MODEL, env.GEMINI_ANALYSIS_MODEL, env.GEMINI_FLASH_LITE_MODEL].filter(
+        Boolean,
+      ),
+    ),
+  ).filter((model) => !audioProviderCooldown.isCoolingDown(`accent:${model}`));
 
   const sanitizedExpected = sanitizeTextForFreeAi(
     params.expectedTextOrPrompt,
@@ -148,45 +147,59 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
   let rawText: string | undefined;
   let accentProvider = 'gemini-native-audio';
 
-  if (canTryGemini) {
-    try {
-      const ai = new GoogleGenAI({
-        apiKey: key,
-        httpOptions: {
-          apiVersion: 'v1beta',
-          timeout: 15_000,
-          retryOptions: { attempts: 1 },
-        },
-      });
-      const interaction = await ai.interactions.create(
-        {
-          model: env.GEMINI_FLASH_MODEL,
-          store: false,
-          input: [
-            { type: 'text', text: promptText },
-            {
-              type: 'audio',
-              data: params.audioBuffer.toString('base64'),
-              mime_type: normalizedMime,
+  if (key && geminiModels.length > 0) {
+    const ai = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: {
+        apiVersion: 'v1beta',
+        timeout: 15_000,
+        retryOptions: { attempts: 1 },
+      },
+    });
+
+    for (const model of geminiModels) {
+      const cooldownKey = `accent:${model}`;
+      try {
+        const interaction = await ai.interactions.create(
+          {
+            model,
+            store: false,
+            input: [
+              { type: 'text', text: promptText },
+              {
+                type: 'audio',
+                data: params.audioBuffer.toString('base64'),
+                mime_type: normalizedMime,
+              },
+            ],
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: GEMINI_ACCENT_JSON_SCHEMA,
             },
-          ],
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: GEMINI_ACCENT_JSON_SCHEMA,
+            generation_config: {
+              temperature: 0.2,
+            },
           },
-          generation_config: {
-            temperature: 0.2,
-          },
-        },
-        { maxRetries: 0 },
-      );
-      rawText = interaction.output_text;
-    } catch (err) {
-      const { eligible, code } = isFallbackEligibleError(err);
-      if (eligible) {
-        audioProviderCooldown.markCooldown(cooldownKey, 45_000, `HTTP ${code}`);
-      } else {
+          { maxRetries: 0 },
+        );
+        if (interaction.output_text) {
+          rawText = interaction.output_text;
+          accentProvider =
+            model === env.GEMINI_FLASH_MODEL ? 'gemini-native-audio' : `gemini-native-audio:${model}`;
+          break;
+        }
+      } catch (err) {
+        const { eligible, code } = isFallbackEligibleError(err);
+        if (eligible) {
+          audioProviderCooldown.markCooldown(
+            cooldownKey,
+            code === 401 || code === 403 ? 5 * 60_000 : 45_000,
+            `HTTP ${code}`,
+          );
+          if (code === 401 || code === 403) break;
+          continue;
+        }
         throw err;
       }
     }
@@ -201,10 +214,18 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
     });
     const cleanTranscript = sanitizeTextForFreeAi(stt.transcript, sessionUuid).sanitizedText;
     const llmPrompt = `${promptText}\n\nVERBATIM SPOKEN ENGLISH TRANSCRIPT (via ${stt.provider}): "${cleanTranscript || sanitizedExpected}"\nCompare this against expected target "${sanitizedExpected}" for Uzbek L1 interference and return ONLY the JSON.`;
-    const llmRes = await generateWithFallback(llmPrompt, 'en_roleplay', {
+    const llmRes = await generateWithFallback(llmPrompt, 'long_context_analysis', {
       jsonMode: true,
       sessionUuid,
       timeoutMs: 12_000,
+      validateOutput: (raw) => {
+        try {
+          AccentAnalysisSchema.parse(normalizeJsonOutput(raw));
+          return true;
+        } catch {
+          return false;
+        }
+      },
     });
     rawText = llmRes.data;
     accentProvider = `${stt.provider}+${llmRes.provider}`;

@@ -67,3 +67,22 @@ export function estimateProMonthlyMarginPct(params: {
     params.ultraLiveMinutesUsed * ULTRA_LIVE_COST_PER_MIN_USD;
   return Math.round(((revenueUsd - apiCostUsd) / revenueUsd) * 1000) / 10;
 }
+
+/**
+ * Decides whether a request may spill over into Row 4 one-time credit buffers
+ * (e.g., Tooken Club 10M, Baseten $30, Alibaba Qwen, Scaleway) when Rows 1-3 are exhausted.
+ * Background jobs & low-priority requests preserve one-time credits; live user sessions
+ * and Pro users always retain overflow protection.
+ */
+export function selectLlmBufferPolicy(params: {
+  isPro: boolean;
+  workload: 'live_voice' | 'roleplay' | 'exam' | 'background_batch';
+}): 'allow_credit_buffer' | 'free_only' {
+  if (params.workload === 'background_batch') {
+    return 'free_only';
+  }
+  if (params.isPro || params.workload === 'live_voice' || params.workload === 'exam') {
+    return 'allow_credit_buffer';
+  }
+  return 'allow_credit_buffer';
+}

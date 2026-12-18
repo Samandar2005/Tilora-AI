@@ -1,4 +1,4 @@
-import { parseJsonClean } from '../integrations/liveVoiceCoach.js';
+import { parseJsonClean } from '../integrations/jsonExtractor.js';
 import { generateWithFallback } from '../integrations/zeroBudgetRouter.js';
 import type {
   UserMemoryProfileRecord,
@@ -128,9 +128,10 @@ Return ONLY valid JSON:
   const seen = new Set<string>(excluded);
 
   try {
-    const res = await genFn(prompt, 'uz_feedback', {
+    const res = await genFn(prompt, 'batch_vocab_uz', {
       jsonMode: true,
       timeoutMs: 12_000,
+      preferTier: 'free_only',
     });
     const parsed = parseJsonClean(res.data) as { words?: Array<Partial<GeneratedVocabCandidate>> };
     for (const item of parsed.words ?? []) {
@@ -312,9 +313,10 @@ Return ONLY valid JSON:
   const seen = new Set<string>();
 
   try {
-    const res = await genFn(prompt, 'uz_feedback', {
+    const res = await genFn(prompt, 'batch_vocab_uz', {
       jsonMode: true,
       timeoutMs: 12_000,
+      preferTier: 'free_only',
     });
     const parsed = parseJsonClean(res.data) as {
       sentences?: Array<{ english?: string; localized?: string }>;

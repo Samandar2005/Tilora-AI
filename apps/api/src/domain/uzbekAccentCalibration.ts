@@ -82,6 +82,7 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
   history?: LiveCoachTurnMessage[];
   learnerMemory?: PromptLearnerMemoryContext | null;
   targetVocab?: PromptTargetVocabItem[];
+  compact?: boolean;
 }): string {
   const feedbackLanguage =
     params.uiLang === 'ru'
@@ -90,9 +91,11 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
         ? 'English (calm, direct coaching English)'
         : "Northern Uzbek (Latin script, calm matter-of-fact mentor Uzbek — NO cheesy praise)";
 
-  const confusionSummary = UZ_L1_CONFUSION_MATRIX.map(
-    (c) => `#${c.ruleId} ${c.targetIpa}->${c.uzbekSubstitution} (${c.samplePairs.join(', ')})`,
-  ).join('; ');
+  const confusionSummary = params.compact
+    ? UZ_L1_CONFUSION_MATRIX.map((c) => `#${c.ruleId}:${c.targetIpa}->${c.uzbekSubstitution}(${c.samplePairs[0]})`).join('; ')
+    : UZ_L1_CONFUSION_MATRIX.map(
+        (c) => `#${c.ruleId} ${c.targetIpa}->${c.uzbekSubstitution} (${c.samplePairs.join(', ')})`,
+      ).join('; ');
 
   const contextKey = (params.conversationContext ?? 'daily_life').split(':')[0].trim() as LiveCoachContextPreset;
   const presetDesc = LIVE_CONTEXT_DESCRIPTIONS[contextKey] ?? params.conversationContext ?? LIVE_CONTEXT_DESCRIPTIONS.daily_life;
@@ -103,8 +106,9 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
     ? `Conversation Mode: ${presetDesc} Custom context: "${customDetail}".`
     : `Conversation Mode: ${presetDesc}`;
 
+  const historyLimit = params.compact ? 3 : 6;
   const historyLines = (params.history ?? [])
-    .slice(-6)
+    .slice(-historyLimit)
     .map((m) => `${m.role === 'user' ? 'Learner' : 'AI Partner'}: "${m.text}"`)
     .join('\n');
 

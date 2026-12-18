@@ -1,7 +1,7 @@
 import { UZBEK_L1_RULES, type UiLang } from '../domain/phonetics.js';
 import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
 import type { TiloraStore, UserMemoryProfileRecord } from '../store/tiloraStore.js';
-import { parseJsonClean } from './liveVoiceCoach.js';
+import { parseJsonClean } from './jsonExtractor.js';
 import { generateWithFallback } from './zeroBudgetRouter.js';
 
 const UI_LANG_LABELS: Record<UiLang, string> = {
@@ -149,10 +149,11 @@ Output ONLY valid JSON:
 
   if (sanitizedUtterances.length > 0 || recentVocab.length > 0) {
     try {
-      const llmRes = await genFn(prompt, 'uz_feedback', {
+      const llmRes = await genFn(prompt, 'long_context_analysis', {
         jsonMode: true,
         timeoutMs: 12_000,
         sessionUuid,
+        preferTier: 'free_only',
       });
       aiData = parseJsonClean(llmRes.data) as typeof aiData;
     } catch {

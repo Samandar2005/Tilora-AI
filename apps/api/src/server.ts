@@ -22,6 +22,7 @@ import {
 } from './domain/phonetics.js';
 import { analyzeAccent, type AccentAnalysisResult } from './integrations/accentAnalyzer.js';
 import { isAzureF0Configured } from './integrations/azureF0.js';
+import { parseJsonClean } from './integrations/jsonExtractor.js';
 import {
   detectLearnedWordsUsedInText,
   generateDailyVocabularyBatch,
@@ -37,10 +38,14 @@ import {
   synthesizeLocalizedCoachVoice,
   type DualVoiceTurnResult,
 } from './integrations/liveVoiceCoach.js';
-import { selectProAudioTier } from './integrations/smartCostRouter.js';
+import { selectLlmBufferPolicy, selectProAudioTier } from './integrations/smartCostRouter.js';
 import { transcribeWithFallback } from './integrations/sttRouter.js';
 import { synthesizeWithFallback } from './integrations/ttsRouter.js';
-import { generateWithFallback } from './integrations/zeroBudgetRouter.js';
+import {
+  generateWithFallback,
+  getLlmProvidersStatusSnapshot,
+} from './integrations/zeroBudgetRouter.js';
+import { audioProviderCooldown, llmProviderCooldown } from './integrations/providerCooldown.js';
 import { buildExamExaminerPrompt, buildRoleplayPrompt } from './prompts/tiloraPrompts.js';
 import { createAnonymousSessionUuid } from './security/piiFilter.js';
 import {
@@ -292,6 +297,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   // 1) Health Check
   app.get('/health', async () => {
     const activeGemini = getActiveGeminiKey(env);
+    const llmSnapshot = getLlmProvidersStatusSnapshot();
+    const configuredLlm = llmSnapshot.filter((p) => p.status !== 'unconfigured');
     return {
       status: 'ok',
       service: 'tilora-api',
@@ -306,6 +313,61 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         azureF0: isAzureF0Configured(),
         kokoroTts: Boolean(env.KOKORO_TTS_URL),
       },
+      llmSummary: {
+        totalSupported: llmSnapshot.length,
+        configuredCount: configuredLlm.length,
+        readyCount: configuredLlm.filter((p) => p.status === 'ready').length,
+        coolingDownCount: configuredLlm.filter(
+          (p) =>
+            p.status === 'cooldown_rpm' ||
+            p.status === 'daily_exhausted' ||
+            p.status === 'weekly_exhausted',
+        ).length,
+        creditExhaustedCount: configuredLlm.filter((p) => p.status === 'credit_exhausted').length,
+      },
+    };
+  });
+
+  // 1b) Internal AI Provider Telemetry (secret-free status for all 18 providers)
+  app.get('/api/v1/internal/providers/status', async (req, reply) => {
+    const gwSecret = req.headers['x-internal-gateway-secret'];
+    if (gwSecret !== env.INTERNAL_GATEWAY_SECRET) {
+      return reply.status(403).send({ error: 'FORBIDDEN_GATEWAY' });
+    }
+
+    const llm = getLlmProvidersStatusSnapshot();
+    return {
+      env: env.APP_ENV,
+      llm,
+      audioCooldowns: audioProviderCooldown.getAllEntries(),
+    };
+  });
+
+  // 1c) Reset Cooldown/Exhausted Lock After Credit Top-Up or Key Refresh
+  app.post('/api/v1/internal/providers/reset', async (req, reply) => {
+    const gwSecret = req.headers['x-internal-gateway-secret'];
+    if (gwSecret !== env.INTERNAL_GATEWAY_SECRET) {
+      return reply.status(403).send({ error: 'FORBIDDEN_GATEWAY' });
+    }
+
+    const body = z
+      .object({
+        provider: z.string().min(1).max(64).optional(),
+        scope: z.enum(['llm', 'audio', 'all']).default('all'),
+      })
+      .parse(req.body ?? {});
+
+    if (body.scope === 'llm' || body.scope === 'all') {
+      llmProviderCooldown.clear(body.provider);
+    }
+    if (body.scope === 'audio' || body.scope === 'all') {
+      audioProviderCooldown.clear(body.provider);
+    }
+
+    return {
+      ok: true,
+      cleared: body.provider ?? 'all',
+      scope: body.scope,
     };
   });
 
@@ -693,6 +755,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       systemInstruction: promptPair.systemInstruction,
       jsonMode: true,
       sessionUuid,
+      preferTier: selectLlmBufferPolicy({ isPro, workload: isExam ? 'exam' : 'roleplay' }),
     });
 
     await deps.store.createConversationSession({
@@ -832,6 +895,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       systemInstruction: promptPair.systemInstruction,
       jsonMode: true,
       sessionUuid,
+      preferTier: selectLlmBufferPolicy({ isPro, workload: isExam ? 'exam' : 'roleplay' }),
     });
 
     await deps.store.createConversationSession({
@@ -1196,12 +1260,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       systemInstruction: promptPair.systemInstruction,
       jsonMode: true,
       sessionUuid,
+      preferTier: selectLlmBufferPolicy({ isPro: false, workload: 'live_voice' }),
     });
 
     let replyText = llmRes.data;
     let hints: unknown = null;
     try {
-      const parsed = JSON.parse(llmRes.data) as { reply?: string; hints?: unknown };
+      const parsed = parseJsonClean(llmRes.data) as { reply?: string; hints?: unknown };
       if (parsed.reply) replyText = parsed.reply;
       if (parsed.hints) hints = parsed.hints;
     } catch {

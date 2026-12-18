@@ -22,6 +22,13 @@ export function loadMonorepoEnv(): void {
 
 loadMonorepoEnv();
 
+const envBool = (defaultVal: boolean) =>
+  z
+    .string()
+    .optional()
+    .default(defaultVal ? 'true' : 'false')
+    .transform((v) => v.trim().toLowerCase() === 'true');
+
 const EnvSchema = z.object({
   APP_ENV: z.enum(['development', 'staging', 'production', 'content']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
@@ -34,8 +41,11 @@ const EnvSchema = z.object({
   GEMINI_API_KEY_CONTENT: z.string().optional().default(''),
   GEMINI_API_KEY: z.string().optional().default(''),
 
+  // Intra-key Gemini model chain (Google AI Studio)
+  GEMINI_ANALYSIS_MODEL: z.string().default('gemini-4-hydrogen'),
   GEMINI_FLASH_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_FLASH_LITE_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  GEMINI_GEMMA_MODEL: z.string().default('gemma-4-31b-it'),
   GEMINI_TTS_MODEL: z.string().default('gemini-3.8-flash-lite-tts'),
   GEMINI_TRANSCRIBE_MODEL: z.string().default('gemini-3.5-transcribe'),
 
@@ -43,6 +53,7 @@ const EnvSchema = z.object({
   TELEGRAM_BOT_TOKEN: z.string().optional().default(''),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional().default(''),
   TELEGRAM_BOT_POLLING: z.string().optional().default('auto'),
+  TELEGRAM_ADMIN_CHAT_ID: z.string().optional().default(''),
   TMA_WEB_URL: z.string().optional().default(''),
   TMA_ALLOWED_ORIGIN: z.string().default('*'),
 
@@ -54,16 +65,95 @@ const EnvSchema = z.object({
   FREE_DAILY_ACCENT_TESTS: z.coerce.number().int().positive().default(1),
   FREE_DAILY_VOICE_SEC: z.coerce.number().int().positive().default(180),
 
-  // Free Tier Fallback LLM & STT Providers
+  // --- Row 1 & Row 3: Daily / Weekly Recurring Free Providers ---
   GROQ_API_KEY: z.string().optional().default(''),
   GROQ_LLM_MODEL: z.string().default('openai/gpt-oss-120b'),
+  GROQ_FALLBACK_LLM_MODEL: z.string().default('llama-3.3-70b-versatile'),
   GROQ_STT_MODEL: z.string().default('whisper-large-v3-turbo'),
 
   CEREBRAS_API_KEY: z.string().optional().default(''),
   CEREBRAS_LLM_MODEL: z.string().default('gpt-oss-120b'),
+  CEREBRAS_FALLBACK_LLM_MODEL: z.string().default('qwen-3.8-27b'),
+  CEREBRAS_RPM_LIMIT: z.coerce.number().int().positive().default(5),
 
   OPENROUTER_API_KEY: z.string().optional().default(''),
   OPENROUTER_LLM_MODEL: z.string().default('nvidia/nemotron-3.5-lightning:free'),
+  OPENROUTER_FALLBACK_MODELS: z.string().default('openrouter/free,google/gemma-4-31b-it:free'),
+  OPENROUTER_DAILY_LIMIT: z.coerce.number().int().positive().default(50),
+
+  NVIDIA_NIM_API_KEY: z.string().optional().default(''),
+  NVIDIA_NIM_BASE_URL: z.string().default('https://integrate.api.nvidia.com/v1/chat/completions'),
+  NVIDIA_NIM_LLM_MODEL: z.string().default('deepseek-ai/deepseek-v4.1-flash'),
+  NVIDIA_NIM_ALLOW_PROD: envBool(false),
+
+  GITHUB_MODELS_TOKEN: z.string().optional().default(''),
+  GITHUB_MODELS_BASE_URL: z.string().default('https://models.github.ai/inference/chat/completions'),
+  GITHUB_MODELS_LLM_MODEL: z.string().default('openai/gpt-4o-mini'),
+  GITHUB_MODELS_RPM_LIMIT: z.coerce.number().int().positive().default(15),
+
+  CLOUDFLARE_ACCOUNT_ID: z.string().optional().default(''),
+  CLOUDFLARE_AI_TOKEN: z.string().optional().default(''),
+  CLOUDFLARE_AI_LLM_MODEL: z.string().default('@cf/meta/llama-3.3-70b-instruct-fp8-fast'),
+  CLOUDFLARE_AI_STT_MODEL: z.string().default('@cf/openai/whisper-large-v3-turbo'),
+  CLOUDFLARE_DAILY_NEURON_LIMIT: z.coerce.number().int().positive().default(9500),
+
+  ZAI_API_KEY: z.string().optional().default(''),
+  ZAI_BASE_URL: z.string().default('https://api.z.ai/api/paas/v4/chat/completions'),
+  ZAI_LLM_MODEL: z.string().default('glm-4.7-flash'),
+
+  TOKENHARBOR_API_KEY: z.string().optional().default(''),
+  TOKENHARBOR_BASE_URL: z.string().default('https://api.tokenharbor.ai/v1/chat/completions'),
+  TOKENHARBOR_LLM_MODEL: z.string().default('deepseek-v4.1-flash'),
+  TOKENHARBOR_RPM_LIMIT: z.coerce.number().int().positive().default(20),
+
+  // --- Row 4: One-Time Credit / Promo Overflow Buffers ---
+  TOOKEN_CLUB_API_KEY: z.string().optional().default(''),
+  TOOKEN_CLUB_BASE_URL: z.string().default('https://api.tooken.club/v1/chat/completions'),
+  TOOKEN_CLUB_LLM_MODEL: z.string().default('deepseek-v4-flash'),
+  TOOKEN_CLUB_ALLOW_PROD: envBool(true),
+
+  BASETEN_API_KEY: z.string().optional().default(''),
+  BASETEN_BASE_URL: z.string().default('https://inference.baseten.co/v1/chat/completions'),
+  BASETEN_LLM_MODEL: z.string().default('deepseek-ai/DeepSeek-V3-0324'),
+  BASETEN_STT_URL: z.string().optional().default(''),
+  BASETEN_TTS_URL: z.string().optional().default(''),
+
+  ALIBABA_DASHSCOPE_API_KEY: z.string().optional().default(''),
+  ALIBABA_DASHSCOPE_BASE_URL: z
+    .string()
+    .default('https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions'),
+  ALIBABA_QWEN_MODELS: z.string().default('qwen3.8-flash,qwen3.7-max'),
+  ALIBABA_QUOTA_EXPIRES_AT: z.string().optional().default(''),
+
+  SCALEWAY_API_KEY: z.string().optional().default(''),
+  SCALEWAY_BASE_URL: z.string().default('https://api.scaleway.ai/v1/chat/completions'),
+  SCALEWAY_LLM_MODEL: z.string().default('gpt-oss-120b'),
+
+  SAMBANOVA_API_KEY: z.string().optional().default(''),
+  SAMBANOVA_BASE_URL: z.string().default('https://api.sambanova.ai/v1/chat/completions'),
+  SAMBANOVA_LLM_MODEL: z.string().default('Meta-Llama-3.3-70B-Instruct'),
+
+  FIREWORKS_API_KEY: z.string().optional().default(''),
+  FIREWORKS_BASE_URL: z.string().default('https://api.fireworks.ai/inference/v1/chat/completions'),
+  FIREWORKS_LLM_MODEL: z.string().default('accounts/fireworks/models/deepseek-v3p1'),
+  FIREWORKS_STT_MODEL: z.string().default('whisper-v3-turbo'),
+
+  NEBIUS_API_KEY: z.string().optional().default(''),
+  NEBIUS_BASE_URL: z.string().default('https://api.studio.nebius.com/v1/chat/completions'),
+  NEBIUS_LLM_MODEL: z.string().default('Qwen/Qwen3-32B'),
+
+  UNIKEY_API_KEY: z.string().optional().default(''),
+  UNIKEY_BASE_URL: z.string().default('https://api.unikey.ai/v1/chat/completions'),
+  UNIKEY_LLM_MODEL: z.string().default('gpt-4o-mini'),
+
+  OPENCODE_ZEN_API_KEY: z.string().optional().default(''),
+  OPENCODE_ZEN_BASE_URL: z.string().default('https://opencode.ai/zen/v1/chat/completions'),
+  OPENCODE_ZEN_LLM_MODEL: z.string().default('glm-5.3-flash-free'),
+
+  // Optional CSV overrides for custom routing chains per task
+  LLM_CHAIN_SPEAKING: z.string().optional().default(''),
+  LLM_CHAIN_ANALYSIS: z.string().optional().default(''),
+  LLM_CHAIN_BATCH: z.string().optional().default(''),
 
   DEEPGRAM_API_KEY: z.string().optional().default(''),
 

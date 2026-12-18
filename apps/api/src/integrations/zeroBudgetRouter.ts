@@ -1,14 +1,53 @@
 import { GoogleGenAI } from '@google/genai';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
+import {
+  computeCooldownDurationMs,
+  llmProviderCooldown,
+  ProviderCooldownMap,
+  type CooldownCategory,
+} from './providerCooldown.js';
 
-export type CoachTask = 'uz_feedback' | 'en_roleplay' | 'hints_fast';
+export type CoachTask =
+  | 'uz_feedback'
+  | 'en_roleplay'
+  | 'hints_fast'
+  | 'speaking_realtime'
+  | 'long_context_analysis'
+  | 'batch_vocab_uz';
 
 export type LlmProviderName =
   | 'gemini-flash-free'
   | 'groq-llama-3.3'
   | 'cerebras-llama'
-  | 'openrouter-free';
+  | 'openrouter-free'
+  | 'nvidia-nim'
+  | 'github-models'
+  | 'cloudflare-workers-ai'
+  | 'zai-flash'
+  | 'token-harbor'
+  | 'tooken-club'
+  | 'baseten'
+  | 'alibaba-qwen'
+  | 'scaleway'
+  | 'sambanova'
+  | 'fireworks-ai'
+  | 'nebius-ai'
+  | 'unikey'
+  | 'opencode-zen';
+
+export type ProviderRow = 1 | 2 | 3 | 4;
+export type ProviderBillingMode =
+  | 'recurring_free'
+  | 'weekly_free'
+  | 'one_time_credit'
+  | 'promo_ephemeral';
+export type ProviderTrustTier =
+  | 'official'
+  | 'eu_gdpr'
+  | 'prototype_only'
+  | 'relay_untrusted'
+  | 'promo_ephemeral';
 
 export interface GenerateOptions {
   systemInstruction?: string;
@@ -16,14 +55,31 @@ export interface GenerateOptions {
   jsonSchema?: Record<string, unknown>;
   temperature?: number;
   timeoutMs?: number;
+  /** Hard wall-clock deadline across fallback attempts so real-time voice never stalls */
+  totalBudgetMs?: number;
   sessionUuid?: string;
-  /** Optional dependency injection for tests simulating 429 / 5xx / ETIMEDOUT */
+  /** Skip Row 4 one-time credit buffers for non-critical background jobs */
+  preferTier?: 'allow_credit_buffer' | 'free_only';
+  /** Allow untrusted relays/ephemeral promos even on analysis workloads */
+  allowUntrustedRelays?: boolean;
+  /** Optional validator; returning false triggers fallback to next healthy provider */
+  validateOutput?: (raw: string) => boolean;
+  /** Override fallback order explicitly */
+  customChain?: LlmProviderName[];
+  /** Optional isolated cooldown map for tests */
+  cooldownTracker?: ProviderCooldownMap;
+  /** Optional dependency injection for tests simulating 429 / 402 / 5xx / ETIMEDOUT */
   adapters?: Partial<Record<LlmProviderName, ProviderCallFn>>;
 }
 
 export interface RouterAttempt {
   provider: LlmProviderName;
-  status: 'success' | 'fallback_error' | 'skipped_unconfigured';
+  status:
+    | 'success'
+    | 'fallback_error'
+    | 'skipped_unconfigured'
+    | 'skipped_cooldown'
+    | 'skipped_policy';
   errorCode?: string | number;
   durationMs: number;
 }
@@ -44,17 +100,24 @@ export type ProviderCallFn = (ctx: {
   temperature: number;
   timeoutMs: number;
   sessionUuid: string;
+  task: CoachTask;
+  cooldownTracker: ProviderCooldownMap;
 }) => Promise<string>;
 
 export class ProviderUnavailableError extends Error {
   public readonly status?: number;
   public readonly code?: string;
+  public readonly responseBody?: string;
 
-  constructor(message: string, opts?: { status?: number; code?: string }) {
+  constructor(
+    message: string,
+    opts?: { status?: number; code?: string; responseBody?: string },
+  ) {
     super(message);
     this.name = 'ProviderUnavailableError';
     this.status = opts?.status;
     this.code = opts?.code;
+    this.responseBody = opts?.responseBody;
   }
 }
 
@@ -65,7 +128,12 @@ export class ProviderNotConfiguredError extends Error {
   }
 }
 
-export function isFallbackEligibleError(err: unknown): { eligible: boolean; code: string | number } {
+export function isFallbackEligibleError(err: unknown): {
+  eligible: boolean;
+  code: string | number;
+  category?: CooldownCategory;
+  shouldCooldown?: boolean;
+} {
   if (!err || typeof err !== 'object') {
     return { eligible: false, code: 'UNKNOWN' };
   }
@@ -74,20 +142,65 @@ export function isFallbackEligibleError(err: unknown): { eligible: boolean; code
     statusCode?: number;
     code?: string;
     name?: string;
+    message?: string;
+    responseBody?: string;
     response?: { status?: number };
     cause?: { code?: string };
   };
 
   const httpStatus = e.status ?? e.statusCode ?? e.response?.status;
-  if (
-    typeof httpStatus === 'number' &&
-    (httpStatus === 429 ||
-      httpStatus === 404 ||
-      httpStatus === 401 ||
-      httpStatus === 403 ||
-      httpStatus >= 500)
-  ) {
-    return { eligible: true, code: httpStatus };
+  const body = `${e.responseBody ?? ''} ${e.message ?? ''}`.toLowerCase();
+  const mentionsCreditExhausted =
+    /insufficient_quota|credit balance|out of credits|billing|payment required|quota exhausted|no credits/i.test(
+      body,
+    );
+  const mentionsDailyLimit = /daily|per day|rpd|tpd|neurons/i.test(body);
+
+  if (typeof httpStatus === 'number') {
+    if (httpStatus === 402) {
+      return {
+        eligible: true,
+        code: httpStatus,
+        category: 'credit_exhausted',
+        shouldCooldown: true,
+      };
+    }
+    if (httpStatus === 429) {
+      return {
+        eligible: true,
+        code: httpStatus,
+        category: mentionsCreditExhausted
+          ? 'credit_exhausted'
+          : mentionsDailyLimit
+            ? 'daily_limit'
+            : 'rpm_burst',
+        shouldCooldown: true,
+      };
+    }
+    if (httpStatus === 401 || httpStatus === 403 || httpStatus === 404) {
+      return {
+        eligible: true,
+        code: httpStatus,
+        category: mentionsCreditExhausted ? 'credit_exhausted' : 'auth_or_retired',
+        shouldCooldown: true,
+      };
+    }
+    if (httpStatus === 400 || httpStatus === 408 || httpStatus === 413 || httpStatus === 422) {
+      // Request-level incompatibility or payload limit: fall back without blocking healthy provider
+      return {
+        eligible: true,
+        code: httpStatus,
+        shouldCooldown: false,
+      };
+    }
+    if (httpStatus >= 500) {
+      return {
+        eligible: true,
+        code: httpStatus,
+        category: 'rpm_burst',
+        shouldCooldown: httpStatus === 503 || httpStatus === 502,
+      };
+    }
   }
 
   const errCode = e.code ?? e.cause?.code ?? e.name;
@@ -95,21 +208,66 @@ export function isFallbackEligibleError(err: unknown): { eligible: boolean; code
     errCode === 'ETIMEDOUT' ||
     errCode === 'ECONNRESET' ||
     errCode === 'ECONNABORTED' ||
+    errCode === 'ECONNREFUSED' ||
     errCode === 'AbortError' ||
     errCode === 'TimeoutError' ||
     errCode === 'APIConnectionTimeoutError' ||
     errCode === 'APIConnectionError'
   ) {
-    return { eligible: true, code: errCode };
+    return { eligible: true, code: errCode, shouldCooldown: false };
   }
 
   return { eligible: false, code: httpStatus ?? errCode ?? 'UNKNOWN' };
 }
 
-async function callGeminiFlash(ctx: Parameters<ProviderCallFn>[0]): Promise<string> {
+function parseCsvList(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  );
+}
+
+function truncateMiddle(text: string, maxChars?: number): string {
+  if (!maxChars || text.length <= maxChars) return text;
+  const head = Math.floor(maxChars * 0.65);
+  const tail = maxChars - head - 24;
+  if (tail <= 0) return text.slice(0, maxChars);
+  return `${text.slice(0, head)}\n...[trimmed]...\n${text.slice(-tail)}`;
+}
+
+async function callGeminiMultiModel(ctx: Parameters<ProviderCallFn>[0]): Promise<string> {
   const { key } = getActiveGeminiKey(env);
   if (!key) {
     throw new ProviderNotConfiguredError('gemini-flash-free');
+  }
+
+  const isAnalysis = ctx.task === 'long_context_analysis' || ctx.task === 'uz_feedback';
+  const candidateModels = Array.from(
+    new Set(
+      (isAnalysis
+        ? [
+            env.GEMINI_ANALYSIS_MODEL,
+            env.GEMINI_FLASH_MODEL,
+            env.GEMINI_FLASH_LITE_MODEL,
+            env.GEMINI_GEMMA_MODEL,
+          ]
+        : [env.GEMINI_FLASH_LITE_MODEL, env.GEMINI_FLASH_MODEL, env.GEMINI_GEMMA_MODEL]
+      ).filter(Boolean),
+    ),
+  );
+
+  const activeModels = candidateModels.filter(
+    (model) => !ctx.cooldownTracker.isCoolingDown(`llm:gemini-model:${model}`),
+  );
+
+  if (activeModels.length === 0) {
+    throw new ProviderUnavailableError('All Gemini models on single key are cooling down', {
+      status: 429,
+    });
   }
 
   const ai = new GoogleGenAI({
@@ -117,145 +275,856 @@ async function callGeminiFlash(ctx: Parameters<ProviderCallFn>[0]): Promise<stri
     httpOptions: {
       apiVersion: 'v1beta',
       timeout: Math.max(10_000, ctx.timeoutMs),
+      retryOptions: { attempts: 1 },
     },
   });
 
-  const interaction = await ai.interactions.create({
-    model: env.GEMINI_FLASH_MODEL,
-    input: ctx.prompt,
-    system_instruction: ctx.systemInstruction,
-    store: false, // Privacy rule (Section 6.2): do not retain free-tier interactions
-    generation_config: {
-      temperature: ctx.temperature,
-    },
-    ...(ctx.jsonMode
-      ? {
-          response_format: ctx.jsonSchema
-            ? {
-                type: 'text' as const,
-                mime_type: 'application/json' as const,
-                schema: ctx.jsonSchema,
-              }
-            : {
-                type: 'text' as const,
-                mime_type: 'application/json' as const,
+  let lastErr: unknown;
+  for (let i = 0; i < activeModels.length; i += 1) {
+    const model = activeModels[i];
+    const isGemma = model.toLowerCase().includes('gemma');
+
+    const tryGenerateContent = async (): Promise<string> => {
+      const mergedPrompt =
+        isGemma && ctx.systemInstruction
+          ? `${ctx.systemInstruction}\n\n${ctx.prompt}`
+          : ctx.prompt;
+
+      const gen = await ai.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts: [{ text: mergedPrompt }] }],
+        config: {
+          temperature: ctx.temperature,
+          ...(!isGemma && ctx.systemInstruction
+            ? { systemInstruction: ctx.systemInstruction }
+            : {}),
+          ...(ctx.jsonMode && !isGemma ? { responseMimeType: 'application/json' } : {}),
+        },
+      });
+      return gen.text?.trim() ?? '';
+    };
+
+    try {
+      let text = '';
+      if (isGemma) {
+        text = await tryGenerateContent();
+      } else {
+        try {
+          const interaction = await ai.interactions.create(
+            {
+              model,
+              input: ctx.prompt,
+              system_instruction: ctx.systemInstruction,
+              store: false, // Privacy rule (Section 6.2)
+              generation_config: {
+                temperature: ctx.temperature,
               },
+              ...(ctx.jsonMode
+                ? {
+                    response_format: ctx.jsonSchema
+                      ? {
+                          type: 'text' as const,
+                          mime_type: 'application/json' as const,
+                          schema: ctx.jsonSchema,
+                        }
+                      : {
+                          type: 'text' as const,
+                          mime_type: 'application/json' as const,
+                        },
+                  }
+                : {}),
+            },
+            { maxRetries: 0 },
+          );
+          text = interaction.output_text?.trim() ?? '';
+        } catch (interErr) {
+          const { code } = isFallbackEligibleError(interErr);
+          if (code === 400 || code === 404) {
+            text = await tryGenerateContent();
+          } else {
+            throw interErr;
+          }
         }
-      : {}),
-  });
+      }
 
-  const text = interaction.output_text;
-  if (!text) {
-    throw new ProviderUnavailableError('Empty response from Gemini Interactions API', {
-      status: 502,
-    });
+      if (!text) {
+        throw new ProviderUnavailableError(`Empty response from Gemini model ${model}`, {
+          status: 502,
+        });
+      }
+      const estimatedTokens = Math.ceil((ctx.prompt.length + text.length) / 4);
+      ctx.cooldownTracker.recordUsage('gemini-flash-free', { success: true, estimatedTokens });
+      return text;
+    } catch (err) {
+      lastErr = err;
+      const { eligible, code, category, shouldCooldown } = isFallbackEligibleError(err);
+      if (shouldCooldown && category) {
+        ctx.cooldownTracker.markCooldown(
+          `llm:gemini-model:${model}`,
+          computeCooldownDurationMs(category),
+          `HTTP ${code}`,
+          Date.now(),
+          category,
+        );
+      }
+      if (!eligible || i === activeModels.length - 1) {
+        throw err;
+      }
+    }
   }
-  return text;
+
+  throw lastErr instanceof Error
+    ? lastErr
+    : new ProviderUnavailableError('Gemini models unavailable', { status: 429 });
 }
 
-async function callOpenAiCompatibleProvider(opts: {
+async function callSingleOpenAiCompletion(opts: {
   providerName: LlmProviderName;
   endpoint: string;
   apiKey: string;
   model: string;
   extraHeaders?: Record<string, string>;
+  maxInputChars?: number;
+  supportsJsonObject?: boolean;
+  supportsSystemRole?: boolean;
+  timeoutCapMs?: number;
   ctx: Parameters<ProviderCallFn>[0];
 }): Promise<string> {
   if (!opts.apiKey) {
     throw new ProviderNotConfiguredError(opts.providerName);
   }
 
+  const maxChars = opts.maxInputChars;
+  const sysText = opts.ctx.systemInstruction
+    ? truncateMiddle(opts.ctx.systemInstruction, maxChars ? Math.floor(maxChars * 0.5) : undefined)
+    : undefined;
+  const userText = truncateMiddle(
+    opts.ctx.prompt,
+    maxChars ? Math.max(1000, maxChars - (sysText?.length ?? 0)) : undefined,
+  );
+
   const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
-  if (opts.ctx.systemInstruction) {
-    messages.push({ role: 'system', content: opts.ctx.systemInstruction });
+  if (sysText) {
+    if (opts.supportsSystemRole === false) {
+      messages.push({ role: 'user', content: `${sysText}\n\n${userText}` });
+    } else {
+      messages.push({ role: 'system', content: sysText });
+      messages.push({ role: 'user', content: userText });
+    }
+  } else {
+    messages.push({ role: 'user', content: userText });
   }
-  messages.push({ role: 'user', content: opts.ctx.prompt });
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), opts.ctx.timeoutMs);
+  const sendAttempt = async (withJsonObject: boolean): Promise<string> => {
+    const effectiveTimeout = opts.timeoutCapMs
+      ? Math.min(opts.ctx.timeoutMs, opts.timeoutCapMs)
+      : opts.ctx.timeoutMs;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), effectiveTimeout);
 
+    try {
+      const response = await fetch(opts.endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${opts.apiKey}`,
+          ...(opts.extraHeaders ?? {}),
+        },
+        body: JSON.stringify({
+          model: opts.model,
+          messages,
+          temperature: opts.ctx.temperature,
+          ...(withJsonObject ? { response_format: { type: 'json_object' } } : {}),
+        }),
+      });
+
+      if (!response.ok) {
+        const bodyText = await response.text().catch(() => '');
+        throw new ProviderUnavailableError(
+          `${opts.providerName} (${opts.model}) HTTP ${response.status}: ${bodyText.slice(0, 200)}`,
+          { status: response.status, responseBody: bodyText.slice(0, 500) },
+        );
+      }
+
+      const payload = (await response.json()) as {
+        choices?: Array<{
+          message?: {
+            content?: string | Array<{ type?: string; text?: string }>;
+          };
+        }>;
+        usage?: { total_tokens?: number };
+      };
+
+      const rawContent = payload.choices?.[0]?.message?.content;
+      const content = Array.isArray(rawContent)
+        ? rawContent
+            .map((part) => part.text ?? '')
+            .join('')
+            .trim()
+        : (rawContent ?? '').trim();
+
+      if (!content) {
+        throw new ProviderUnavailableError(`Empty content from ${opts.providerName}`, {
+          status: 502,
+        });
+      }
+
+      const estimatedTokens =
+        payload.usage?.total_tokens ??
+        Math.ceil((userText.length + (sysText?.length ?? 0) + content.length) / 4);
+      const estimatedNeurons =
+        opts.providerName === 'cloudflare-workers-ai'
+          ? Math.max(10, Math.ceil(estimatedTokens * 0.045))
+          : 0;
+
+      opts.ctx.cooldownTracker.recordUsage(opts.providerName, {
+        success: true,
+        estimatedTokens,
+        estimatedNeurons,
+      });
+
+      return content;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new ProviderUnavailableError(`${opts.providerName} timed out`, {
+          code: 'ETIMEDOUT',
+        });
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const wantJsonObject = opts.ctx.jsonMode && opts.supportsJsonObject !== false;
   try {
-    const response = await fetch(opts.endpoint, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${opts.apiKey}`,
-        ...(opts.extraHeaders ?? {}),
-      },
-      body: JSON.stringify({
-        model: opts.model,
-        messages,
-        temperature: opts.ctx.temperature,
-        ...(opts.ctx.jsonMode ? { response_format: { type: 'json_object' } } : {}),
-      }),
-    });
-
-    if (!response.ok) {
-      const bodyText = await response.text().catch(() => '');
-      throw new ProviderUnavailableError(
-        `${opts.providerName} HTTP ${response.status}: ${bodyText.slice(0, 200)}`,
-        { status: response.status },
-      );
-    }
-
-    const payload = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const content = payload.choices?.[0]?.message?.content;
-    if (!content) {
-      throw new ProviderUnavailableError(`Empty content from ${opts.providerName}`, {
-        status: 502,
-      });
-    }
-    return content;
+    return await sendAttempt(wantJsonObject);
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new ProviderUnavailableError(`${opts.providerName} timed out`, {
-        code: 'ETIMEDOUT',
-      });
+    // Auto-downgrade on HTTP 400 when provider rejects `response_format: { type: 'json_object' }`
+    if (
+      wantJsonObject &&
+      err instanceof ProviderUnavailableError &&
+      err.status === 400
+    ) {
+      return sendAttempt(false);
     }
     throw err;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
-const DEFAULT_ADAPTERS: Record<LlmProviderName, ProviderCallFn> = {
-  'gemini-flash-free': callGeminiFlash,
-  'groq-llama-3.3': (ctx) =>
-    callOpenAiCompatibleProvider({
-      providerName: 'groq-llama-3.3',
-      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-      apiKey: env.GROQ_API_KEY,
-      model: env.GROQ_LLM_MODEL,
-      ctx,
-    }),
-  'cerebras-llama': (ctx) =>
-    callOpenAiCompatibleProvider({
-      providerName: 'cerebras-llama',
-      endpoint: 'https://api.cerebras.ai/v1/chat/completions',
-      apiKey: env.CEREBRAS_API_KEY,
-      model: env.CEREBRAS_LLM_MODEL,
-      ctx,
-    }),
-  'openrouter-free': (ctx) =>
-    callOpenAiCompatibleProvider({
-      providerName: 'openrouter-free',
-      endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-      apiKey: env.OPENROUTER_API_KEY,
-      model: env.OPENROUTER_LLM_MODEL,
-      extraHeaders: {
-        'HTTP-Referer': 'https://tilora.uz',
-        'X-Title': 'Tilora AI',
-      },
-      ctx,
-    }),
+async function callOpenAiWithModelFallback(opts: {
+  providerName: LlmProviderName;
+  endpoint: string;
+  apiKey: string;
+  models: string[];
+  extraHeaders?: Record<string, string>;
+  maxInputChars?: number;
+  supportsJsonObject?: boolean;
+  supportsSystemRole?: boolean;
+  timeoutCapMs?: number;
+  ctx: Parameters<ProviderCallFn>[0];
+}): Promise<string> {
+  const models = Array.from(new Set(opts.models.map((m) => m.trim()).filter(Boolean)));
+  if (!opts.apiKey || models.length === 0) {
+    throw new ProviderNotConfiguredError(opts.providerName);
+  }
+
+  let lastErr: unknown;
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i];
+    try {
+      return await callSingleOpenAiCompletion({ ...opts, model });
+    } catch (err) {
+      lastErr = err;
+      const { code, category } = isFallbackEligibleError(err);
+      // Auth/credit exhaustion applies to the whole account, so stop trying models on this provider
+      if (category === 'credit_exhausted' || code === 401 || code === 403 || code === 402) {
+        throw err;
+      }
+      if (i === models.length - 1) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
+}
+
+export interface LlmProviderDescriptor {
+  name: LlmProviderName;
+  displayName: string;
+  row: ProviderRow;
+  billingMode: ProviderBillingMode;
+  trustTier: ProviderTrustTier;
+  cooldownOn429: CooldownCategory;
+  isConfigured: () => boolean;
+  isPolicyAllowed: () => { allowed: boolean; reason?: string };
+  getRpmLimit?: () => number | undefined;
+  getDailyLimits?: () => { maxDailyRequests?: number; maxDailyNeurons?: number } | undefined;
+  call: ProviderCallFn;
+}
+
+function isAlibabaExpired(): boolean {
+  const raw = env.ALIBABA_QUOTA_EXPIRES_AT.trim();
+  if (!raw) return false;
+  const ts = Date.parse(raw);
+  return Number.isFinite(ts) && Date.now() >= ts;
+}
+
+export const LLM_PROVIDER_REGISTRY: Record<LlmProviderName, LlmProviderDescriptor> = {
+  'groq-llama-3.3': {
+    name: 'groq-llama-3.3',
+    displayName: 'Groq',
+    row: 1,
+    billingMode: 'recurring_free',
+    trustTier: 'official',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.GROQ_API_KEY.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    getRpmLimit: () => 30,
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'groq-llama-3.3',
+        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+        apiKey: env.GROQ_API_KEY.trim(),
+        models: [env.GROQ_LLM_MODEL, env.GROQ_FALLBACK_LLM_MODEL],
+        ctx,
+      }),
+  },
+  'cerebras-llama': {
+    name: 'cerebras-llama',
+    displayName: 'Cerebras',
+    row: 1,
+    billingMode: 'recurring_free',
+    trustTier: 'official',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.CEREBRAS_API_KEY.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    getRpmLimit: () => env.CEREBRAS_RPM_LIMIT,
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'cerebras-llama',
+        endpoint: 'https://api.cerebras.ai/v1/chat/completions',
+        apiKey: env.CEREBRAS_API_KEY.trim(),
+        models: [env.CEREBRAS_LLM_MODEL, env.CEREBRAS_FALLBACK_LLM_MODEL],
+        ctx,
+      }),
+  },
+  sambanova: {
+    name: 'sambanova',
+    displayName: 'SambaNova',
+    row: 1,
+    billingMode: 'one_time_credit',
+    trustTier: 'official',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.SAMBANOVA_API_KEY.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'sambanova',
+        endpoint: env.SAMBANOVA_BASE_URL,
+        apiKey: env.SAMBANOVA_API_KEY.trim(),
+        models: [env.SAMBANOVA_LLM_MODEL],
+        ctx,
+      }),
+  },
+  'gemini-flash-free': {
+    name: 'gemini-flash-free',
+    displayName: 'Google AI Studio',
+    row: 2,
+    billingMode: 'recurring_free',
+    trustTier: 'official',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(getActiveGeminiKey(env).key),
+    isPolicyAllowed: () => ({ allowed: true }),
+    call: callGeminiMultiModel,
+  },
+  'openrouter-free': {
+    name: 'openrouter-free',
+    displayName: 'OpenRouter',
+    row: 3,
+    billingMode: 'recurring_free',
+    trustTier: 'official',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.OPENROUTER_API_KEY.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    getRpmLimit: () => 20,
+    getDailyLimits: () => ({ maxDailyRequests: env.OPENROUTER_DAILY_LIMIT }),
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'openrouter-free',
+        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+        apiKey: env.OPENROUTER_API_KEY.trim(),
+        models: [env.OPENROUTER_LLM_MODEL, ...parseCsvList(env.OPENROUTER_FALLBACK_MODELS)],
+        extraHeaders: {
+          'HTTP-Referer': 'https://tilora.uz',
+          'X-Title': 'Tilora AI',
+        },
+        ctx,
+      }),
+  },
+  'nvidia-nim': {
+    name: 'nvidia-nim',
+    displayName: 'NVIDIA NIM',
+    row: 3,
+    billingMode: 'recurring_free',
+    trustTier: 'prototype_only',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.NVIDIA_NIM_API_KEY.trim()),
+    isPolicyAllowed: () =>
+      env.APP_ENV === 'production' && !env.NVIDIA_NIM_ALLOW_PROD
+        ? { allowed: false, reason: 'nvidia_nim_prototype_only_in_prod' }
+        : { allowed: true },
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'nvidia-nim',
+        endpoint: env.NVIDIA_NIM_BASE_URL,
+        apiKey: env.NVIDIA_NIM_API_KEY.trim(),
+        models: [env.NVIDIA_NIM_LLM_MODEL],
+        ctx,
+      }),
+  },
+  'github-models': {
+    name: 'github-models',
+    displayName: 'GitHub Models',
+    row: 3,
+    billingMode: 'recurring_free',
+    trustTier: 'official',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.GITHUB_MODELS_TOKEN.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    getRpmLimit: () => env.GITHUB_MODELS_RPM_LIMIT,
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'github-models',
+        endpoint: env.GITHUB_MODELS_BASE_URL,
+        apiKey: env.GITHUB_MODELS_TOKEN.trim(),
+        models: [env.GITHUB_MODELS_LLM_MODEL],
+        maxInputChars: 14_000,
+        ctx,
+      }),
+  },
+  'cloudflare-workers-ai': {
+    name: 'cloudflare-workers-ai',
+    displayName: 'Cloudflare Workers AI',
+    row: 3,
+    billingMode: 'recurring_free',
+    trustTier: 'official',
+    cooldownOn429: 'daily_limit',
+    isConfigured: () =>
+      Boolean(env.CLOUDFLARE_ACCOUNT_ID.trim() && env.CLOUDFLARE_AI_TOKEN.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    getDailyLimits: () => ({ maxDailyNeurons: env.CLOUDFLARE_DAILY_NEURON_LIMIT }),
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'cloudflare-workers-ai',
+        endpoint: `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID.trim()}/ai/v1/chat/completions`,
+        apiKey: env.CLOUDFLARE_AI_TOKEN.trim(),
+        models: [env.CLOUDFLARE_AI_LLM_MODEL],
+        maxInputChars: 16_000,
+        ctx,
+      }),
+  },
+  'zai-flash': {
+    name: 'zai-flash',
+    displayName: 'Z.ai',
+    row: 3,
+    billingMode: 'recurring_free',
+    trustTier: 'official',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.ZAI_API_KEY.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'zai-flash',
+        endpoint: env.ZAI_BASE_URL,
+        apiKey: env.ZAI_API_KEY.trim(),
+        models: [env.ZAI_LLM_MODEL],
+        ctx,
+      }),
+  },
+  'token-harbor': {
+    name: 'token-harbor',
+    displayName: 'Token Harbor',
+    row: 3,
+    billingMode: 'weekly_free',
+    trustTier: 'official',
+    cooldownOn429: 'weekly_limit',
+    isConfigured: () => Boolean(env.TOKENHARBOR_API_KEY.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    getRpmLimit: () => env.TOKENHARBOR_RPM_LIMIT,
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'token-harbor',
+        endpoint: env.TOKENHARBOR_BASE_URL,
+        apiKey: env.TOKENHARBOR_API_KEY.trim(),
+        models: [env.TOKENHARBOR_LLM_MODEL],
+        ctx,
+      }),
+  },
+  'tooken-club': {
+    name: 'tooken-club',
+    displayName: 'Tooken Club',
+    row: 4,
+    billingMode: 'one_time_credit',
+    trustTier: 'relay_untrusted',
+    cooldownOn429: 'credit_exhausted',
+    isConfigured: () => Boolean(env.TOOKEN_CLUB_API_KEY.trim()),
+    isPolicyAllowed: () =>
+      env.APP_ENV === 'production' && !env.TOOKEN_CLUB_ALLOW_PROD
+        ? { allowed: false, reason: 'tooken_club_disabled_in_prod' }
+        : { allowed: true },
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'tooken-club',
+        endpoint: env.TOOKEN_CLUB_BASE_URL,
+        apiKey: env.TOOKEN_CLUB_API_KEY.trim(),
+        models: [env.TOOKEN_CLUB_LLM_MODEL],
+        maxInputChars: 18_000,
+        timeoutCapMs: 9_000,
+        ctx,
+      }),
+  },
+  baseten: {
+    name: 'baseten',
+    displayName: 'Baseten',
+    row: 4,
+    billingMode: 'one_time_credit',
+    trustTier: 'official',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.BASETEN_API_KEY.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'baseten',
+        endpoint: env.BASETEN_BASE_URL,
+        apiKey: env.BASETEN_API_KEY.trim(),
+        models: [env.BASETEN_LLM_MODEL],
+        ctx,
+      }),
+  },
+  'alibaba-qwen': {
+    name: 'alibaba-qwen',
+    displayName: 'Alibaba Model Studio',
+    row: 4,
+    billingMode: 'one_time_credit',
+    trustTier: 'official',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.ALIBABA_DASHSCOPE_API_KEY.trim()),
+    isPolicyAllowed: () =>
+      isAlibabaExpired()
+        ? { allowed: false, reason: 'alibaba_90day_quota_expired' }
+        : { allowed: true },
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'alibaba-qwen',
+        endpoint: env.ALIBABA_DASHSCOPE_BASE_URL,
+        apiKey: env.ALIBABA_DASHSCOPE_API_KEY.trim(),
+        models: parseCsvList(env.ALIBABA_QWEN_MODELS),
+        ctx,
+      }),
+  },
+  scaleway: {
+    name: 'scaleway',
+    displayName: 'Scaleway Generative APIs',
+    row: 4,
+    billingMode: 'one_time_credit',
+    trustTier: 'eu_gdpr',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.SCALEWAY_API_KEY.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'scaleway',
+        endpoint: env.SCALEWAY_BASE_URL,
+        apiKey: env.SCALEWAY_API_KEY.trim(),
+        models: [env.SCALEWAY_LLM_MODEL],
+        ctx,
+      }),
+  },
+  'fireworks-ai': {
+    name: 'fireworks-ai',
+    displayName: 'Fireworks AI',
+    row: 4,
+    billingMode: 'one_time_credit',
+    trustTier: 'official',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.FIREWORKS_API_KEY.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'fireworks-ai',
+        endpoint: env.FIREWORKS_BASE_URL,
+        apiKey: env.FIREWORKS_API_KEY.trim(),
+        models: [env.FIREWORKS_LLM_MODEL],
+        ctx,
+      }),
+  },
+  'nebius-ai': {
+    name: 'nebius-ai',
+    displayName: 'Nebius AI Studio',
+    row: 4,
+    billingMode: 'one_time_credit',
+    trustTier: 'official',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.NEBIUS_API_KEY.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'nebius-ai',
+        endpoint: env.NEBIUS_BASE_URL,
+        apiKey: env.NEBIUS_API_KEY.trim(),
+        models: [env.NEBIUS_LLM_MODEL],
+        ctx,
+      }),
+  },
+  unikey: {
+    name: 'unikey',
+    displayName: 'Unikey',
+    row: 4,
+    billingMode: 'one_time_credit',
+    trustTier: 'relay_untrusted',
+    cooldownOn429: 'credit_exhausted',
+    isConfigured: () => Boolean(env.UNIKEY_API_KEY.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'unikey',
+        endpoint: env.UNIKEY_BASE_URL,
+        apiKey: env.UNIKEY_API_KEY.trim(),
+        models: [env.UNIKEY_LLM_MODEL],
+        maxInputChars: 16_000,
+        timeoutCapMs: 9_000,
+        ctx,
+      }),
+  },
+  'opencode-zen': {
+    name: 'opencode-zen',
+    displayName: 'OpenCode Zen',
+    row: 4,
+    billingMode: 'promo_ephemeral',
+    trustTier: 'promo_ephemeral',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: () => Boolean(env.OPENCODE_ZEN_API_KEY.trim()),
+    isPolicyAllowed: () => ({ allowed: true }),
+    call: (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'opencode-zen',
+        endpoint: env.OPENCODE_ZEN_BASE_URL,
+        apiKey: env.OPENCODE_ZEN_API_KEY.trim(),
+        models: [env.OPENCODE_ZEN_LLM_MODEL],
+        timeoutCapMs: 9_000,
+        ctx,
+      }),
+  },
 };
 
+const ROW_4_BUFFER: LlmProviderName[] = [
+  'baseten',
+  'scaleway',
+  'alibaba-qwen',
+  'fireworks-ai',
+  'nebius-ai',
+  'tooken-club',
+  'unikey',
+  'opencode-zen',
+];
+
+const DEFAULT_TASK_CHAINS: Record<CoachTask, LlmProviderName[]> = {
+  // Real-time speaking (Row 1 -> Row 2 -> Row 3 -> Row 4)
+  speaking_realtime: [
+    'groq-llama-3.3',
+    'cerebras-llama',
+    'sambanova',
+    'gemini-flash-free',
+    'openrouter-free',
+    'zai-flash',
+    'cloudflare-workers-ai',
+    'github-models',
+    'token-harbor',
+    'nvidia-nim',
+    ...ROW_4_BUFFER,
+  ],
+  en_roleplay: [
+    'groq-llama-3.3',
+    'cerebras-llama',
+    'sambanova',
+    'gemini-flash-free',
+    'openrouter-free',
+    'zai-flash',
+    'cloudflare-workers-ai',
+    'github-models',
+    'token-harbor',
+    'nvidia-nim',
+    ...ROW_4_BUFFER,
+  ],
+  hints_fast: [
+    'groq-llama-3.3',
+    'cerebras-llama',
+    'sambanova',
+    'gemini-flash-free',
+    'zai-flash',
+    'openrouter-free',
+    'cloudflare-workers-ai',
+    'github-models',
+    'token-harbor',
+    'nvidia-nim',
+    ...ROW_4_BUFFER,
+  ],
+  // Preserves original 4-provider order at front for existing callers/tests, plus Row 3/4 backups
+  uz_feedback: [
+    'gemini-flash-free',
+    'groq-llama-3.3',
+    'cerebras-llama',
+    'openrouter-free',
+    'zai-flash',
+    'nvidia-nim',
+    'github-models',
+    'cloudflare-workers-ai',
+    'token-harbor',
+    'sambanova',
+    ...ROW_4_BUFFER,
+  ],
+  // Deep context & cross-chat memory analysis (Row 2 -> Row 3 high-context -> Row 1 -> Row 4)
+  long_context_analysis: [
+    'gemini-flash-free',
+    'openrouter-free',
+    'nvidia-nim',
+    'token-harbor',
+    'github-models',
+    'cloudflare-workers-ai',
+    'zai-flash',
+    'groq-llama-3.3',
+    'cerebras-llama',
+    'sambanova',
+    ...ROW_4_BUFFER,
+  ],
+  // Daily vocab & sentence batch generation (offloads off Groq speaking quota)
+  batch_vocab_uz: [
+    'gemini-flash-free',
+    'zai-flash',
+    'openrouter-free',
+    'github-models',
+    'cloudflare-workers-ai',
+    'token-harbor',
+    'nvidia-nim',
+    'groq-llama-3.3',
+    'cerebras-llama',
+    'sambanova',
+    'alibaba-qwen',
+    'scaleway',
+    'baseten',
+    'fireworks-ai',
+    'nebius-ai',
+    'tooken-club',
+    'unikey',
+    'opencode-zen',
+  ],
+};
+
+function isValidProviderName(name: string): name is LlmProviderName {
+  return Object.prototype.hasOwnProperty.call(LLM_PROVIDER_REGISTRY, name);
+}
+
+export function resolveChainOrder(task: CoachTask, options: GenerateOptions = {}): LlmProviderName[] {
+  if (options.customChain && options.customChain.length > 0) {
+    return options.customChain;
+  }
+
+  let envOverride = '';
+  if (task === 'speaking_realtime' || task === 'en_roleplay' || task === 'hints_fast') {
+    envOverride = env.LLM_CHAIN_SPEAKING.trim();
+  } else if (task === 'long_context_analysis' || task === 'uz_feedback') {
+    envOverride = env.LLM_CHAIN_ANALYSIS.trim();
+  } else if (task === 'batch_vocab_uz') {
+    envOverride = env.LLM_CHAIN_BATCH.trim();
+  }
+
+  const baseOrder = DEFAULT_TASK_CHAINS[task];
+  if (!envOverride) return baseOrder;
+
+  const custom = parseCsvList(envOverride).filter(isValidProviderName);
+  if (custom.length === 0) return baseOrder;
+  return Array.from(new Set([...custom, ...baseOrder]));
+}
+
+export interface ProviderTelemetryItem {
+  name: LlmProviderName;
+  displayName: string;
+  row: ProviderRow;
+  billingMode: ProviderBillingMode;
+  trustTier: ProviderTrustTier;
+  status:
+    | 'ready'
+    | 'unconfigured'
+    | 'env_blocked'
+    | 'cooldown_rpm'
+    | 'daily_exhausted'
+    | 'weekly_exhausted'
+    | 'credit_exhausted'
+    | 'auth_or_retired';
+  policyReason?: string;
+  cooldownRemainingSec: number;
+  dailyRequests: number;
+  dailyErrors: number;
+  estimatedTokens: number;
+  estimatedNeurons: number;
+  avgLatencyMs: number;
+}
+
+export function getLlmProvidersStatusSnapshot(
+  tracker: ProviderCooldownMap = llmProviderCooldown,
+  nowMs: number = Date.now(),
+): ProviderTelemetryItem[] {
+  return (Object.keys(LLM_PROVIDER_REGISTRY) as LlmProviderName[]).map((name) => {
+    const desc = LLM_PROVIDER_REGISTRY[name];
+    const usage = tracker.getDailyUsage(name, nowMs);
+    const configured = desc.isConfigured();
+    const policy = desc.isPolicyAllowed();
+    const cooldownEntry = tracker.getEntry(name, nowMs);
+    const limits = desc.getDailyLimits?.();
+    const budgetExceeded = limits ? tracker.isDailyBudgetExceeded(name, limits, nowMs) : false;
+
+    let status: ProviderTelemetryItem['status'] = 'ready';
+    let cooldownRemainingSec = 0;
+
+    if (!configured) {
+      status = 'unconfigured';
+    } else if (!policy.allowed) {
+      status = 'env_blocked';
+    } else if (cooldownEntry) {
+      cooldownRemainingSec = Math.max(1, Math.ceil((cooldownEntry.untilMs - nowMs) / 1000));
+      if (cooldownEntry.category === 'credit_exhausted') status = 'credit_exhausted';
+      else if (cooldownEntry.category === 'weekly_limit') status = 'weekly_exhausted';
+      else if (cooldownEntry.category === 'daily_limit') status = 'daily_exhausted';
+      else if (cooldownEntry.category === 'auth_or_retired') status = 'auth_or_retired';
+      else status = 'cooldown_rpm';
+    } else if (budgetExceeded) {
+      status = 'daily_exhausted';
+    }
+
+    return {
+      name,
+      displayName: desc.displayName,
+      row: desc.row,
+      billingMode: desc.billingMode,
+      trustTier: desc.trustTier,
+      status,
+      ...(policy.reason ? { policyReason: policy.reason } : {}),
+      cooldownRemainingSec,
+      dailyRequests: usage.requests,
+      dailyErrors: usage.errors,
+      estimatedTokens: usage.estimatedTokens,
+      estimatedNeurons: usage.estimatedNeurons,
+      avgLatencyMs: usage.avgLatencyMs,
+    };
+  });
+}
+
 /**
- * $0 Multi-Provider Fallback Router (Section 3.4).
- * Strips PII before dispatching and transitions across providers on 429 / 5xx / timeout.
+ * 4-Row Multi-Provider Fallback Router (Tilora Zero-Budget + One-Time Credit Architecture).
+ * Strips PII before dispatching, enforces policy & RPM/budget guards, handles 402/400/429/5xx,
+ * and falls back across 18 platforms seamlessly.
  */
 export async function generateWithFallback(
   prompt: string,
@@ -268,18 +1137,115 @@ export async function generateWithFallback(
     ? sanitizeTextForFreeAi(options.systemInstruction, sessionUuid).sanitizedText
     : undefined;
 
-  // Uzbek analysis prefers Gemini first; fast English roleplay/hints prefer Groq first.
-  const chainOrder: LlmProviderName[] =
-    task === 'uz_feedback'
-      ? ['gemini-flash-free', 'groq-llama-3.3', 'cerebras-llama', 'openrouter-free']
-      : ['groq-llama-3.3', 'gemini-flash-free', 'cerebras-llama', 'openrouter-free'];
+  const chainOrder = resolveChainOrder(task, options);
+  // Keep unit test mocks isolated unless caller explicitly passes a cooldownTracker
+  const tracker =
+    options.cooldownTracker ??
+    (options.adapters ? new ProviderCooldownMap('isolated-test') : llmProviderCooldown);
 
   const attempts: RouterAttempt[] = [];
   const totalStart = performance.now();
+  const isRealtimeTask =
+    task === 'speaking_realtime' || task === 'en_roleplay' || task === 'hints_fast';
+  const totalBudgetMs = options.totalBudgetMs ?? (isRealtimeTask ? 22_000 : 32_000);
 
   for (const providerName of chainOrder) {
-    const adapter = options.adapters?.[providerName] ?? DEFAULT_ADAPTERS[providerName];
+    const remainingBudgetMs = totalBudgetMs - (performance.now() - totalStart);
+    if (remainingBudgetMs <= 500) {
+      break;
+    }
+
+    const desc = LLM_PROVIDER_REGISTRY[providerName];
+    const hasMockAdapter = Boolean(options.adapters?.[providerName]);
+
+    if (
+      options.preferTier === 'free_only' &&
+      desc.billingMode === 'one_time_credit' &&
+      !hasMockAdapter
+    ) {
+      continue;
+    }
+
+    // Never leak learner long-term memory profiles to untrusted relays/promos unless explicitly allowed
+    if (
+      !hasMockAdapter &&
+      !options.allowUntrustedRelays &&
+      !options.customChain &&
+      task === 'long_context_analysis' &&
+      (desc.trustTier === 'relay_untrusted' || desc.trustTier === 'promo_ephemeral')
+    ) {
+      attempts.push({
+        provider: providerName,
+        status: 'skipped_policy',
+        durationMs: 0,
+      });
+      continue;
+    }
+
+    if (!hasMockAdapter) {
+      const policy = desc.isPolicyAllowed();
+      if (!policy.allowed) {
+        attempts.push({
+          provider: providerName,
+          status: 'skipped_policy',
+          durationMs: 0,
+        });
+        continue;
+      }
+
+      if (!desc.isConfigured()) {
+        attempts.push({
+          provider: providerName,
+          status: 'skipped_unconfigured',
+          durationMs: 0,
+        });
+        continue;
+      }
+
+      if (tracker.isCoolingDown(providerName)) {
+        attempts.push({
+          provider: providerName,
+          status: 'skipped_cooldown',
+          durationMs: 0,
+        });
+        continue;
+      }
+
+      const limits = desc.getDailyLimits?.();
+      if (limits && tracker.isDailyBudgetExceeded(providerName, limits)) {
+        tracker.markCooldown(
+          providerName,
+          computeCooldownDurationMs('daily_limit'),
+          'Daily request/neuron limit reached',
+          Date.now(),
+          'daily_limit',
+        );
+        attempts.push({
+          provider: providerName,
+          status: 'skipped_cooldown',
+          durationMs: 0,
+        });
+        continue;
+      }
+
+      const maxRpm = desc.getRpmLimit?.();
+      if (maxRpm && !tracker.tryConsumeRpmSlot(providerName, maxRpm)) {
+        attempts.push({
+          provider: providerName,
+          status: 'skipped_cooldown',
+          durationMs: 0,
+        });
+        continue;
+      }
+    }
+
+    const adapter = options.adapters?.[providerName] ?? desc.call;
     const stepStart = performance.now();
+    const baseTimeout = options.timeoutMs ?? (desc.row === 1 ? 8_000 : 12_000);
+    const effectiveTimeoutMs =
+      providerName === 'gemini-flash-free'
+        ? Math.max(10_000, baseTimeout)
+        : Math.max(1_500, Math.min(baseTimeout, remainingBudgetMs));
 
     try {
       const data = await adapter({
@@ -288,11 +1254,21 @@ export async function generateWithFallback(
         jsonMode: options.jsonMode ?? false,
         jsonSchema: options.jsonSchema,
         temperature: options.temperature ?? 0.4,
-        timeoutMs: options.timeoutMs ?? 12_000,
+        timeoutMs: effectiveTimeoutMs,
         sessionUuid,
+        task,
+        cooldownTracker: tracker,
       });
 
+      if (options.validateOutput && !options.validateOutput(data)) {
+        throw new ProviderUnavailableError(
+          `${providerName} returned output failing validation`,
+          { status: 422 },
+        );
+      }
+
       const durationMs = Math.round(performance.now() - stepStart);
+      tracker.recordLatency(providerName, durationMs);
       attempts.push({ provider: providerName, status: 'success', durationMs });
 
       return {
@@ -314,8 +1290,32 @@ export async function generateWithFallback(
         continue;
       }
 
-      const { eligible, code } = isFallbackEligibleError(err);
+      const { eligible, code, category, shouldCooldown } = isFallbackEligibleError(err);
       if (eligible) {
+        tracker.recordUsage(providerName, { success: false });
+
+        if (shouldCooldown) {
+          let effectiveCategory: CooldownCategory = category ?? desc.cooldownOn429;
+          if (code === 429 && desc.cooldownOn429 === 'weekly_limit') {
+            effectiveCategory = 'weekly_limit';
+          } else if (
+            code === 429 &&
+            desc.billingMode === 'one_time_credit' &&
+            effectiveCategory === 'rpm_burst'
+          ) {
+            effectiveCategory = desc.cooldownOn429;
+          }
+          tracker.markCooldown(
+            providerName,
+            computeCooldownDurationMs(effectiveCategory),
+            `HTTP ${code}`,
+            Date.now(),
+            effectiveCategory,
+          );
+        } else if (code !== 400 && code !== 413 && code !== 422) {
+          tracker.recordTransientFailure(providerName, String(code));
+        }
+
         console.warn(
           `[ZeroBudgetRouter] ${providerName} band (${code}), zaxiraga o'tilmoqda...`,
         );
