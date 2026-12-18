@@ -77,6 +77,8 @@ export interface TranslationPack {
   accountEmailOptional: string;
   accountPassword: string;
   accountGoalLabel: string;
+  accountStreakLabel: string;
+  streakDays: (count: number) => string;
   accountSaveBtn: string;
   accountSavedOk: string;
   accountSignInBtn: string;
@@ -237,6 +239,8 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     accountEmailOptional: 'Email (ixtiyoriy)',
     accountPassword: 'Parol (kamida 6 belgi)',
     accountGoalLabel: 'Maqsad',
+    accountStreakLabel: 'Kunlik streak',
+    streakDays: (count) => `${count} kun`,
     accountSaveBtn: 'Profilni saqlash',
     accountSavedOk: 'Profil va rasm saqlandi!',
     accountSignInBtn: 'Akkauntga kirish',
@@ -388,6 +392,8 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     accountEmailOptional: 'Email (ихтиёрий)',
     accountPassword: 'Парол (камида 6 белги)',
     accountGoalLabel: 'Мақсад',
+    accountStreakLabel: 'Кунлик стрик',
+    streakDays: (count) => `${count} кун`,
     accountSaveBtn: 'Профилни сақлаш',
     accountSavedOk: 'Профил ва расм сақланди!',
     accountSignInBtn: 'Аккаунтга кириш',
@@ -539,6 +545,8 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     accountEmailOptional: 'Email (необязательно)',
     accountPassword: 'Пароль (от 6 символов)',
     accountGoalLabel: 'Цель',
+    accountStreakLabel: 'Серия дней',
+    streakDays: (count) => `${count} дн.`,
     accountSaveBtn: 'Сохранить профиль',
     accountSavedOk: 'Профиль и фото сохранены!',
     accountSignInBtn: 'Войти в аккаунт',
@@ -690,6 +698,8 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     accountEmailOptional: 'Email (optional)',
     accountPassword: 'Password (min 6 chars)',
     accountGoalLabel: 'Learning Goal',
+    accountStreakLabel: 'Day streak',
+    streakDays: (count) => `${count}d`,
     accountSaveBtn: 'Save Profile',
     accountSavedOk: 'Profile & photo saved!',
     accountSignInBtn: 'Sign In',

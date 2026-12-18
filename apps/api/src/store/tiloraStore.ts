@@ -22,6 +22,7 @@ export interface UserRecord {
   learningGoal: string;
   region: string | null;
   currentStreak: number;
+  lastActiveDate: string | null;
   totalXp: number;
   sessionsCount: number;
   avgIntelligibility: number;
@@ -121,6 +122,8 @@ export interface UserProfilePatch {
   learningGoal?: string;
   cefrLevel?: string;
   cefrScore?: number;
+  currentStreak?: number;
+  lastActiveDate?: string | null;
   totalXp?: number;
   sessionsCount?: number;
   avgIntelligibility?: number;
@@ -303,6 +306,7 @@ export class PrismaTiloraStore implements TiloraStore {
       learningGoal: string;
       region: string | null;
       currentStreak: number;
+      lastActiveDate: string | null;
       totalXp: number;
       sessionsCount: number;
       avgIntelligibility: number;
@@ -323,6 +327,7 @@ export class PrismaTiloraStore implements TiloraStore {
       learningGoal: user.learningGoal,
       region: user.region,
       currentStreak: user.currentStreak,
+      lastActiveDate: user.lastActiveDate ?? null,
       totalXp: user.totalXp,
       sessionsCount: user.sessionsCount,
       avgIntelligibility: user.avgIntelligibility,
@@ -589,6 +594,8 @@ export class PrismaTiloraStore implements TiloraStore {
         learningGoal: patch.learningGoal ?? undefined,
         cefrLevel: patch.cefrLevel ?? undefined,
         cefrScore: patch.cefrScore ?? undefined,
+        currentStreak: patch.currentStreak ?? undefined,
+        lastActiveDate: patch.lastActiveDate !== undefined ? patch.lastActiveDate : undefined,
         totalXp: patch.totalXp ?? undefined,
         sessionsCount: patch.sessionsCount ?? undefined,
         avgIntelligibility: patch.avgIntelligibility ?? undefined,
@@ -1033,6 +1040,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       learningGoal: 'IELTS',
       region: null,
       currentStreak: 0,
+      lastActiveDate: null,
       totalXp: 0,
       sessionsCount: 0,
       avgIntelligibility: 0,
@@ -1069,6 +1077,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       learningGoal: params.learningGoal ?? 'IELTS',
       region: null,
       currentStreak: 0,
+      lastActiveDate: null,
       totalXp: 0,
       sessionsCount: 0,
       avgIntelligibility: 0,
@@ -1136,6 +1145,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       learningGoal: 'IELTS',
       region: null,
       currentStreak: 1,
+      lastActiveDate: null,
       totalXp: 120,
       sessionsCount: 0,
       avgIntelligibility: 0,
@@ -1166,6 +1176,8 @@ export class InMemoryTiloraStore implements TiloraStore {
     if (patch.learningGoal !== undefined) u.learningGoal = patch.learningGoal;
     if (patch.cefrLevel !== undefined) u.cefrLevel = patch.cefrLevel;
     if (patch.cefrScore !== undefined) u.cefrScore = patch.cefrScore;
+    if (patch.currentStreak !== undefined) u.currentStreak = patch.currentStreak;
+    if (patch.lastActiveDate !== undefined) u.lastActiveDate = patch.lastActiveDate;
     if (patch.totalXp !== undefined) u.totalXp = patch.totalXp;
     if (patch.sessionsCount !== undefined) u.sessionsCount = patch.sessionsCount;
     if (patch.avgIntelligibility !== undefined) u.avgIntelligibility = patch.avgIntelligibility;
@@ -1549,6 +1561,8 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
           avatarUrl: u.avatarUrl ?? null,
           cefrLevel: u.cefrLevel ?? 'A2',
           cefrScore: typeof u.cefrScore === 'number' ? u.cefrScore : cefrLevelToDefaultScore(u.cefrLevel ?? 'A2'),
+          currentStreak: typeof u.currentStreak === 'number' ? u.currentStreak : 0,
+          lastActiveDate: u.lastActiveDate ?? null,
           sessionsCount: u.sessionsCount ?? 0,
           avgIntelligibility: u.avgIntelligibility ?? 0,
         };

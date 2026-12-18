@@ -1647,6 +1647,22 @@ button:disabled {
   font-weight: 800;
 }
 
+.profile-pill-streak {
+  background: #F4F5F7;
+  color: var(--muted);
+  border-radius: 99px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.profile-pill-streak.is-hot {
+  background: #FFF3E0;
+  color: #C2410C;
+  border: 1px solid #FDBA74;
+}
+
 .cefr-mini-pill {
   background: linear-gradient(135deg, var(--indigo), var(--teal));
   color: var(--white);
@@ -1897,6 +1913,29 @@ button:disabled {
   font-weight: 700;
 }
 
+.cefr-card-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.streak-pill {
+  background: rgba(255, 255, 255, 0.14);
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.streak-pill.is-hot {
+  background: rgba(251, 146, 60, 0.28);
+  border: 1px solid rgba(253, 186, 116, 0.65);
+  color: #FFF7ED;
+}
+
 .xp-pill {
   background: rgba(255, 255, 255, 0.18);
   padding: 4px 10px;
@@ -1931,9 +1970,15 @@ button:disabled {
   padding-top: 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.18);
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   text-align: center;
+}
+
+@media (max-width: 390px) {
+  .cefr-mini-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .cefr-mini-stats strong {
@@ -2495,6 +2540,38 @@ button:disabled {
     height: 100%;
     border-radius: 99px;
     background: #5EEAD4;
+  }
+
+  .sidebar-learner-metrics {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .sidebar-streak-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 800;
+    background: rgba(255, 255, 255, 0.1);
+    color: rgba(226, 238, 250, 0.85);
+  }
+
+  .sidebar-streak-badge.is-hot {
+    background: rgba(251, 146, 60, 0.24);
+    border: 1px solid rgba(253, 186, 116, 0.5);
+    color: #FFEDD5;
+  }
+
+  .sidebar-xp-badge {
+    font-size: 11px;
+    font-weight: 700;
+    color: rgba(215, 232, 247, 0.9);
   }
 
   .sidebar-quota-box {

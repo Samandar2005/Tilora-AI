@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import {
   computeNextUserProgress,
   describeCefrProgress,
+  resolveEffectiveDailyStreak,
   type UserProgressSnapshot,
 } from '../domain/cefrProgress.js';
 import type { AccentTarget } from '../domain/phonetics.js';
@@ -37,6 +38,8 @@ export interface PublicUserPayload {
   cefrScore: number;
   learningGoal: string;
   currentStreak: number;
+  lastActiveDate: string | null;
+  practicedToday: boolean;
   totalXp: number;
   sessionsCount: number;
   avgIntelligibility: number;
@@ -47,7 +50,13 @@ export interface PublicUserPayload {
 export function serializePublicUser(
   user: UserRecord,
   progressOverride?: UserProgressSnapshot,
+  now: Date = new Date(),
 ): PublicUserPayload {
+  const streakState = resolveEffectiveDailyStreak(
+    user.currentStreak,
+    user.lastActiveDate,
+    now,
+  );
   const progress =
     progressOverride ??
     describeCefrProgress({
@@ -56,6 +65,9 @@ export function serializePublicUser(
       totalXp: user.totalXp,
       sessionsCount: user.sessionsCount,
       avgIntelligibility: user.avgIntelligibility,
+      currentStreak: streakState.currentStreak,
+      lastActiveDate: streakState.lastActiveDate,
+      practicedToday: streakState.practicedToday,
     });
 
   return {
@@ -69,7 +81,9 @@ export function serializePublicUser(
     cefrLevel: progress.currentCefr,
     cefrScore: progress.cefrScore,
     learningGoal: user.learningGoal,
-    currentStreak: user.currentStreak,
+    currentStreak: progressOverride ? progressOverride.currentStreak : streakState.currentStreak,
+    lastActiveDate: progressOverride ? progressOverride.lastActiveDate : streakState.lastActiveDate,
+    practicedToday: progressOverride ? progressOverride.practicedToday : streakState.practicedToday,
     totalXp: user.totalXp,
     sessionsCount: user.sessionsCount,
     avgIntelligibility: Math.round(user.avgIntelligibility * 10) / 10,
@@ -127,6 +141,7 @@ export async function applyUserTurnProgression(
     turnStatus?: 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
     vocabBonusCount?: number;
   },
+  now: Date = new Date(),
 ): Promise<UserProgressSnapshot | null> {
   const user = await store.getUserById(userId);
   if (!user) return null;
@@ -138,13 +153,18 @@ export async function applyUserTurnProgression(
       totalXp: user.totalXp,
       sessionsCount: user.sessionsCount,
       avgIntelligibility: user.avgIntelligibility,
+      currentStreak: user.currentStreak,
+      lastActiveDate: user.lastActiveDate,
     },
     turnSample,
+    now,
   );
 
   await store.updateUserProfile(userId, {
     cefrLevel: next.currentCefr,
     cefrScore: next.cefrScore,
+    currentStreak: next.currentStreak,
+    lastActiveDate: next.lastActiveDate,
     totalXp: next.totalXp,
     sessionsCount: next.sessionsCount,
     avgIntelligibility: next.avgIntelligibility,

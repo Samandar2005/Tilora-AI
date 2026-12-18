@@ -198,6 +198,11 @@ export function App() {
             totalXp: p.totalXp,
             sessionsCount: p.sessionsCount,
             avgIntelligibility: p.avgIntelligibility,
+            currentStreak: typeof p.currentStreak === 'number' ? p.currentStreak : prev.currentStreak,
+            lastActiveDate:
+              p.lastActiveDate !== undefined ? p.lastActiveDate : prev.lastActiveDate,
+            practicedToday:
+              p.practicedToday !== undefined ? p.practicedToday : prev.practicedToday,
             progress: p,
           }
         : prev,
@@ -296,9 +301,7 @@ export function App() {
                 )}
                 <div className="sidebar-learner-meta">
                   <strong>{user.displayName}</strong>
-                  <span>
-                    {user.learningGoal} · {user.totalXp} XP
-                  </span>
+                  <span>{user.learningGoal}</span>
                 </div>
                 <span className="profile-pill-cefr">{user.cefrLevel}</span>
               </div>
@@ -309,6 +312,17 @@ export function App() {
                     width: `${Math.max(8, user.progress?.progressWithinLevelPct ?? 20)}%`,
                   }}
                 />
+              </div>
+              <div className="sidebar-learner-metrics">
+                <span
+                  className={
+                    user.currentStreak > 0 ? 'sidebar-streak-badge is-hot' : 'sidebar-streak-badge'
+                  }
+                  title={t.accountStreakLabel}
+                >
+                  🔥 {t.streakDays(user.currentStreak)}
+                </span>
+                <span className="sidebar-xp-badge">⚡ {user.totalXp} XP</span>
               </div>
             </button>
           )}
@@ -387,6 +401,14 @@ export function App() {
                     <span className="avatar-fallback-xs">{getInitials(user.displayName)}</span>
                   )}
                   <span className="profile-pill-name">{user.displayName.split(' ')[0]}</span>
+                  <span
+                    className={
+                      user.currentStreak > 0 ? 'profile-pill-streak is-hot' : 'profile-pill-streak'
+                    }
+                    title={t.accountStreakLabel}
+                  >
+                    🔥{user.currentStreak}
+                  </span>
                   <span className="profile-pill-cefr">{user.cefrLevel}</span>
                 </button>
               )}
@@ -487,6 +509,14 @@ export function App() {
                   <span className="avatar-fallback-xs">{getInitials(user.displayName)}</span>
                 )}
                 <span className="profile-pill-name">{user.displayName.split(' ')[0]}</span>
+                <span
+                  className={
+                    user.currentStreak > 0 ? 'profile-pill-streak is-hot' : 'profile-pill-streak'
+                  }
+                  title={t.accountStreakLabel}
+                >
+                  🔥{user.currentStreak}
+                </span>
                 <span className="profile-pill-cefr">{user.cefrLevel}</span>
               </button>
             )}

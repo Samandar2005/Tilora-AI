@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { computeNextUserProgress, scoreToCefrLevel } from '../src/domain/cefrProgress.js';
+import {
+  computeNextDailyStreak,
+  computeNextUserProgress,
+  resolveEffectiveDailyStreak,
+  scoreToCefrLevel,
+} from '../src/domain/cefrProgress.js';
 import { buildApp } from '../src/server.js';
 import { ensureDefaultProAccount, SEEDED_PRO_ACCOUNT } from '../src/services/accountService.js';
 import { QuotaGuard } from '../src/services/quotaGuard.js';
@@ -159,7 +164,7 @@ describe('Accounts, Avatar Profile, Dynamic CEFR Level & Persistent Chat Threads
     });
     const { token } = loginRes.json();
 
-    // First voice turn creates a persisted thread and boosts CEFR score
+    // First voice turn creates a persisted thread and boosts CEFR score + daily streak
     const res1 = await app.inject({
       method: 'POST',
       url: '/api/v1/coach/live-voice-turn',
@@ -176,6 +181,19 @@ describe('Accounts, Avatar Profile, Dynamic CEFR Level & Persistent Chat Threads
     expect(body1.thread.id).toBeTruthy();
     expect(body1.thread.turnsCount).toBe(1);
     expect(body1.userProgress.cefrScore).toBeGreaterThan(50);
+    expect(body1.userProgress.currentStreak).toBeGreaterThanOrEqual(1);
+    expect(body1.userProgress.lastActiveDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(body1.userProgress.practicedToday).toBe(true);
+
+    const meRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/account/me',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(meRes.statusCode).toBe(200);
+    expect(meRes.json().user.currentStreak).toBe(body1.userProgress.currentStreak);
+    expect(meRes.json().user.lastActiveDate).toBe(body1.userProgress.lastActiveDate);
+    expect(meRes.json().user.practicedToday).toBe(true);
 
     // Second turn resumes the exact same threadId even when client sends empty history!
     const res2 = await app.inject({
@@ -243,5 +261,63 @@ describe('Accounts, Avatar Profile, Dynamic CEFR Level & Persistent Chat Threads
     expect(next.leveledUp).toBe(true);
     expect(next.xpEarned).toBeGreaterThan(20);
     expect(next.sessionsCount).toBe(3);
+    expect(next.currentStreak).toBe(1);
+  });
+
+  it('tracks consecutive daily streaks across Asia/Tashkent (UTC+5) midnight and resets after missed days', () => {
+    // 2026-12-18 23:55 Tashkent (UTC 18:55)
+    const day1Late = new Date('2026-12-18T18:55:00.000Z');
+    const step1 = computeNextDailyStreak(0, null, day1Late);
+    expect(step1).toEqual({
+      currentStreak: 1,
+      lastActiveDate: '2026-12-18',
+      streakIncremented: true,
+      practicedToday: true,
+    });
+
+    // Another turn on the same Tashkent date does not double-increment
+    const step1Repeat = computeNextDailyStreak(step1.currentStreak, step1.lastActiveDate, day1Late);
+    expect(step1Repeat).toEqual({
+      currentStreak: 1,
+      lastActiveDate: '2026-12-18',
+      streakIncremented: false,
+      practicedToday: true,
+    });
+
+    // 10 minutes later: 2026-12-19 00:05 Tashkent (UTC 19:05) -> consecutive day increments to 2
+    const day2Early = new Date('2026-12-18T19:05:00.000Z');
+    const readDay2BeforeTurn = resolveEffectiveDailyStreak(
+      step1Repeat.currentStreak,
+      step1Repeat.lastActiveDate,
+      day2Early,
+    );
+    expect(readDay2BeforeTurn.currentStreak).toBe(1);
+    expect(readDay2BeforeTurn.practicedToday).toBe(false);
+
+    const step2 = computeNextDailyStreak(
+      step1Repeat.currentStreak,
+      step1Repeat.lastActiveDate,
+      day2Early,
+    );
+    expect(step2).toEqual({
+      currentStreak: 2,
+      lastActiveDate: '2026-12-19',
+      streakIncremented: true,
+      practicedToday: true,
+    });
+
+    // Missed 2026-12-20 entirely -> reading on 2026-12-21 shows broken streak (0), practicing restarts at 1
+    const day4 = new Date('2026-12-21T10:00:00.000Z');
+    const readAfterMiss = resolveEffectiveDailyStreak(step2.currentStreak, step2.lastActiveDate, day4);
+    expect(readAfterMiss.currentStreak).toBe(0);
+    expect(readAfterMiss.practicedToday).toBe(false);
+
+    const stepAfterMiss = computeNextDailyStreak(step2.currentStreak, step2.lastActiveDate, day4);
+    expect(stepAfterMiss).toEqual({
+      currentStreak: 1,
+      lastActiveDate: '2026-12-21',
+      streakIncremented: true,
+      practicedToday: true,
+    });
   });
 });

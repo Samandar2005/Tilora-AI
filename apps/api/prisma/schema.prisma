@@ -55,6 +55,7 @@ model User {
   learningGoal       String       @default("IELTS") // IELTS | DTM_C1 | DISPATCH | IT | VISA
   region             String?      // Viloyat/OTM ligalari uchun
   currentStreak      Int          @default(0)
+  lastActiveDate     String?      // "2026-12-18" (Toshkent UTC+5)
   totalXp            Int          @default(0)
   sessionsCount      Int          @default(0)
   avgIntelligibility Float        @default(0)

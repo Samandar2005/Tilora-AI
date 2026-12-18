@@ -16,6 +16,10 @@ export interface UserProgressSnapshot {
   nextLevelThreshold: number;
   progressWithinLevelPct: number;
   pointsToNextLevel: number;
+  currentStreak: number;
+  streakIncremented?: boolean;
+  lastActiveDate?: string | null;
+  practicedToday?: boolean;
 }
 
 export interface UserProfile {
@@ -30,6 +34,8 @@ export interface UserProfile {
   cefrScore: number;
   learningGoal: string;
   currentStreak: number;
+  lastActiveDate?: string | null;
+  practicedToday?: boolean;
   totalXp: number;
   sessionsCount: number;
   avgIntelligibility: number;

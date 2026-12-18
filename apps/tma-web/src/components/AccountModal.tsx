@@ -345,7 +345,17 @@ export function AccountModal(props: AccountModalProps) {
                     <span className="cefr-points">{progress.cefrScore}/100</span>
                   </div>
                 </div>
-                <span className="xp-pill">⚡ {props.user.totalXp} XP</span>
+                <div className="cefr-card-pills">
+                  <span
+                    className={
+                      props.user.currentStreak > 0 ? 'streak-pill is-hot' : 'streak-pill'
+                    }
+                    title={t.accountStreakLabel}
+                  >
+                    🔥 {t.streakDays(props.user.currentStreak)}
+                  </span>
+                  <span className="xp-pill">⚡ {props.user.totalXp} XP</span>
+                </div>
               </div>
 
               <div className="cefr-bar-track">
@@ -368,6 +378,10 @@ export function AccountModal(props: AccountModalProps) {
                 <div>
                   <strong>{progress.sessionsCount}</strong>
                   <span>{t.accountSessionsCount}</span>
+                </div>
+                <div>
+                  <strong>🔥 {props.user.currentStreak}</strong>
+                  <span>{t.accountStreakLabel}</span>
                 </div>
                 <div>
                   <strong>{props.user.learningGoal}</strong>

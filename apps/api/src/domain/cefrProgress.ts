@@ -1,3 +1,5 @@
+import { getTashkentDateKey } from '../services/quotaGuard.js';
+
 export type CefrLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
 
 export interface CefrBand {
@@ -30,6 +32,127 @@ export interface UserProgressSnapshot {
   nextLevelThreshold: number;
   progressWithinLevelPct: number;
   pointsToNextLevel: number;
+  currentStreak: number;
+  streakIncremented: boolean;
+  lastActiveDate: string | null;
+  practicedToday: boolean;
+}
+
+export interface DailyStreakState {
+  currentStreak: number;
+  lastActiveDate: string | null;
+  practicedToday: boolean;
+}
+
+export interface DailyStreakUpdate extends DailyStreakState {
+  streakIncremented: boolean;
+}
+
+export function shiftDateKeyDays(dateKey: string, deltaDays: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) {
+    return dateKey;
+  }
+  return new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10);
+}
+
+/**
+ * Resolves the learner's currently valid streak for UI/session reads using Asia/Tashkent (UTC+5).
+ * Keeps the streak alive through today and tomorrow until a full calendar day is missed.
+ */
+export function resolveEffectiveDailyStreak(
+  currentStreak: number,
+  lastActiveDate?: string | null,
+  now: Date = new Date(),
+): DailyStreakState {
+  const normalized = Math.max(0, Math.floor(currentStreak || 0));
+  if (!lastActiveDate) {
+    return {
+      currentStreak: normalized,
+      lastActiveDate: null,
+      practicedToday: false,
+    };
+  }
+
+  const todayKey = getTashkentDateKey(now);
+  const yesterdayKey = shiftDateKeyDays(todayKey, -1);
+
+  if (lastActiveDate === todayKey) {
+    return {
+      currentStreak: Math.max(1, normalized),
+      lastActiveDate,
+      practicedToday: true,
+    };
+  }
+  if (lastActiveDate === yesterdayKey || lastActiveDate > todayKey) {
+    return {
+      currentStreak: normalized,
+      lastActiveDate,
+      practicedToday: false,
+    };
+  }
+  return {
+    currentStreak: 0,
+    lastActiveDate,
+    practicedToday: false,
+  };
+}
+
+/**
+ * Advances daily consecutive streak on a completed speaking/practice turn in Asia/Tashkent (UTC+5).
+ */
+export function computeNextDailyStreak(
+  currentStreak: number,
+  lastActiveDate?: string | null,
+  now: Date = new Date(),
+): DailyStreakUpdate {
+  const normalized = Math.max(0, Math.floor(currentStreak || 0));
+  const todayKey = getTashkentDateKey(now);
+  const yesterdayKey = shiftDateKeyDays(todayKey, -1);
+
+  if (!lastActiveDate) {
+    const nextStreak = Math.max(1, normalized);
+    return {
+      currentStreak: nextStreak,
+      lastActiveDate: todayKey,
+      streakIncremented: normalized === 0,
+      practicedToday: true,
+    };
+  }
+
+  if (lastActiveDate === todayKey) {
+    return {
+      currentStreak: Math.max(1, normalized),
+      lastActiveDate: todayKey,
+      streakIncremented: false,
+      practicedToday: true,
+    };
+  }
+
+  if (lastActiveDate === yesterdayKey) {
+    return {
+      currentStreak: normalized + 1,
+      lastActiveDate: todayKey,
+      streakIncremented: true,
+      practicedToday: true,
+    };
+  }
+
+  if (lastActiveDate > todayKey) {
+    return {
+      currentStreak: Math.max(1, normalized),
+      lastActiveDate,
+      streakIncremented: false,
+      practicedToday: false,
+    };
+  }
+
+  return {
+    currentStreak: 1,
+    lastActiveDate: todayKey,
+    streakIncremented: true,
+    practicedToday: true,
+  };
 }
 
 export function normalizeCefrLevel(raw?: string | null): CefrLevel {
@@ -62,6 +185,10 @@ export function describeCefrProgress(params: {
   previousCefr?: string;
   levelDelta?: number;
   xpEarned?: number;
+  currentStreak?: number;
+  streakIncremented?: boolean;
+  lastActiveDate?: string | null;
+  practicedToday?: boolean;
 }): UserProgressSnapshot {
   const clamped = Math.round(Math.max(5, Math.min(100, params.cefrScore)) * 10) / 10;
   const currentCefr = scoreToCefrLevel(clamped);
@@ -91,12 +218,16 @@ export function describeCefrProgress(params: {
     nextLevelThreshold: nextBand?.minScore ?? 100,
     progressWithinLevelPct: within,
     pointsToNextLevel: pointsToNext,
+    currentStreak: params.currentStreak ?? 0,
+    streakIncremented: params.streakIncremented ?? false,
+    lastActiveDate: params.lastActiveDate ?? null,
+    practicedToday: params.practicedToday ?? false,
   };
 }
 
 /**
  * Updates a learner's rolling CEFR fluency score, estimated CEFR level,
- * average intelligibility, and XP based on a newly completed speaking turn.
+ * average intelligibility, daily streak, and XP based on a newly completed speaking turn.
  */
 export function computeNextUserProgress(
   current: {
@@ -105,6 +236,8 @@ export function computeNextUserProgress(
     totalXp: number;
     sessionsCount: number;
     avgIntelligibility: number;
+    currentStreak?: number;
+    lastActiveDate?: string | null;
   },
   turn: {
     estimatedCefr?: string;
@@ -113,6 +246,7 @@ export function computeNextUserProgress(
     turnStatus?: 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
     vocabBonusCount?: number;
   },
+  now: Date = new Date(),
 ): UserProgressSnapshot {
   const prevScore =
     Number.isFinite(current.cefrScore) && current.cefrScore > 0
@@ -165,6 +299,12 @@ export function computeNextUserProgress(
       ? intell
       : (current.avgIntelligibility * current.sessionsCount + intell) / nextSessionsCount;
 
+  const streak = computeNextDailyStreak(
+    current.currentStreak ?? 0,
+    current.lastActiveDate ?? null,
+    now,
+  );
+
   return describeCefrProgress({
     cefrScore: nextScore,
     cefrLevel: scoreToCefrLevel(nextScore),
@@ -174,5 +314,9 @@ export function computeNextUserProgress(
     previousCefr: prevCefr,
     levelDelta,
     xpEarned,
+    currentStreak: streak.currentStreak,
+    streakIncremented: streak.streakIncremented,
+    lastActiveDate: streak.lastActiveDate,
+    practicedToday: streak.practicedToday,
   });
 }
