@@ -78,8 +78,10 @@ async function bootstrap(): Promise<void> {
   process.on('SIGINT', () => void shutdown());
   process.on('SIGTERM', () => void shutdown());
 
-  await app.listen({ port: env.PORT, host: env.HOST });
-  console.log(`[TiloraAPI] http://${env.HOST}:${env.PORT} da ishga tushdi (@${env.TELEGRAM_BOT_USERNAME})`);
+  const listenPort =
+    env.TILORA_API_PORT ?? (env.APP_ENV === 'development' && env.PORT === 3000 ? 3010 : env.PORT);
+  await app.listen({ port: listenPort, host: env.HOST });
+  console.log(`[TiloraAPI] http://${env.HOST}:${listenPort} da ishga tushdi (@${env.TELEGRAM_BOT_USERNAME})`);
 
   const shouldPollBot =
     env.TELEGRAM_BOT_TOKEN.trim().length > 0 &&

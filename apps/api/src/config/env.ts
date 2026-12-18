@@ -32,6 +32,7 @@ const envBool = (defaultVal: boolean) =>
 const EnvSchema = z.object({
   APP_ENV: z.enum(['development', 'staging', 'production', 'content']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
+  TILORA_API_PORT: z.coerce.number().int().positive().optional(),
   HOST: z.string().default('0.0.0.0'),
 
   // 4 separate Gemini accounts per Section 3.3 (never rotate across keys in production)
