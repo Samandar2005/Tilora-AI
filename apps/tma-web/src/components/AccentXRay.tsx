@@ -128,7 +128,7 @@ export function AccentXRay(props: AccentXRayProps) {
     : undefined;
 
   return (
-    <section className="panel">
+    <section className="panel xray-studio-grid">
       <div className="hero-card">
         <div className="hero-top">
           <div>
@@ -220,7 +220,30 @@ export function AccentXRay(props: AccentXRayProps) {
         </div>
       </div>
 
-      {result && (
+      <div className="xray-results-col">
+        {!result && (
+          <div className="result-card xray-empty-card">
+            <div className="studio-empty-badge">60s Acoustic Scan</div>
+            <h3>{t.xrayTitle}</h3>
+            <p className="hero-sub">{t.xraySubtitle}</p>
+            <div className="xray-feature-list">
+              <div className="xray-feature-item">
+                <span>🎯</span>
+                <span>Top-12 O‘zbek L1 fonetik matritsa</span>
+              </div>
+              <div className="xray-feature-item">
+                <span>📊</span>
+                <span>{t.resultIntelligibility} · {t.resultCefr} · {t.resultInfluence}</span>
+              </div>
+              <div className="xray-feature-item">
+                <span>🪪</span>
+                <span>{t.createStoryCard}</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {result && (
         <div className="result-card">
           <div className="metrics-grid">
             <div className="metric-box highlight">
@@ -277,7 +300,8 @@ export function AccentXRay(props: AccentXRayProps) {
             {t.createStoryCard}
           </button>
         </div>
-      )}
+        )}
+      </div>
     </section>
   );
 }

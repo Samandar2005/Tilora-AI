@@ -158,11 +158,15 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
   const [repairsFixedCount, setRepairsFixedCount] = useState(0);
   const [levelUpNotice, setLevelUpNotice] = useState<{ prev: string; next: string } | null>(null);
   const [playingSampleText, setPlayingSampleText] = useState<string | null>(null);
+  const [textDraft, setTextDraft] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const vadRef = useRef<HandsFreeVadController | null>(null);
   const busyRef = useRef(false);
   const activeRef = useRef(false);
+  const phaseRef = useRef<CoachPhase>('idle');
+  phaseRef.current = phase;
+  const toggleSessionRef = useRef<() => Promise<void>>(async () => {});
   const utteranceHandlerRef = useRef<(blob: Blob, sec: number) => Promise<void>>(async () => {});
 
   const expectedText =
@@ -301,7 +305,11 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
     }
   };
 
-  utteranceHandlerRef.current = async (wavBlob: Blob, durationSec: number) => {
+  const executeCoachTurn = async (input: {
+    audioBlob?: Blob;
+    durationSec: number;
+    textInput?: string;
+  }) => {
     if (busyRef.current) return;
     busyRef.current = true;
     vadRef.current?.pause();
@@ -315,16 +323,17 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
 
       const res = await sendLiveVoiceCoachTurn({
         token: props.token,
-        audioBlob: wavBlob,
+        audioBlob: input.audioBlob,
+        textInput: input.textInput,
         threadId: activeThreadId ?? undefined,
         expectedText: expectedText || undefined,
         conversationContext: fullContext,
         repairTarget: pendingRepair || undefined,
         history: chatHistory,
-        activeSpeechSec: durationSec,
+        activeSpeechSec: input.durationSec,
         targetAccent: props.targetAccent,
         uiLang: props.uiLang,
-        optInDataset,
+        optInDataset: Boolean(input.audioBlob) && optInDataset,
         skipTts: fastMode,
       });
 
@@ -476,6 +485,17 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
     }
   };
 
+  utteranceHandlerRef.current = async (wavBlob: Blob, durationSec: number) => {
+    await executeCoachTurn({ audioBlob: wavBlob, durationSec });
+  };
+
+  const submitTextTurn = async (rawText: string) => {
+    const clean = rawText.trim();
+    if (!clean || busyRef.current) return;
+    setTextDraft('');
+    await executeCoachTurn({ textInput: clean, durationSec: 0 });
+  };
+
   const toggleLiveSession = async () => {
     if (activeRef.current) {
       activeRef.current = false;
@@ -509,6 +529,47 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
     }
   };
 
+  toggleSessionRef.current = toggleLiveSession;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        const currentPhase = phaseRef.current;
+        if (currentPhase === 'idle' && !busyRef.current) {
+          void toggleSessionRef.current();
+        } else if (currentPhase === 'listening' || currentPhase === 'speaking') {
+          const flushed = vadRef.current?.flushNow() ?? false;
+          if (!flushed) {
+            void toggleSessionRef.current();
+          }
+        }
+      } else if (e.code === 'Escape' && phaseRef.current !== 'idle' && !busyRef.current) {
+        e.preventDefault();
+        void toggleSessionRef.current();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
   const phaseLabel =
     phase === 'speaking'
       ? t.liveSpeechDetected
@@ -523,113 +584,232 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
               : t.liveSubtitle;
 
   return (
-    <section className="panel">
-      <div className="hero-card coach-hero">
-        <div className="hero-top">
-          <div>
-            <h1 className="hero-title">{t.liveTitle}</h1>
-            <p className="hero-sub">{phaseLabel}</p>
+    <section className="panel live-studio-grid">
+      <div className="studio-controls-col">
+        <div className="hero-card coach-hero">
+          <div className="hero-top">
+            <div>
+              <h1 className="hero-title">{t.liveTitle}</h1>
+              <p className="hero-sub">
+                <span className={`phase-dot phase-${phase}`} /> {phaseLabel}
+              </p>
+            </div>
+            <div className="accent-toggle" role="group" aria-label="Accent">
+              <button
+                type="button"
+                className={props.targetAccent === 'US' ? 'pill active' : 'pill'}
+                onClick={() => props.onChangeAccent('US')}
+              >
+                US
+              </button>
+              <button
+                type="button"
+                className={props.targetAccent === 'UK' ? 'pill active' : 'pill'}
+                onClick={() => props.onChangeAccent('UK')}
+              >
+                UK
+              </button>
+            </div>
           </div>
-          <div className="accent-toggle" role="group" aria-label="Accent">
+
+          <div className="growth-strip">
+            <span className="cefr-mini-pill">
+              {props.user.cefrLevel} · {props.user.cefrScore}/100
+            </span>
+            <span>💬 {turnCards.length}</span>
+            <span>✨ +{upgradesCount}</span>
+            <span>✓ {repairsFixedCount}</span>
             <button
               type="button"
-              className={props.targetAccent === 'US' ? 'pill active' : 'pill'}
-              onClick={() => props.onChangeAccent('US')}
+              className={fastMode ? 'pill active btn-compact' : 'pill btn-compact'}
+              onClick={() => setFastMode((v) => !v)}
+              title="Tezkor 2-bosqichli javob rejimi (~2s)"
             >
-              US
+              {fastMode ? '⚡ ~2s' : 'HD Ovoz'}
             </button>
             <button
               type="button"
-              className={props.targetAccent === 'UK' ? 'pill active' : 'pill'}
-              onClick={() => props.onChangeAccent('UK')}
+              className={showThreadsDrawer ? 'pill active btn-compact' : 'btn-reset-chat'}
+              onClick={() => setShowThreadsDrawer((v) => !v)}
             >
-              UK
+              🗂 {t.liveSavedChats} ({threads.length})
             </button>
-          </div>
-        </div>
-
-        <div className="growth-strip">
-          <span className="cefr-mini-pill">
-            {props.user.cefrLevel} · {props.user.cefrScore}/100
-          </span>
-          <span>💬 {turnCards.length}</span>
-          <span>✨ +{upgradesCount}</span>
-          <span>✓ {repairsFixedCount}</span>
-          <button
-            type="button"
-            className={fastMode ? 'pill active btn-compact' : 'pill btn-compact'}
-            onClick={() => setFastMode((v) => !v)}
-            title="Tezkor 2-bosqichli javob rejimi (~2s)"
-          >
-            {fastMode ? '⚡ ~2s' : 'HD Ovoz'}
-          </button>
-          <button
-            type="button"
-            className={showThreadsDrawer ? 'pill active btn-compact' : 'btn-reset-chat'}
-            onClick={() => setShowThreadsDrawer((v) => !v)}
-          >
-            🗂 {t.liveSavedChats} ({threads.length})
-          </button>
-          {turnCards.length > 0 && (
-            <button type="button" className="btn-reset-chat" onClick={resetConversation}>
-              + {t.liveResetChat}
-            </button>
-          )}
-        </div>
-
-        {levelUpNotice && (
-          <div className="fixed-banner">
-            {t.liveLevelUpBanner(levelUpNotice.prev, levelUpNotice.next)}
-          </div>
-        )}
-
-        {showThreadsDrawer && (
-          <div className="threads-drawer">
-            {threads.length === 0 ? (
-              <p className="threads-empty">{t.liveNoSavedChats}</p>
-            ) : (
-              <div className="threads-list">
-                {threads.map((item) => {
-                  const isActive = item.id === activeThreadId;
-                  return (
-                    <div
-                      key={item.id}
-                      className={isActive ? 'thread-item active' : 'thread-item'}
-                    >
-                      <button
-                        type="button"
-                        className="thread-main-btn"
-                        onClick={() => void handleSelectThread(item.id)}
-                      >
-                        <div className="thread-top-row">
-                          <strong>{item.title}</strong>
-                          <span className="thread-cefr">{item.latestCefr}</span>
-                        </div>
-                        <div className="thread-sub-row">
-                          <span>
-                            {item.turnsCount} {t.liveTurnsSuffix} · {Math.round(item.avgIntelligibility)}%
-                          </span>
-                          <span className="thread-resume-lbl">
-                            {isActive ? '● Faol' : `${t.liveContinueChat} →`}
-                          </span>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        className="thread-del-btn"
-                        title="O‘chirish"
-                        onClick={() => void handleDeleteThread(item.id)}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
+            {turnCards.length > 0 && (
+              <button type="button" className="btn-reset-chat" onClick={resetConversation}>
+                + {t.liveResetChat}
+              </button>
             )}
           </div>
-        )}
 
+          {levelUpNotice && (
+            <div className="fixed-banner">
+              {t.liveLevelUpBanner(levelUpNotice.prev, levelUpNotice.next)}
+            </div>
+          )}
+
+          {showThreadsDrawer && (
+            <div className="threads-drawer">
+              {threads.length === 0 ? (
+                <p className="threads-empty">{t.liveNoSavedChats}</p>
+              ) : (
+                <div className="threads-list">
+                  {threads.map((item) => {
+                    const isActive = item.id === activeThreadId;
+                    return (
+                      <div
+                        key={item.id}
+                        className={isActive ? 'thread-item active' : 'thread-item'}
+                      >
+                        <button
+                          type="button"
+                          className="thread-main-btn"
+                          onClick={() => void handleSelectThread(item.id)}
+                        >
+                          <div className="thread-top-row">
+                            <strong>{item.title}</strong>
+                            <span className="thread-cefr">{item.latestCefr}</span>
+                          </div>
+                          <div className="thread-sub-row">
+                            <span>
+                              {item.turnsCount} {t.liveTurnsSuffix} · {Math.round(item.avgIntelligibility)}%
+                            </span>
+                            <span className="thread-resume-lbl">
+                              {isActive ? '● Faol' : `${t.liveContinueChat} →`}
+                            </span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          className="thread-del-btn"
+                          title="O‘chirish"
+                          onClick={() => void handleDeleteThread(item.id)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="filter-pills context-pills">
+            {contextOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={contextPreset === opt.id ? 'pill active' : 'pill'}
+                onClick={() => {
+                  setContextPreset(opt.id);
+                  resetConversation();
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="text"
+            className="context-input"
+            value={customContext}
+            onChange={(e) => setCustomContext(e.target.value)}
+            placeholder={t.liveCustomContextPlaceholder}
+          />
+
+          <div className="prompt-picker">
+            <select
+              value={selectedPromptIdx}
+              disabled={phase !== 'idle'}
+              onChange={(e) => setSelectedPromptIdx(Number(e.target.value))}
+            >
+              <option value={-1}>{t.liveFreeSpeechOpt}</option>
+              {props.sentences.map((s, idx) => (
+                <option key={s.id} value={idx}>
+                  #{s.id}: {s.text}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="orb-stage">
+            <button
+              type="button"
+              className={`voice-orb phase-${phase}`}
+              style={{
+                transform:
+                  phase === 'listening' || phase === 'speaking'
+                    ? `scale(${1 + Math.min(0.22, level * 0.25)})`
+                    : undefined,
+              }}
+              onClick={() => void toggleLiveSession()}
+            >
+              <span className="orb-inner">
+                {phase === 'idle' ? '🎙️' : phase === 'thinking' ? '⏳' : phase.startsWith('playing') ? '🔊' : '●'}
+              </span>
+            </button>
+
+            <div className="orb-controls">
+              <button
+                type="button"
+                className={phase === 'idle' ? 'btn-primary btn-big' : 'btn-danger btn-big'}
+                onClick={() => void toggleLiveSession()}
+              >
+                {phase === 'idle' ? t.liveStartOrb : t.liveStopOrb}
+              </button>
+              {(phase === 'listening' || phase === 'speaking') && (
+                <button
+                  type="button"
+                  className="btn-teal btn-big"
+                  onClick={() => vadRef.current?.flushNow()}
+                >
+                  {t.liveSendNow}
+                </button>
+              )}
+            </div>
+
+            <span className="pc-shortcut-hint">⌨️ {t.liveSpaceHint}</span>
+          </div>
+
+          <div className="live-text-composer">
+            <input
+              type="text"
+              value={textDraft}
+              disabled={phase === 'thinking' || phase.startsWith('playing')}
+              placeholder={t.liveTextPlaceholder}
+              onChange={(e) => setTextDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void submitTextTurn(textDraft);
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="btn-primary btn-compact"
+              disabled={!textDraft.trim() || phase === 'thinking' || phase.startsWith('playing')}
+              onClick={() => void submitTextTurn(textDraft)}
+            >
+              {phase === 'thinking' ? '...' : t.sendMessage}
+            </button>
+          </div>
+
+          <label className="optin-row">
+            <input
+              type="checkbox"
+              checked={optInDataset}
+              onChange={(e) => setOptInDataset(e.target.checked)}
+            />
+            <span>{t.liveOptInDataset}</span>
+          </label>
+
+          {errorMsg && <div className="error-banner">{errorMsg}</div>}
+        </div>
+      </div>
+
+      <div className="studio-results-col">
         {props.learnerMemory && (
           <button
             type="button"
@@ -661,45 +841,6 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
           </div>
         )}
 
-        <div className="filter-pills context-pills">
-          {contextOptions.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              className={contextPreset === opt.id ? 'pill active' : 'pill'}
-              onClick={() => {
-                setContextPreset(opt.id);
-                resetConversation();
-              }}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        <input
-          type="text"
-          className="context-input"
-          value={customContext}
-          onChange={(e) => setCustomContext(e.target.value)}
-          placeholder={t.liveCustomContextPlaceholder}
-        />
-
-        <div className="prompt-picker">
-          <select
-            value={selectedPromptIdx}
-            disabled={phase !== 'idle'}
-            onChange={(e) => setSelectedPromptIdx(Number(e.target.value))}
-          >
-            <option value={-1}>{t.liveFreeSpeechOpt}</option>
-            {props.sentences.map((s, idx) => (
-              <option key={s.id} value={idx}>
-                #{s.id}: {s.text}
-              </option>
-            ))}
-          </select>
-        </div>
-
         {pendingRepair && (
           <div className="repair-banner">
             <div className="repair-top">
@@ -724,7 +865,7 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
         )}
 
         {expectedText && (
-          <div className="sentence-box">
+          <div className="sentence-box studio-prompt-card">
             {props.practicePrompt && (
               <div className="repair-top">
                 <strong>📚 {props.practicePrompt.word}</strong>
@@ -741,54 +882,27 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
           </div>
         )}
 
-        <div className="orb-stage">
-          <button
-            type="button"
-            className={`voice-orb phase-${phase}`}
-            style={{
-              transform:
-                phase === 'listening' || phase === 'speaking'
-                  ? `scale(${1 + Math.min(0.22, level * 0.25)})`
-                  : undefined,
-            }}
-            onClick={() => void toggleLiveSession()}
-          >
-            <span className="orb-inner">
-              {phase === 'idle' ? '🎙️' : phase === 'thinking' ? '⏳' : phase.startsWith('playing') ? '🔊' : '●'}
-            </span>
-          </button>
-
-          <div className="orb-controls">
-            <button
-              type="button"
-              className={phase === 'idle' ? 'btn-primary btn-big' : 'btn-danger btn-big'}
-              onClick={() => void toggleLiveSession()}
-            >
-              {phase === 'idle' ? t.liveStartOrb : t.liveStopOrb}
-            </button>
-            {(phase === 'listening' || phase === 'speaking') && (
-              <button
-                type="button"
-                className="btn-teal btn-big"
-                onClick={() => vadRef.current?.flushNow()}
-              >
-                {t.liveSendNow}
-              </button>
-            )}
+        {!lastTurn && (
+          <div className="result-card studio-empty-card">
+            <div className="studio-empty-badge">Dual-Voice Studio</div>
+            <h3>{t.liveTitle}</h3>
+            <p className="hero-sub">{t.liveSubtitle}</p>
+            <div className="studio-steps-grid">
+              <div className="studio-step-pill">
+                <span>01</span>
+                <strong>🎙️ {t.liveStartOrb}</strong>
+              </div>
+              <div className="studio-step-pill">
+                <span>02</span>
+                <strong>🇺🇿 {t.liveReplayUz}</strong>
+              </div>
+              <div className="studio-step-pill">
+                <span>03</span>
+                <strong>🇺🇸 {t.liveReplayEn}</strong>
+              </div>
+            </div>
           </div>
-        </div>
-
-        <label className="optin-row">
-          <input
-            type="checkbox"
-            checked={optInDataset}
-            onChange={(e) => setOptInDataset(e.target.checked)}
-          />
-          <span>{t.liveOptInDataset}</span>
-        </label>
-
-        {errorMsg && <div className="error-banner">{errorMsg}</div>}
-      </div>
+        )}
 
       {lastTurn && (
         <div className="result-card">
@@ -906,17 +1020,27 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
               <strong className="ideas-title">{t.liveNextIdeasTitle}</strong>
               <div className="ideas-list">
                 {lastTurn.analysis.next_reply_ideas.map((idea, idx) => (
-                  <button
-                    key={`${idea.label_localized}-${idx}`}
-                    type="button"
-                    className="idea-chip"
-                    onClick={() => void listenPhrase(idea.english)}
-                  >
-                    <span className="idea-meta">
-                      {idea.label_localized} · {idea.level} 🔊
-                    </span>
-                    <span className="idea-en">“{idea.english}”</span>
-                  </button>
+                  <div key={`${idea.label_localized}-${idx}`} className="idea-card-row">
+                    <button
+                      type="button"
+                      className="idea-chip idea-listen-btn"
+                      onClick={() => void listenPhrase(idea.english)}
+                      title={t.listenExample}
+                    >
+                      <span className="idea-meta">
+                        {idea.label_localized} · {idea.level} 🔊
+                      </span>
+                      <span className="idea-en">“{idea.english}”</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-teal btn-compact idea-send-btn"
+                      disabled={phase === 'thinking' || phase.startsWith('playing')}
+                      onClick={() => void submitTextTurn(idea.english)}
+                    >
+                      {t.liveIdeaSendBtn}
+                    </button>
+                  </div>
                 ))}
               </div>
             </div>
@@ -992,6 +1116,7 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
           </div>
         </div>
       )}
+      </div>
     </section>
   );
 }

@@ -164,8 +164,9 @@ export async function synthesizeLocalizedCoachVoice(params: {
  * 2. Synthesizes spoken Uzbek feedback + crisp native US/UK English pronunciation demo in parallel
  */
 export async function runDualVoiceCoachTurn(params: {
-  audioBuffer: Buffer;
-  mimeType: string;
+  audioBuffer?: Buffer;
+  mimeType?: string;
+  textInput?: string;
   expectedText?: string;
   conversationContext?: string;
   repairTarget?: string;
@@ -229,23 +230,23 @@ export async function runDualVoiceCoachTurn(params: {
     uiLang: params.uiLang,
   });
 
-  const container = detectAudioContainer(params.audioBuffer, params.mimeType);
+  const rawTextInput = params.textInput?.trim() ?? '';
+  const hasAudio = Boolean(params.audioBuffer && params.audioBuffer.byteLength > 0);
+  const audioBuf = params.audioBuffer ?? Buffer.alloc(0);
+  const rawMime = params.mimeType ?? 'audio/wav';
+  const container = hasAudio ? detectAudioContainer(audioBuf, rawMime) : 'wav';
   const normalizedMime = (
-    container !== 'unknown' ? `audio/${container}` : params.mimeType.split(';')[0].trim()
+    container !== 'unknown' ? `audio/${container}` : rawMime.split(';')[0].trim()
   ) as 'audio/wav' | 'audio/mp3' | 'audio/webm' | 'audio/ogg' | 'audio/mp4';
 
   let parsed: LiveVoiceAnalysis;
   let analyzerProvider: string = env.GEMINI_FLASH_MODEL;
-  const runSttLlmFallback = async (): Promise<{ analysis: LiveVoiceAnalysis; provider: string }> => {
-    const sttFn = params.transcribeFallbackFn ?? transcribeWithFallback;
+  const runTextLlmTurn = async (
+    utteranceText: string,
+    providerPrefix: string,
+  ): Promise<{ analysis: LiveVoiceAnalysis; provider: string }> => {
     const llmFn = params.llmFallbackFn ?? generateWithFallback;
-    const stt = await sttFn({
-      audioBuffer: params.audioBuffer,
-      mimeType: normalizedMime,
-      timeoutMs: 12_000,
-      sessionUuid,
-    });
-    const cleanTranscript = sanitizeTextForFreeAi(stt.transcript, sessionUuid).sanitizedText;
+    const cleanTranscript = sanitizeTextForFreeAi(utteranceText, sessionUuid).sanitizedText;
     const compactPromptText = buildCalibratedLiveVoiceCoachPrompt({
       expectedText: sanitizedExpected,
       conversationContext: sanitizedContext,
@@ -257,8 +258,8 @@ export async function runDualVoiceCoachTurn(params: {
       uiLang: params.uiLang,
       compact: true,
     });
-    const fallbackPrompt = `${compactPromptText}\n\nVERBATIM SPOKEN ENGLISH TRANSCRIPT: "${cleanTranscript || 'Hello'}"\nAnalyze this exact transcript strictly according to all rules above (NO empty flattery, exact pinpoint_fixes & alternative_variants) and return ONLY the valid compact JSON object.`;
-    const llm = await llmFn(fallbackPrompt, 'speaking_realtime', {
+    const textPrompt = `${compactPromptText}\n\nVERBATIM SPOKEN OR TYPED ENGLISH INPUT: "${cleanTranscript || 'Hello'}"\nAnalyze this exact input strictly according to all rules above (NO empty flattery, exact pinpoint_fixes & alternative_variants) and return ONLY the valid compact JSON object.`;
+    const llm = await llmFn(textPrompt, 'speaking_realtime', {
       jsonMode: true,
       sessionUuid,
       timeoutMs: 12_000,
@@ -273,15 +274,30 @@ export async function runDualVoiceCoachTurn(params: {
     });
     return {
       analysis: LiveVoiceAnalysisSchema.parse(parseJsonClean(llm.data)),
-      provider: `${stt.provider}+${llm.provider}`,
+      provider: `${providerPrefix}+${llm.provider}`,
     };
   };
 
-  if (params.analyzeAudioFn) {
+  const runSttLlmFallback = async (): Promise<{ analysis: LiveVoiceAnalysis; provider: string }> => {
+    const sttFn = params.transcribeFallbackFn ?? transcribeWithFallback;
+    const stt = await sttFn({
+      audioBuffer: audioBuf,
+      mimeType: normalizedMime,
+      timeoutMs: 12_000,
+      sessionUuid,
+    });
+    return runTextLlmTurn(stt.transcript, stt.provider);
+  };
+
+  if (rawTextInput && !hasAudio) {
+    const textResult = await runTextLlmTurn(rawTextInput, 'text');
+    parsed = textResult.analysis;
+    analyzerProvider = textResult.provider;
+  } else if (params.analyzeAudioFn) {
     parsed = LiveVoiceAnalysisSchema.parse(
       await params.analyzeAudioFn({
         promptText,
-        audioBuffer: params.audioBuffer,
+        audioBuffer: audioBuf,
         normalizedMime,
       }),
     );
@@ -318,7 +334,7 @@ export async function runDualVoiceCoachTurn(params: {
               { text: promptText },
               {
                 inlineData: {
-                  data: params.audioBuffer.toString('base64'),
+                  data: audioBuf.toString('base64'),
                   mimeType: normalizedMime,
                 },
               },
@@ -340,7 +356,7 @@ export async function runDualVoiceCoachTurn(params: {
               { type: 'text', text: promptText },
               {
                 type: 'audio',
-                data: params.audioBuffer.toString('base64'),
+                data: audioBuf.toString('base64'),
                 mime_type: normalizedMime,
               },
             ],

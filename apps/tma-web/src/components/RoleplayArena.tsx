@@ -278,21 +278,63 @@ export function RoleplayArena(props: RoleplayArenaProps) {
     const lastHints = [...turns].reverse().find((item) => item.hints)?.hints;
 
     return (
-      <section className="panel">
-        <div className="chat-header">
-          <button
-            type="button"
-            className="btn-ghost btn-sm"
-            onClick={() => setActiveScenario(null)}
-          >
-            ← {t.backToList}
-          </button>
-          <span className="domain-chip">{activeScenario.mode}</span>
+      <section className="panel roleplay-active-grid">
+        <div className="roleplay-mission-col">
+          <div className="result-card roleplay-mission-card">
+            <div className="chat-header">
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => setActiveScenario(null)}
+              >
+                ← {t.backToList}
+              </button>
+              <span className="domain-chip">{activeScenario.mode}</span>
+            </div>
+
+            <h3 className="chat-title">{activeScenario.titleJson[props.uiLang]}</h3>
+            <p className="mission-desc">{activeScenario.descriptionJson[props.uiLang]}</p>
+            <div className="mission-task-box">
+              <span>Target · {activeScenario.cefrTarget}</span>
+              <p>{activeScenario.missionTasks}</p>
+            </div>
+
+            {lastHints && (
+              <div className="hints-wrap">
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => setShowHints((s) => !s)}
+                >
+                  {showHints ? t.hideHints : t.showHints}
+                </button>
+                {showHints && (
+                  <div className="hints-box">
+                    {lastHints.easy && (
+                      <div>
+                        <strong>{t.hintEasy}:</strong> {lastHints.easy}
+                      </div>
+                    )}
+                    {lastHints.medium && (
+                      <div>
+                        <strong>{t.hintMedium}:</strong> {lastHints.medium}
+                      </div>
+                    )}
+                    {lastHints.native && (
+                      <div>
+                        <strong>{t.hintNative}:</strong> {lastHints.native}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
-        <h3 className="chat-title">{activeScenario.titleJson[props.uiLang]}</h3>
-
-        <div className="chat-feed">
+        <div className="roleplay-chat-col">
+          <div className="result-card roleplay-chat-surface">
+            <div className="chat-feed">
           {turns.map((turn, idx) => (
             <div key={idx} className={`chat-bubble ${turn.role}`}>
               <p>{turn.text}</p>
@@ -325,68 +367,39 @@ export function RoleplayArena(props: RoleplayArenaProps) {
               )}
             </div>
           ))}
-        </div>
+            </div>
 
-        {lastHints && (
-          <div className="hints-wrap">
-            <button
-              type="button"
-              className="btn-secondary btn-sm"
-              onClick={() => setShowHints((s) => !s)}
-            >
-              {showHints ? t.hideHints : t.showHints}
-            </button>
-            {showHints && (
-              <div className="hints-box">
-                {lastHints.easy && (
-                  <div>
-                    <strong>{t.hintEasy}:</strong> {lastHints.easy}
-                  </div>
-                )}
-                {lastHints.medium && (
-                  <div>
-                    <strong>{t.hintMedium}:</strong> {lastHints.medium}
-                  </div>
-                )}
-                {lastHints.native && (
-                  <div>
-                    <strong>{t.hintNative}:</strong> {lastHints.native}
-                  </div>
-                )}
-              </div>
-            )}
+            {errorMsg && <div className="error-banner">{errorMsg}</div>}
+
+            <div className="chat-composer">
+              <button
+                type="button"
+                className={recording ? 'btn-danger' : 'btn-teal'}
+                disabled={sending}
+                onClick={() => void handleToggleVoice()}
+                title="Ovozli javob"
+              >
+                {recording ? 'Stop' : 'Mic'}
+              </button>
+              <input
+                type="text"
+                value={draft}
+                placeholder={t.inputPlaceholder}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleSend();
+                }}
+              />
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={sending || !draft.trim() || recording}
+                onClick={() => void handleSend()}
+              >
+                {sending ? '...' : t.sendMessage}
+              </button>
+            </div>
           </div>
-        )}
-
-        {errorMsg && <div className="error-banner">{errorMsg}</div>}
-
-        <div className="chat-composer">
-          <button
-            type="button"
-            className={recording ? 'btn-danger' : 'btn-teal'}
-            disabled={sending}
-            onClick={() => void handleToggleVoice()}
-            title="Ovozli javob"
-          >
-            {recording ? 'Stop' : 'Mic'}
-          </button>
-          <input
-            type="text"
-            value={draft}
-            placeholder={t.inputPlaceholder}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void handleSend();
-            }}
-          />
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={sending || !draft.trim() || recording}
-            onClick={() => void handleSend()}
-          >
-            {sending ? '...' : t.sendMessage}
-          </button>
         </div>
       </section>
     );

@@ -365,4 +365,102 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
       if (prevGeneric !== undefined) process.env.GEMINI_API_KEY = prevGeneric;
     }
   });
+
+  it('supports textInput hybrid turns in runDualVoiceCoachTurn and /api/v1/coach/live-voice-turn without burning voice seconds', async () => {
+    const unitRes = await runDualVoiceCoachTurn({
+      textInput: 'I work like a backend developer in Tashkent.',
+      targetAccent: 'US',
+      uiLang: 'uz_latn',
+      skipTts: true,
+      llmFallbackFn: async (prompt, task) => {
+        expect(task).toBe('speaking_realtime');
+        expect(prompt).toContain('I work like a backend developer');
+        return {
+          provider: 'groq-llama-3.3',
+          data: JSON.stringify({
+            heard_transcript: 'I work like a backend developer in Tashkent.',
+            intended_english: 'I work as a backend developer in Tashkent.',
+            better_native_variant: "I'm a backend engineer based in Tashkent.",
+            upgrade_reason_uz: "Kasb aytilganda 'work like' emas, 'work as a' yoki 'I'm a' ishlatiladi.",
+            alternative_variants: [{ style: 'Tabiiy', english: "I build backend systems in Tashkent." }],
+            pinpoint_fixes: [],
+            intelligibility_pct: 84,
+            accent_influence: 'Past',
+            estimated_cefr: 'B2',
+            words: [],
+            turn_status: 'continue_chat',
+            retry_target: '',
+            ai_partner_reply: 'Nice! What stack do you mainly build with?',
+            next_reply_ideas: [
+              { label_localized: 'Javob', english: 'I work mostly with Node.js and PostgreSQL.', level: 'B2' },
+            ],
+            spoken_feedback_localized: "Kasbingizni 'I am a backend engineer' deb aytish tabiiyroq.",
+            native_demo_phrase: 'Nice! What stack do you mainly build with?',
+            followup_question_en: 'What stack do you mainly build with?',
+          }),
+          sessionUuid: 'anon-text',
+          latencyMs: 90,
+          attempts: [],
+        };
+      },
+    });
+    expect(unitRes.providers.analyzer).toBe('text+groq-llama-3.3');
+    expect(unitRes.analysis.better_native_variant).toContain('backend engineer');
+
+    const store = new InMemoryTiloraStore();
+    const quotaGuard = new QuotaGuard(store, null, { freeAccentTests: 1, freeVoiceSec: 180 });
+    const app = await buildApp({
+      store,
+      quotaGuard,
+      generateLlmFn: async () => ({
+        provider: 'groq-llama-3.3',
+        data: JSON.stringify({
+          heard_transcript: 'I work mostly with Node.js.',
+          intended_english: 'I work mostly with Node.js.',
+          better_native_variant: 'I specialize in Node.js backends.',
+          upgrade_reason_uz: 'Kuchliroq B2 ibora.',
+          alternative_variants: [],
+          pinpoint_fixes: [],
+          intelligibility_pct: 90,
+          accent_influence: 'Past',
+          estimated_cefr: 'B2',
+          words: [],
+          turn_status: 'continue_chat',
+          retry_target: '',
+          ai_partner_reply: 'Great! How long have you been using Node.js?',
+          next_reply_ideas: [],
+          spoken_feedback_localized: 'Juda aniq.',
+          native_demo_phrase: 'How long have you been using Node.js?',
+          followup_question_en: 'How long have you been using Node.js?',
+        }),
+        sessionUuid: 'anon-http-text',
+        latencyMs: 50,
+        attempts: [],
+      }),
+    });
+
+    const auth = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/dev',
+      payload: { uiLang: 'uz_latn', demoUserNumber: 8888, isPro: false },
+    });
+    const { token } = auth.json();
+
+    const textTurn = await app.inject({
+      method: 'POST',
+      url: '/api/v1/coach/live-voice-turn',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        textInput: 'I work mostly with Node.js.',
+        activeSpeechSec: 0,
+        skipTts: true,
+      },
+    });
+    expect(textTurn.statusCode).toBe(200);
+    expect(textTurn.json().quota.voiceSecRemaining).toBe(180);
+    expect(textTurn.json().providers.analyzer).toBe('text+groq-llama-3.3');
+    expect(textTurn.json().analysis.ai_partner_reply).toContain('Node.js');
+
+    await app.close();
+  });
 });

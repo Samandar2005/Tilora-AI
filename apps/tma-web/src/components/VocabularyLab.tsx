@@ -211,7 +211,10 @@ export function VocabularyLab(props: VocabularyLabProps) {
           const isExpanded = expandedWordId === w.id;
           const isLoading = loadingWordId === w.id;
           return (
-            <article key={w.id} className="result-card vocab-card">
+            <article
+              key={w.id}
+              className={isExpanded ? 'result-card vocab-card is-expanded' : 'result-card vocab-card'}
+            >
               <div className="vocab-card-top">
                 <div className="vocab-word-main">
                   <div className="vocab-word-line">

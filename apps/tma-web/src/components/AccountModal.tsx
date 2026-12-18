@@ -285,7 +285,8 @@ export function AccountModal(props: AccountModalProps) {
         {errMsg && <div className="error-banner">{errMsg}</div>}
 
         {modalTab === 'profile' && (
-          <div className="account-section">
+          <div className="account-section account-profile-grid">
+            <div className="account-col">
             <div className="profile-header-card">
               <div className="avatar-column">
                 {avatarUrl ? (
@@ -389,8 +390,10 @@ export function AccountModal(props: AccountModalProps) {
                 })}
               </div>
             )}
+            </div>
 
-            <div className="memory-card">
+            <div className="account-col">
+              <div className="memory-card">
               <div className="memory-card-head">
                 <strong>🧠 {t.memoryTitle}</strong>
                 <button
@@ -499,13 +502,14 @@ export function AccountModal(props: AccountModalProps) {
               {savingProfile ? '...' : t.accountSaveBtn}
             </button>
 
-            <button
-              type="button"
-              className="btn-secondary btn-big"
-              onClick={() => setModalTab('register')}
-            >
-              + {t.accountSwitchBtn}
-            </button>
+              <button
+                type="button"
+                className="btn-secondary btn-big"
+                onClick={() => setModalTab('register')}
+              >
+                + {t.accountSwitchBtn}
+              </button>
+            </div>
           </div>
         )}
 

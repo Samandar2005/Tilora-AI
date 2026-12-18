@@ -1,8 +1,15 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { AccentXRay } from './components/AccentXRay.tsx';
 import { AccountModal, getInitials } from './components/AccountModal.tsx';
 import { BrandMark } from './components/BrandMark.tsx';
 import { LiveVoiceCoach } from './components/LiveVoiceCoach.tsx';
+import {
+  ArenaChatIcon,
+  BookSparkIcon,
+  MicWaveIcon,
+  RulesGridIcon,
+  ScanPulseIcon,
+} from './components/NavIcons.tsx';
 import { PhoneticsLibrary } from './components/PhoneticsLibrary.tsx';
 import { ProWaitlistModal } from './components/ProWaitlistModal.tsx';
 import { RoleplayArena } from './components/RoleplayArena.tsx';
@@ -59,6 +66,52 @@ export function App() {
   const [showAccount, setShowAccount] = useState(false);
 
   const t = TRANSLATIONS[uiLang];
+
+  const navItems: Array<{
+    key: TabKey;
+    label: string;
+    title: string;
+    subtitle: string;
+    icon: ReactNode;
+  }> = [
+    {
+      key: 'live',
+      label: t.navLiveCoach,
+      title: t.liveTitle,
+      subtitle: t.liveSubtitle,
+      icon: <MicWaveIcon size={18} />,
+    },
+    {
+      key: 'vocab',
+      label: t.navVocab,
+      title: t.vocabTitle,
+      subtitle: t.vocabSubtitle,
+      icon: <BookSparkIcon size={18} />,
+    },
+    {
+      key: 'xray',
+      label: t.navXray,
+      title: t.xrayTitle,
+      subtitle: t.xraySubtitle,
+      icon: <ScanPulseIcon size={18} />,
+    },
+    {
+      key: 'phonetics',
+      label: t.navPhonetics,
+      title: t.phoneticsTitle,
+      subtitle: t.phoneticsSubtitle,
+      icon: <RulesGridIcon size={18} />,
+    },
+    {
+      key: 'roleplay',
+      label: t.navRoleplay,
+      title: t.roleplayTitle,
+      subtitle: t.roleplaySubtitle,
+      icon: <ArenaChatIcon size={18} />,
+    },
+  ];
+
+  const activeNavItem = navItems.find((item) => item.key === tab) ?? navItems[0];
 
   const loadUserCatalogs = async (activeToken: string) => {
     const [phoneticsData, scenariosData, vocabData, memoryData] = await Promise.all([
@@ -205,36 +258,91 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <header className="top-bar">
-        <div className="brand-row">
-          <div className="brand-left">
-            <BrandMark size={34} />
-            <div>
-              <span className="brand-name">Tilora AI</span>
-              <span className="brand-slogan">{t.slogan}</span>
-            </div>
+      <aside className="desktop-sidebar" aria-label="Workspace sidebar">
+        <div className="sidebar-brand">
+          <BrandMark size={38} />
+          <div className="sidebar-brand-text">
+            <span className="brand-name">Tilora AI</span>
+            <span className="brand-slogan">{t.slogan}</span>
           </div>
+        </div>
 
-          <div className="brand-actions">
-            {user && (
-              <button
-                type="button"
-                className="btn-profile-pill"
-                onClick={() => setShowAccount(true)}
-                title={t.accountTitle}
-              >
-                {user.avatarUrl ? (
-                  <img src={user.avatarUrl} alt={user.displayName} className="avatar-img-xs" />
-                ) : (
-                  <span className="avatar-fallback-xs">{getInitials(user.displayName)}</span>
-                )}
-                <span className="profile-pill-name">{user.displayName.split(' ')[0]}</span>
-                <span className="profile-pill-cefr">{user.cefrLevel}</span>
-              </button>
-            )}
+        <nav className="sidebar-nav" aria-label="Primary workspace navigation">
+          {navItems.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={tab === item.key ? 'sidebar-nav-btn active' : 'sidebar-nav-btn'}
+              onClick={() => setTab(item.key)}
+            >
+              <span className="nav-icon-wrap">{item.icon}</span>
+              <span className="nav-text-wrap">{item.label}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar-footer">
+          {user && (
             <button
               type="button"
-              className={user?.isPro ? 'btn-pro-pill is-active-pro' : 'btn-pro-pill'}
+              className="sidebar-learner-card"
+              onClick={() => setShowAccount(true)}
+            >
+              <div className="sidebar-learner-top">
+                {user.avatarUrl ? (
+                  <img src={user.avatarUrl} alt={user.displayName} className="avatar-img-sm" />
+                ) : (
+                  <span className="avatar-fallback-sm">{getInitials(user.displayName)}</span>
+                )}
+                <div className="sidebar-learner-meta">
+                  <strong>{user.displayName}</strong>
+                  <span>
+                    {user.learningGoal} · {user.totalXp} XP
+                  </span>
+                </div>
+                <span className="profile-pill-cefr">{user.cefrLevel}</span>
+              </div>
+              <div className="sidebar-cefr-bar">
+                <div
+                  className="sidebar-cefr-fill"
+                  style={{
+                    width: `${Math.max(8, user.progress?.progressWithinLevelPct ?? 20)}%`,
+                  }}
+                />
+              </div>
+            </button>
+          )}
+
+          {quota && (
+            <div className="sidebar-quota-box">
+              <div className="sidebar-quota-row">
+                <span>{t.quotaTestsLeft}</span>
+                <strong>{quota.isPro ? '∞' : quota.accentTestsRemaining}</strong>
+              </div>
+              <div className="sidebar-quota-row">
+                <span>{t.quotaVoiceLeft}</span>
+                <strong>{quota.isPro ? '∞' : `${quota.voiceSecRemaining}s`}</strong>
+              </div>
+            </div>
+          )}
+
+          <div className="sidebar-lang-grid" role="group" aria-label="Language">
+            {(Object.keys(LANG_LABELS) as UiLang[]).map((code) => (
+              <button
+                key={code}
+                type="button"
+                className={uiLang === code ? 'lang-btn active' : 'lang-btn'}
+                onClick={() => setUiLang(code)}
+              >
+                {LANG_LABELS[code]}
+              </button>
+            ))}
+          </div>
+
+          <div className="sidebar-cta-row">
+            <button
+              type="button"
+              className={user?.isPro ? 'btn-pro-pill is-active-pro sidebar-pro-btn' : 'btn-pro-pill sidebar-pro-btn'}
               onClick={() => (user?.isPro ? setShowAccount(true) : setShowWaitlist(true))}
             >
               {user?.isPro ? '✓ PRO ∞' : t.proCta}
@@ -252,35 +360,140 @@ export function App() {
             )}
           </div>
         </div>
+      </aside>
 
-        <div className="meta-row">
-          <div className="lang-switcher" role="group" aria-label="Language">
-            {(Object.keys(LANG_LABELS) as UiLang[]).map((code) => (
+      <div className="workspace-main">
+        <header className="top-bar mobile-only-bar">
+          <div className="brand-row">
+            <div className="brand-left">
+              <BrandMark size={34} />
+              <div>
+                <span className="brand-name">Tilora AI</span>
+                <span className="brand-slogan">{t.slogan}</span>
+              </div>
+            </div>
+
+            <div className="brand-actions">
+              {user && (
+                <button
+                  type="button"
+                  className="btn-profile-pill"
+                  onClick={() => setShowAccount(true)}
+                  title={t.accountTitle}
+                >
+                  {user.avatarUrl ? (
+                    <img src={user.avatarUrl} alt={user.displayName} className="avatar-img-xs" />
+                  ) : (
+                    <span className="avatar-fallback-xs">{getInitials(user.displayName)}</span>
+                  )}
+                  <span className="profile-pill-name">{user.displayName.split(' ')[0]}</span>
+                  <span className="profile-pill-cefr">{user.cefrLevel}</span>
+                </button>
+              )}
               <button
-                key={code}
                 type="button"
-                className={uiLang === code ? 'lang-btn active' : 'lang-btn'}
-                onClick={() => setUiLang(code)}
+                className={user?.isPro ? 'btn-pro-pill is-active-pro' : 'btn-pro-pill'}
+                onClick={() => (user?.isPro ? setShowAccount(true) : setShowWaitlist(true))}
               >
-                {LANG_LABELS[code]}
+                {user?.isPro ? '✓ PRO ∞' : t.proCta}
               </button>
-            ))}
+              {authMode === 'dev_preview' && (
+                <button
+                  type="button"
+                  className="btn-dev-switch"
+                  disabled={switchingTier}
+                  onClick={() => void handleToggleDevPro()}
+                  title="Dev QA: PRO / Free almashtirish"
+                >
+                  {user?.isPro ? 'Free' : 'PRO'}
+                </button>
+              )}
+            </div>
           </div>
 
-          {quota && (
-            <div className="quota-pill">
-              <span>
-                {t.quotaTestsLeft} <strong>{quota.isPro ? '∞' : quota.accentTestsRemaining}</strong>
-              </span>
-              <span>
-                {t.quotaVoiceLeft} <strong>{quota.isPro ? '∞' : `${quota.voiceSecRemaining}s`}</strong>
-              </span>
+          <div className="meta-row">
+            <div className="lang-switcher" role="group" aria-label="Language">
+              {(Object.keys(LANG_LABELS) as UiLang[]).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  className={uiLang === code ? 'lang-btn active' : 'lang-btn'}
+                  onClick={() => setUiLang(code)}
+                >
+                  {LANG_LABELS[code]}
+                </button>
+              ))}
             </div>
-          )}
-        </div>
-      </header>
 
-      <main className="content-area">
+            {quota && (
+              <div className="quota-pill">
+                <span>
+                  {t.quotaTestsLeft} <strong>{quota.isPro ? '∞' : quota.accentTestsRemaining}</strong>
+                </span>
+                <span>
+                  {t.quotaVoiceLeft} <strong>{quota.isPro ? '∞' : `${quota.voiceSecRemaining}s`}</strong>
+                </span>
+              </div>
+            )}
+          </div>
+        </header>
+
+        <header className="desktop-topbar">
+          <div className="desktop-topbar-left">
+            <span className="desktop-view-kicker">Tilora Studio</span>
+            <h2 className="desktop-view-title">{activeNavItem.title}</h2>
+          </div>
+
+          <div className="desktop-topbar-right">
+            {learnerMemory && (
+              <button
+                type="button"
+                className="desktop-memory-pill"
+                onClick={() => setShowAccount(true)}
+                title={learnerMemory.personaSummary}
+              >
+                <span className="memory-dot" />
+                <span>{t.memoryTitle}</span>
+              </button>
+            )}
+
+            <div className="accent-toggle" role="group" aria-label="Target Accent">
+              <button
+                type="button"
+                className={targetAccent === 'US' ? 'pill active' : 'pill'}
+                onClick={() => setTargetAccent('US')}
+              >
+                US
+              </button>
+              <button
+                type="button"
+                className={targetAccent === 'UK' ? 'pill active' : 'pill'}
+                onClick={() => setTargetAccent('UK')}
+              >
+                UK
+              </button>
+            </div>
+
+            {user && (
+              <button
+                type="button"
+                className="btn-profile-pill"
+                onClick={() => setShowAccount(true)}
+                title={t.accountTitle}
+              >
+                {user.avatarUrl ? (
+                  <img src={user.avatarUrl} alt={user.displayName} className="avatar-img-xs" />
+                ) : (
+                  <span className="avatar-fallback-xs">{getInitials(user.displayName)}</span>
+                )}
+                <span className="profile-pill-name">{user.displayName.split(' ')[0]}</span>
+                <span className="profile-pill-cefr">{user.cefrLevel}</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="content-area">
         {tab === 'live' && user && (
           <LiveVoiceCoach
             token={token}
@@ -355,44 +568,21 @@ export function App() {
             onOpenWaitlist={() => setShowWaitlist(true)}
           />
         )}
-      </main>
+        </main>
+      </div>
 
       <nav className="bottom-nav bottom-nav-5" aria-label="Primary navigation">
-        <button
-          type="button"
-          className={tab === 'live' ? 'nav-btn active' : 'nav-btn'}
-          onClick={() => setTab('live')}
-        >
-          {t.navLiveCoach}
-        </button>
-        <button
-          type="button"
-          className={tab === 'vocab' ? 'nav-btn active' : 'nav-btn'}
-          onClick={() => setTab('vocab')}
-        >
-          {t.navVocab}
-        </button>
-        <button
-          type="button"
-          className={tab === 'xray' ? 'nav-btn active' : 'nav-btn'}
-          onClick={() => setTab('xray')}
-        >
-          {t.navXray}
-        </button>
-        <button
-          type="button"
-          className={tab === 'phonetics' ? 'nav-btn active' : 'nav-btn'}
-          onClick={() => setTab('phonetics')}
-        >
-          {t.navPhonetics}
-        </button>
-        <button
-          type="button"
-          className={tab === 'roleplay' ? 'nav-btn active' : 'nav-btn'}
-          onClick={() => setTab('roleplay')}
-        >
-          {t.navRoleplay}
-        </button>
+        {navItems.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            className={tab === item.key ? 'nav-btn active' : 'nav-btn'}
+            onClick={() => setTab(item.key)}
+          >
+            <span className="mobile-nav-icon">{item.icon}</span>
+            <span className="mobile-nav-lbl">{item.label}</span>
+          </button>
+        ))}
       </nav>
 
       {storyResult && (

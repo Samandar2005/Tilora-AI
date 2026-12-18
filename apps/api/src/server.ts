@@ -940,6 +940,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const isPro = user?.isPro ?? claims.isPro;
 
     let audioBuffer: Buffer | null = null;
+    let textInput = '';
     let mimeType = 'audio/wav';
     let expectedText = '';
     let threadId = '';
@@ -965,6 +966,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           audioBuffer = await part.toBuffer();
           mimeType = part.mimetype || 'audio/wav';
         } else if (part.type === 'field') {
+          if (part.fieldname === 'textInput') textInput = String(part.value).slice(0, 1000);
           if (part.fieldname === 'expectedText') expectedText = String(part.value);
           if (part.fieldname === 'threadId') threadId = String(part.value).slice(0, 80);
           if (part.fieldname === 'conversationContext') {
@@ -979,7 +981,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
             }
           }
           if (part.fieldname === 'activeSpeechSec') {
-            activeSpeechSec = Math.max(1, Math.min(180, Number(part.value) || 10));
+            activeSpeechSec = Math.max(0, Math.min(180, Number(part.value) || 0));
           }
           if (part.fieldname === 'targetAccent' && (part.value === 'US' || part.value === 'UK')) {
             targetAccent = part.value;
@@ -1001,14 +1003,15 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     } else {
       const jsonBody = z
         .object({
-          audioBase64: z.string().min(10),
+          audioBase64: z.string().min(10).optional(),
+          textInput: z.string().max(1000).optional().default(''),
           mimeType: z.string().default('audio/wav'),
           threadId: z.string().max(80).optional().default(''),
           expectedText: z.string().optional().default(''),
           conversationContext: z.string().max(500).optional().default(''),
           repairTarget: z.string().max(300).optional().default(''),
           history: HistoryItemSchema.optional().default([]),
-          activeSpeechSec: z.coerce.number().int().min(1).max(180).default(10),
+          activeSpeechSec: z.coerce.number().int().min(0).max(180).default(10),
           targetAccent: z.enum(['US', 'UK']).optional(),
           uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
           optInDataset: z.boolean().optional().default(false),
@@ -1016,7 +1019,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         })
         .parse(req.body);
 
-      audioBuffer = Buffer.from(jsonBody.audioBase64, 'base64');
+      audioBuffer = jsonBody.audioBase64 ? Buffer.from(jsonBody.audioBase64, 'base64') : null;
+      textInput = jsonBody.textInput.trim();
       mimeType = jsonBody.mimeType;
       threadId = jsonBody.threadId;
       expectedText = jsonBody.expectedText;
@@ -1030,8 +1034,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       skipTts = jsonBody.skipTts;
     }
 
-    if (!audioBuffer || audioBuffer.byteLength === 0) {
-      const err = new Error('Audio fayl topilmadi') as Error & { statusCode?: number };
+    const hasAudio = Boolean(audioBuffer && audioBuffer.byteLength > 0);
+    if (!hasAudio && !textInput) {
+      const err = new Error('Audio fayl yoki matn topilmadi') as Error & { statusCode?: number };
       err.statusCode = 400;
       throw err;
     }
@@ -1050,9 +1055,11 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
     let quota;
     try {
-      quota = await deps.quotaGuard.consumeVoiceSeconds(claims.sub, isPro, activeSpeechSec);
+      quota = hasAudio
+        ? await deps.quotaGuard.consumeVoiceSeconds(claims.sub, isPro, Math.max(1, activeSpeechSec))
+        : await deps.quotaGuard.getQuotaState(claims.sub, isPro);
     } catch (e) {
-      audioBuffer.fill(0);
+      audioBuffer?.fill(0);
       throw e;
     }
 
@@ -1061,8 +1068,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     let result: DualVoiceTurnResult;
     try {
       result = await dualCoachFn({
-        audioBuffer,
-        mimeType,
+        ...(hasAudio && audioBuffer ? { audioBuffer, mimeType } : {}),
+        ...(textInput ? { textInput } : {}),
         expectedText: expectedText || undefined,
         conversationContext: conversationContext || undefined,
         repairTarget: repairTarget || undefined,
@@ -1083,9 +1090,10 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         uiLang,
         skipTts,
         sessionUuid,
+        ...(deps.generateLlmFn ? { llmFallbackFn: deps.generateLlmFn } : {}),
       });
 
-      if (optInDataset) {
+      if (optInDataset && hasAudio && audioBuffer) {
         const ruleIds = Array.from(
           new Set(
             result.analysis.words
@@ -1111,7 +1119,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         });
       }
     } finally {
-      audioBuffer.fill(0);
+      audioBuffer?.fill(0);
     }
 
     for (const w of result.analysis.words) {

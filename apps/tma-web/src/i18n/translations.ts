@@ -62,6 +62,9 @@ export interface TranslationPack {
   liveContinueChat: string;
   liveNoSavedChats: string;
   liveTurnsSuffix: string;
+  liveTextPlaceholder: string;
+  liveIdeaSendBtn: string;
+  liveSpaceHint: string;
   liveLevelUpBanner: (prev: string, next: string) => string;
   accountTitle: string;
   accountTabProfile: string;
@@ -219,6 +222,9 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     liveContinueChat: 'Davom ettirish',
     liveNoSavedChats: 'Hozircha saqlangan suhbatlar yo‘q — gapirishni boshlang, avtomatik saqlanadi.',
     liveTurnsSuffix: 'xabar',
+    liveTextPlaceholder: 'Mikrofonsiz ham inglizcha yozib yuboring...',
+    liveIdeaSendBtn: 'Yuborish →',
+    liveSpaceHint: 'PC: Space — ovoz yozish / yuborish · Esc — to‘xtatish',
     liveLevelUpBanner: (prev, next) => `🚀 Suhbatlar asosida taxminiy darajangiz oshdi: ${prev} → ${next}!`,
     accountTitle: 'Akkaunt va CEFR Daraja',
     accountTabProfile: 'Profil',
@@ -367,6 +373,9 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     liveContinueChat: 'Давом эттириш',
     liveNoSavedChats: 'Ҳозирча сақланган суҳбатлар йўқ — гапиришни бошланг, автоматик сақланади.',
     liveTurnsSuffix: 'хабар',
+    liveTextPlaceholder: 'Микрофонсиз ҳам инглизча ёзиб юборинг...',
+    liveIdeaSendBtn: 'Юбориш →',
+    liveSpaceHint: 'PC: Space — овоз ёзиш / юбориш · Esc — тўхтатиш',
     liveLevelUpBanner: (prev, next) => `🚀 Суҳбатлар асосида тахминий даражангиз ошди: ${prev} → ${next}!`,
     accountTitle: 'Аккаунт ва CEFR Даража',
     accountTabProfile: 'Профил',
@@ -515,6 +524,9 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     liveContinueChat: 'Продолжить',
     liveNoSavedChats: 'Пока нет сохранённых диалогов — начните говорить, всё сохранится автоматически.',
     liveTurnsSuffix: 'сообщ.',
+    liveTextPlaceholder: 'Напишите по-английски (можно без микрофона)...',
+    liveIdeaSendBtn: 'Отправить →',
+    liveSpaceHint: 'ПК: Space — запись / отправка · Esc — стоп',
     liveLevelUpBanner: (prev, next) => `🚀 Ваш уровень по диалогам вырос: ${prev} → ${next}!`,
     accountTitle: 'Аккаунт и Уровень CEFR',
     accountTabProfile: 'Профиль',
@@ -663,6 +675,9 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     liveContinueChat: 'Continue',
     liveNoSavedChats: 'No saved conversations yet — start speaking and your chat auto-saves.',
     liveTurnsSuffix: 'turns',
+    liveTextPlaceholder: 'Type in English (works without a microphone)...',
+    liveIdeaSendBtn: 'Send →',
+    liveSpaceHint: 'PC: Space — start / send voice · Esc — stop',
     liveLevelUpBanner: (prev, next) => `🚀 Your speaking level improved from ${prev} → ${next}!`,
     accountTitle: 'Account & CEFR Progress',
     accountTabProfile: 'Profile',

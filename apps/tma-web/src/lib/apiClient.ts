@@ -399,7 +399,8 @@ export async function deleteChatThread(token: string, threadId: string): Promise
 
 export async function sendLiveVoiceCoachTurn(params: {
   token: string;
-  audioBlob: Blob;
+  audioBlob?: Blob;
+  textInput?: string;
   threadId?: string;
   expectedText?: string;
   conversationContext?: string;
@@ -411,8 +412,32 @@ export async function sendLiveVoiceCoachTurn(params: {
   optInDataset: boolean;
   skipTts?: boolean;
 }): Promise<LiveVoiceCoachResponse> {
+  if (!params.audioBlob && params.textInput?.trim()) {
+    return apiRequest(
+      '/api/v1/coach/live-voice-turn',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          textInput: params.textInput.trim(),
+          threadId: params.threadId ?? '',
+          expectedText: params.expectedText ?? '',
+          conversationContext: params.conversationContext ?? '',
+          repairTarget: params.repairTarget ?? '',
+          history: (params.history ?? []).slice(-6),
+          activeSpeechSec: 0,
+          targetAccent: params.targetAccent,
+          uiLang: params.uiLang,
+          optInDataset: false,
+          skipTts: Boolean(params.skipTts),
+        }),
+      },
+      params.token,
+    );
+  }
+
   const form = new FormData();
-  form.append('audio', params.audioBlob, 'coach.wav');
+  if (params.audioBlob) form.append('audio', params.audioBlob, 'coach.wav');
+  if (params.textInput?.trim()) form.append('textInput', params.textInput.trim());
   if (params.threadId) form.append('threadId', params.threadId);
   if (params.expectedText) form.append('expectedText', params.expectedText);
   if (params.conversationContext) form.append('conversationContext', params.conversationContext);

@@ -108,7 +108,7 @@ export async function startMicRecording(
 export interface HandsFreeVadController {
   pause: () => void;
   resume: () => void;
-  flushNow: () => void;
+  flushNow: () => boolean;
   stop: () => Promise<void>;
 }
 
@@ -203,10 +203,12 @@ export async function startHandsFreeVadCapture(params: {
       paused = false;
     },
     flushNow: () => {
-      if (speaking && chunks.length > 0) {
-        speechStartMs = Math.min(speechStartMs, performance.now() - minSpeech);
+      if (chunks.length > 0) {
+        speechStartMs = Math.min(speechStartMs || performance.now(), performance.now() - minSpeech);
         emitBuffer();
+        return true;
       }
+      return false;
     },
     stop: async () => {
       paused = true;
