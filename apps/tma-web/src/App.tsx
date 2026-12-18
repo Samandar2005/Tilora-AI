@@ -40,8 +40,28 @@ import type {
 } from './types.ts';
 
 type TabKey = 'live' | 'vocab' | 'xray' | 'phonetics' | 'roleplay';
+type ThemeMode = 'light' | 'dark';
+
+const THEME_STORAGE_KEY = 'tilora_theme_v1';
+
+function resolveInitialTheme(): ThemeMode {
+  if (typeof window === 'undefined') return 'light';
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // Ignore storage access errors
+  }
+  const tgScheme = window.Telegram?.WebApp?.colorScheme;
+  if (tgScheme === 'dark' || tgScheme === 'light') return tgScheme;
+  if (window.matchMedia?.('(prefers-color-scheme: dark)')?.matches) {
+    return 'dark';
+  }
+  return 'light';
+}
 
 export function App() {
+  const [theme, setTheme] = useState<ThemeMode>(resolveInitialTheme);
   const [uiLang, setUiLang] = useState<UiLang>('uz_latn');
   const [targetAccent, setTargetAccent] = useState<AccentTarget>('US');
   const [tab, setTab] = useState<TabKey>('live');
@@ -64,6 +84,25 @@ export function App() {
   const [storyResult, setStoryResult] = useState<AccentAnalysisResult | null>(null);
   const [showWaitlist, setShowWaitlist] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#0B1220' : '#1B365D');
+    }
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
 
   const t = TRANSLATIONS[uiLang];
 
@@ -388,6 +427,15 @@ export function App() {
             </div>
 
             <div className="brand-actions">
+              <button
+                type="button"
+                className="btn-theme-toggle"
+                onClick={toggleTheme}
+                title={theme === 'dark' ? t.themeLightLabel : t.themeDarkLabel}
+                aria-label={theme === 'dark' ? t.themeLightLabel : t.themeDarkLabel}
+              >
+                {theme === 'dark' ? '☀️' : '🌙'}
+              </button>
               {user && (
                 <button
                   type="button"
@@ -467,6 +515,16 @@ export function App() {
           </div>
 
           <div className="desktop-topbar-right">
+            <button
+              type="button"
+              className="btn-theme-toggle"
+              onClick={toggleTheme}
+              title={theme === 'dark' ? t.themeLightLabel : t.themeDarkLabel}
+              aria-label={theme === 'dark' ? t.themeLightLabel : t.themeDarkLabel}
+            >
+              {theme === 'dark' ? '☀️' : '🌙'}
+            </button>
+
             {learnerMemory && (
               <button
                 type="button"

@@ -103,6 +103,8 @@ export interface TranslationPack {
   quotaVoiceLeft: string;
   proBadge: string;
   proCta: string;
+  themeDarkLabel: string;
+  themeLightLabel: string;
   xrayTitle: string;
   xraySubtitle: string;
   stepLabel: string;
@@ -269,6 +271,8 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     quotaVoiceLeft: 'Suhbat:',
     proBadge: 'PRO',
     proCta: 'Pro Obuna',
+    themeDarkLabel: 'Tungi rejim (Dark)',
+    themeLightLabel: 'Kunduzgi rejim (Light)',
     xrayTitle: '60 Soniyalik Aksent Rentgeni',
     xraySubtitle: 'Quyidagi gapni ovoz chiqarib o‘qing va 12 ta o‘zbekcha talaffuz xatosini darhol aniqlang.',
     stepLabel: 'Gap',
@@ -426,6 +430,8 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     quotaVoiceLeft: 'Суҳбат:',
     proBadge: 'PRO',
     proCta: 'Pro Обуна',
+    themeDarkLabel: 'Тунги режим (Dark)',
+    themeLightLabel: 'Кундузги режим (Light)',
     xrayTitle: '60 Сониялик Акцент Рентгени',
     xraySubtitle: 'Қуйидаги гапни овоз чиқариб ўқинг ва 12 та ўзбекча талаффуз хатосини дарҳол аниқланг.',
     stepLabel: 'Гап',
@@ -583,6 +589,8 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     quotaVoiceLeft: 'Речь:',
     proBadge: 'PRO',
     proCta: 'Pro Доступ',
+    themeDarkLabel: 'Тёмная тема',
+    themeLightLabel: 'Светлая тема',
     xrayTitle: '60-секундный Рентген Акцента',
     xraySubtitle: 'Прочитайте фразу вслух и получите мгновенный разбор 12 типичных ошибок узбекского и русского акцента.',
     stepLabel: 'Фраза',
@@ -740,6 +748,8 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     quotaVoiceLeft: 'Voice:',
     proBadge: 'PRO',
     proCta: 'Get Pro',
+    themeDarkLabel: 'Dark Mode',
+    themeLightLabel: 'Light Mode',
     xrayTitle: '60-Second Accent X-Ray',
     xraySubtitle: 'Read the sentence aloud to diagnose Uzbek L1 interference across 12 key phonetic targets.',
     stepLabel: 'Prompt',

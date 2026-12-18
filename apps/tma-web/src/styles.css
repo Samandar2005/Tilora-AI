@@ -2869,3 +2869,313 @@ button:disabled {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+/* ============================================================================
+   THEME TOGGLE & DARK MODE STUDIO PALETTE
+   ============================================================================ */
+
+.btn-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--white);
+  color: var(--indigo);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.btn-theme-toggle:hover {
+  border-color: var(--teal);
+  transform: translateY(-1px);
+}
+
+:root[data-theme='dark'] {
+  --bg: #08101C;
+  --surface: rgba(16, 26, 44, 0.96);
+  --surface-soft: #132036;
+  --ink: #E6EFFA;
+  --muted: #93A7C4;
+  --border: #243652;
+  --shadow-card: 0 14px 34px -10px rgba(0, 0, 0, 0.6), 0 2px 10px rgba(0, 0, 0, 0.32);
+  --shadow-hover: 0 20px 44px -12px rgba(20, 184, 166, 0.22), 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme='dark'] body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle at 8% 12%, rgba(42, 209, 201, 0.14), transparent 36%),
+    radial-gradient(circle at 92% 18%, rgba(59, 130, 246, 0.12), transparent 40%),
+    radial-gradient(circle at 82% 88%, rgba(13, 115, 119, 0.14), transparent 38%);
+}
+
+:root[data-theme='dark'] .top-bar {
+  background: rgba(10, 18, 32, 0.92);
+}
+
+:root[data-theme='dark'] .desktop-topbar {
+  background: rgba(8, 16, 28, 0.88);
+}
+
+:root[data-theme='dark'] .bottom-nav {
+  background: rgba(10, 18, 32, 0.95);
+  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme='dark'] .desktop-sidebar {
+  background: linear-gradient(175deg, #060D18 0%, #0D1C34 55%, #072F38 100%);
+  border-right-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Dark headings & readable ink */
+:root[data-theme='dark'] .boot-title,
+:root[data-theme='dark'] .brand-name,
+:root[data-theme='dark'] .desktop-view-title,
+:root[data-theme='dark'] .hero-title,
+:root[data-theme='dark'] .section-head h2,
+:root[data-theme='dark'] .rule-title,
+:root[data-theme='dark'] .scenario-card h4,
+:root[data-theme='dark'] .chat-title,
+:root[data-theme='dark'] .modal-head h3,
+:root[data-theme='dark'] .plan-card strong,
+:root[data-theme='dark'] .growth-strip,
+:root[data-theme='dark'] .upgrade-head,
+:root[data-theme='dark'] .voice-compare-title,
+:root[data-theme='dark'] .partner-reply-box,
+:root[data-theme='dark'] .history-ai,
+:root[data-theme='dark'] .profile-name-row,
+:root[data-theme='dark'] .section-label,
+:root[data-theme='dark'] .field-label,
+:root[data-theme='dark'] .pro-seed-meta,
+:root[data-theme='dark'] .vocab-word-text,
+:root[data-theme='dark'] .memory-card-head,
+:root[data-theme='dark'] .memory-tag,
+:root[data-theme='dark'] .studio-empty-card h3,
+:root[data-theme='dark'] .xray-empty-card h3,
+:root[data-theme='dark'] .studio-step-pill strong,
+:root[data-theme='dark'] .desktop-memory-pill,
+:root[data-theme='dark'] .btn-profile-pill,
+:root[data-theme='dark'] .btn-dev-switch,
+:root[data-theme='dark'] .btn-reset-chat,
+:root[data-theme='dark'] .quota-pill,
+:root[data-theme='dark'] .thread-top-row,
+:root[data-theme='dark'] .vocab-chip,
+:root[data-theme='dark'] .memory-strip-btn {
+  color: #E2EEFC;
+}
+
+:root[data-theme='dark'] .desktop-view-kicker,
+:root[data-theme='dark'] .domain-chip,
+:root[data-theme='dark'] .rule-id,
+:root[data-theme='dark'] .ipa-pill,
+:root[data-theme='dark'] .mission-task-box span,
+:root[data-theme='dark'] .criteria-row,
+:root[data-theme='dark'] .btn-ghost,
+:root[data-theme='dark'] .btn-inline-listen,
+:root[data-theme='dark'] .idea-meta,
+:root[data-theme='dark'] .history-upgrade,
+:root[data-theme='dark'] .profile-pill-cefr,
+:root[data-theme='dark'] .thread-cefr,
+:root[data-theme='dark'] .thread-resume-lbl,
+:root[data-theme='dark'] .target-vocab-lbl,
+:root[data-theme='dark'] .vocab-used-banner,
+:root[data-theme='dark'] .vocab-chat-count,
+:root[data-theme='dark'] .vocab-idx,
+:root[data-theme='dark'] .btn-practice-link,
+:root[data-theme='dark'] .studio-empty-badge,
+:root[data-theme='dark'] .studio-step-pill span,
+:root[data-theme='dark'] .plan-card span,
+:root[data-theme='dark'] .context-pill.active,
+:root[data-theme='dark'] .pill.active,
+:root[data-theme='dark'] .nav-btn.active {
+  color: #5EEAD4;
+}
+
+/* Elevated dark cards, inputs, modals & interactive chips */
+:root[data-theme='dark'] .modal-sheet,
+:root[data-theme='dark'] .lang-btn,
+:root[data-theme='dark'] .btn-secondary,
+:root[data-theme='dark'] .context-pill,
+:root[data-theme='dark'] .pill,
+:root[data-theme='dark'] .chat-composer input,
+:root[data-theme='dark'] .live-text-composer input,
+:root[data-theme='dark'] .context-input,
+:root[data-theme='dark'] .field-input,
+:root[data-theme='dark'] .prompt-picker select,
+:root[data-theme='dark'] .plan-card,
+:root[data-theme='dark'] .btn-reset-chat,
+:root[data-theme='dark'] .btn-inline-listen,
+:root[data-theme='dark'] .btn-compare,
+:root[data-theme='dark'] .idea-chip,
+:root[data-theme='dark'] .upgrade-item,
+:root[data-theme='dark'] .pinpoint-item,
+:root[data-theme='dark'] .btn-profile-pill,
+:root[data-theme='dark'] .btn-theme-toggle,
+:root[data-theme='dark'] .thread-item,
+:root[data-theme='dark'] .vocab-chip,
+:root[data-theme='dark'] .memory-tag,
+:root[data-theme='dark'] .studio-step-pill,
+:root[data-theme='dark'] .xray-feature-item,
+:root[data-theme='dark'] .desktop-memory-pill {
+  background: #132035;
+  border-color: #273A57;
+  color: #E6EFFA;
+}
+
+:root[data-theme='dark'] .btn-compare.is-playing,
+:root[data-theme='dark'] .context-pill.active,
+:root[data-theme='dark'] .nav-btn.active {
+  background: rgba(20, 184, 166, 0.22);
+  border-color: rgba(94, 234, 212, 0.45);
+}
+
+:root[data-theme='dark'] .btn-secondary:hover:not(:disabled),
+:root[data-theme='dark'] .btn-compare:hover:not(:disabled),
+:root[data-theme='dark'] .idea-chip:hover,
+:root[data-theme='dark'] .btn-theme-toggle:hover,
+:root[data-theme='dark'] .desktop-memory-pill:hover {
+  background: #1A2B46;
+  border-color: #2DD4BF;
+}
+
+:root[data-theme='dark'] .lang-btn.active,
+:root[data-theme='dark'] .vocab-status-pill.status-new {
+  background: #224474;
+  border-color: #3B6CB0;
+  color: #FFFFFF;
+}
+
+:root[data-theme='dark'] .btn-dev-switch {
+  background: #192A45;
+  border-color: #2E4568;
+}
+
+:root[data-theme='dark'] .sentence-box,
+:root[data-theme='dark'] .metric-box,
+:root[data-theme='dark'] .coaching-box,
+:root[data-theme='dark'] .mission-task-box,
+:root[data-theme='dark'] .chat-bubble.ai,
+:root[data-theme='dark'] .hints-box,
+:root[data-theme='dark'] .pc-shortcut-hint,
+:root[data-theme='dark'] .growth-strip,
+:root[data-theme='dark'] .partner-reply-box,
+:root[data-theme='dark'] .threads-drawer,
+:root[data-theme='dark'] .profile-header-card,
+:root[data-theme='dark'] .phoneme-progress-card,
+:root[data-theme='dark'] .vocab-sentence-item,
+:root[data-theme='dark'] .memory-card {
+  background: #121E33;
+  border-color: #253855;
+  color: #E6EFFA;
+}
+
+:root[data-theme='dark'] .studio-empty-card,
+:root[data-theme='dark'] .xray-empty-card {
+  background: linear-gradient(155deg, rgba(16, 27, 46, 0.98) 0%, #12243C 100%);
+  border-color: #2E4668;
+}
+
+:root[data-theme='dark'] .accent-toggle,
+:root[data-theme='dark'] .quota-pill,
+:root[data-theme='dark'] .domain-chip,
+:root[data-theme='dark'] .ipa-pill,
+:root[data-theme='dark'] .status-banner,
+:root[data-theme='dark'] .profile-pill-cefr,
+:root[data-theme='dark'] .thread-cefr,
+:root[data-theme='dark'] .studio-empty-badge,
+:root[data-theme='dark'] .upgrade-box,
+:root[data-theme='dark'] .vocab-used-banner,
+:root[data-theme='dark'] .plan-card.active,
+:root[data-theme='dark'] .thread-item.active,
+:root[data-theme='dark'] .target-vocab-strip,
+:root[data-theme='dark'] .memory-strip-btn,
+:root[data-theme='dark'] .pro-seed-box,
+:root[data-theme='dark'] .voice-compare-bar {
+  background: rgba(16, 78, 86, 0.24);
+  border-color: rgba(94, 234, 212, 0.3);
+}
+
+:root[data-theme='dark'] .accent-toggle .pill.active {
+  background: #1A2D49;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme='dark'] .btn-compare-my {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(96, 165, 250, 0.38);
+  color: #DBEAFE;
+}
+
+:root[data-theme='dark'] .metric-box.highlight {
+  background: linear-gradient(135deg, #0E223D, #0D7377);
+  border-color: transparent;
+  color: #FFFFFF;
+}
+
+:root[data-theme='dark'] .chat-bubble.user {
+  color: #FFFFFF;
+}
+
+/* Status pills & diagnostic phoneme highlights in Dark Mode */
+:root[data-theme='dark'] .chip-green,
+:root[data-theme='dark'] .stat-pill,
+:root[data-theme='dark'] .tier-badge.free,
+:root[data-theme='dark'] .success-banner,
+:root[data-theme='dark'] .fixed-banner,
+:root[data-theme='dark'] .vocab-chip.used,
+:root[data-theme='dark'] .vocab-status-pill.status-mastered {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #6EE7B7;
+}
+
+:root[data-theme='dark'] .chip-yellow,
+:root[data-theme='dark'] .repair-banner,
+:root[data-theme='dark'] .pinpoint-box,
+:root[data-theme='dark'] .pinpoint-part,
+:root[data-theme='dark'] .vocab-status-pill.status-learning,
+:root[data-theme='dark'] .memory-tag.warn {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(251, 191, 36, 0.4);
+  color: #FDE68A;
+}
+
+:root[data-theme='dark'] .repair-top,
+:root[data-theme='dark'] .pinpoint-title {
+  color: #FCD34D;
+}
+
+:root[data-theme='dark'] .chip-red,
+:root[data-theme='dark'] .error-banner {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #FCA5A5;
+}
+
+:root[data-theme='dark'] .profile-pill-streak {
+  background: #1A283F;
+  color: #93A7C4;
+}
+
+:root[data-theme='dark'] .profile-pill-streak.is-hot {
+  background: rgba(251, 146, 60, 0.22);
+  border-color: rgba(251, 146, 60, 0.48);
+  color: #FED7AA;
+}
+
+:root[data-theme='dark'] .desktop-topbar .btn-theme-toggle {
+  background: #132035;
+}
+
+:root[data-theme='dark'] .modal-backdrop {
+  background: rgba(4, 9, 18, 0.78);
+}
+
+:root[data-theme='dark'] .modal-sheet {
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65);
+}

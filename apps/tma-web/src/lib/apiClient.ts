@@ -21,6 +21,7 @@ import type {
 
 interface TelegramWebApp {
   initData?: string;
+  colorScheme?: 'light' | 'dark';
   ready?: () => void;
   expand?: () => void;
   HapticFeedback?: {
