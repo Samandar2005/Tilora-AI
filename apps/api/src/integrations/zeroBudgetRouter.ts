@@ -1,6 +1,10 @@
 import { GoogleGenAI } from '@google/genai';
 import { env, getActiveGeminiKey } from '../config/env.js';
-import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
+import {
+  createAnonymousSessionUuid,
+  restorePii,
+  sanitizeTextForFreeAi,
+} from '../security/piiFilter.js';
 import {
   computeCooldownDurationMs,
   llmProviderCooldown,
@@ -60,7 +64,7 @@ export interface GenerateOptions {
   sessionUuid?: string;
   /** Skip Row 4 one-time credit buffers for non-critical background jobs */
   preferTier?: 'allow_credit_buffer' | 'free_only';
-  /** Allow untrusted relays/ephemeral promos even on analysis workloads */
+  /** Allow untrusted relays/ephemeral promos. Only for prompts without learner memory. */
   allowUntrustedRelays?: boolean;
   /** Optional validator; returning false triggers fallback to next healthy provider */
   validateOutput?: (raw: string) => boolean;
@@ -1158,7 +1162,10 @@ export async function generateWithFallback(
   options: GenerateOptions = {},
 ): Promise<RouterResult> {
   const sessionUuid = options.sessionUuid ?? createAnonymousSessionUuid();
-  const sanitizedPrompt = sanitizeTextForFreeAi(prompt, sessionUuid).sanitizedText;
+  let sanitizedPrompt = sanitizeTextForFreeAi(prompt, sessionUuid).sanitizedText;
+  if (sanitizedPrompt.includes('[NAME')) {
+    sanitizedPrompt += "\n(Note: [NAME] stands for a person's name. Keep it exactly as written.)";
+  }
   const sanitizedSystem = options.systemInstruction
     ? sanitizeTextForFreeAi(options.systemInstruction, sessionUuid).sanitizedText
     : undefined;
@@ -1193,12 +1200,11 @@ export async function generateWithFallback(
       continue;
     }
 
-    // Never leak learner long-term memory profiles to untrusted relays/promos unless explicitly allowed
+    // Untrusted relays/promos are opt-in: a caller that adds learner memory cannot forget to exclude them
     if (
       !hasMockAdapter &&
       !options.allowUntrustedRelays &&
       !options.customChain &&
-      task === 'long_context_analysis' &&
       (desc.trustTier === 'relay_untrusted' || desc.trustTier === 'promo_ephemeral')
     ) {
       attempts.push({
@@ -1301,7 +1307,7 @@ export async function generateWithFallback(
 
       return {
         provider: providerName,
-        data,
+        data: restorePii(data, { insideJson: options.jsonMode }),
         sessionUuid,
         latencyMs: Math.round(performance.now() - totalStart),
         attempts,

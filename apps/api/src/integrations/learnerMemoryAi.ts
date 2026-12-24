@@ -1,6 +1,16 @@
 import { UZBEK_L1_RULES, type UiLang } from '../domain/phonetics.js';
-import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
-import type { TiloraStore, UserMemoryProfileRecord } from '../store/tiloraStore.js';
+import {
+  createAnonymousSessionUuid,
+  registerPiiIdentity,
+  removePiiTokens,
+  runWithPiiVault,
+  sanitizeTextForFreeAi,
+} from '../security/piiFilter.js';
+import type {
+  ChatThreadRecord,
+  TiloraStore,
+  UserMemoryProfileRecord,
+} from '../store/tiloraStore.js';
 import { parseJsonClean } from './jsonExtractor.js';
 import { generateWithFallback } from './zeroBudgetRouter.js';
 
@@ -31,20 +41,60 @@ function mergeUniqueStrings(lists: Array<string[] | undefined>, maxItems: number
   return out;
 }
 
+/** Cleans every string of a profile: names become "learner", contact details are dropped. */
+function withoutPii<T>(value: T): T {
+  if (typeof value === 'string') {
+    return removePiiTokens(sanitizeTextForFreeAi(value).sanitizedText, 'learner') as T;
+  }
+  if (Array.isArray(value)) return value.map(withoutPii) as T;
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutPii(v)])) as T;
+  }
+  return value;
+}
+
+const MAX_LINES_PER_THREAD = 8;
+const MAX_LINES_TOTAL = 18;
+
+/** What the learner said in a thread, oldest first. Roleplay turns also store the partner's lines. */
+function learnerLines(thread: ChatThreadRecord) {
+  if (thread.kind === 'roleplay') {
+    return thread.historyJson
+      .filter((item) => item.role === 'user')
+      .map((item) => ({ text: item.text }));
+  }
+  return thread.turnsJson.map((turn) => ({
+    text: turn.intendedEnglish || turn.heardText,
+    cefr: turn.cefr,
+    score: turn.intelligibilityPct,
+    fixes: (turn.pinpointFixes ?? []).map((f) => `${f.word} (${f.wrong_part})`).slice(0, 2),
+  }));
+}
+
 /**
  * Dedicated Learner Analysis & Long-Term Memory AI.
  * Synthesizes cross-app signals (saved chats, CEFR progress, Top-12 phoneme stats,
  * and active vocabulary reuse) while strictly stripping PII before calling external LLMs.
+ * The profile itself is stored without names or contact details.
  */
-export async function analyzeAndUpdateLearnerMemory(
+export function analyzeAndUpdateLearnerMemory(
   store: TiloraStore,
   userId: string,
   options: {
     generateFn?: typeof generateWithFallback;
   } = {},
 ): Promise<UserMemoryProfileRecord | null> {
+  return runWithPiiVault(() => runMemoryAnalysis(store, userId, options));
+}
+
+async function runMemoryAnalysis(
+  store: TiloraStore,
+  userId: string,
+  options: { generateFn?: typeof generateWithFallback },
+): Promise<UserMemoryProfileRecord | null> {
   const user = await store.getUserById(userId);
   if (!user) return null;
+  registerPiiIdentity(user);
 
   const [threads, phonemeStats, vocabWords, existing] = await Promise.all([
     store.listChatThreads(userId, undefined, 15),
@@ -57,18 +107,20 @@ export async function analyzeAndUpdateLearnerMemory(
 
   const totalTurns = threads.reduce((sum, t) => sum + t.turnsJson.length, 0) + user.sessionsCount;
 
+  // Threads arrive newest first, so the cap keeps the latest conversations
   const sanitizedUtterances = threads
     .flatMap((t) =>
-      t.turnsJson.slice(-8).map((turn) => ({
-        topic: sanitizeTextForFreeAi(t.customContext || t.contextPreset, sessionUuid).sanitizedText,
-        userSaid: sanitizeTextForFreeAi(turn.intendedEnglish || turn.heardText, sessionUuid)
-          .sanitizedText,
-        cefr: turn.cefr,
-        score: turn.intelligibilityPct,
-        fixes: (turn.pinpointFixes ?? []).map((f) => `${f.word} (${f.wrong_part})`).slice(0, 2),
-      })),
+      learnerLines(t)
+        .filter((line) => line.text.trim())
+        .slice(-MAX_LINES_PER_THREAD)
+        .map(({ text, ...rating }) => ({
+          topic: sanitizeTextForFreeAi(t.customContext || t.contextPreset, sessionUuid)
+            .sanitizedText,
+          userSaid: sanitizeTextForFreeAi(text, sessionUuid).sanitizedText,
+          ...rating,
+        })),
     )
-    .slice(-18);
+    .slice(0, MAX_LINES_TOTAL);
 
   const weakPhonemes = phonemeStats
     .filter((s) => s.attempts > 0 && s.avgScore < 80)
@@ -166,7 +218,7 @@ Output ONLY valid JSON:
       aiData.known_facts,
       existing?.knownFacts,
       sanitizedUtterances
-        .slice(-3)
+        .slice(0, 3)
         .map((u) => (u.topic ? `Mavzu: ${u.topic}` : ''))
         .filter(Boolean),
     ],
@@ -190,8 +242,8 @@ Output ONLY valid JSON:
     en: `Your live CEFR level is ${user.cefrLevel} (${user.cefrScore}/100) targeting ${user.learningGoal}. Future chats build automatically on your remembered interests and new words.`,
   };
 
-  return store.upsertLearnerMemoryProfile({
-    userId,
+  // Covers the AI answer, chat topics typed by the learner, and facts saved before this filter
+  const profile = withoutPii({
     personaSummary,
     knownFacts,
     strengths: mergeUniqueStrings([aiData.strengths, heuristicStrengths], 5),
@@ -210,6 +262,11 @@ Output ONLY valid JSON:
     ),
     coachDirective,
     summaryLocalized: aiData.summary_localized?.trim() || fallbackSummaryUz[user.uiLang],
+  });
+
+  return store.upsertLearnerMemoryProfile({
+    userId,
+    ...profile,
     analyzedTurnsCount: totalTurns,
     lastAnalyzedAt: new Date().toISOString(),
   });

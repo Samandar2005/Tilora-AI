@@ -71,6 +71,8 @@ const EnvSchema = z.object({
   TELEGRAM_ADMIN_CHAT_ID: z.string().optional().default(''),
   TMA_WEB_URL: z.string().optional().default(''),
   TMA_ALLOWED_ORIGIN: z.string().default('*'),
+  /** Reverse proxies in front of the API; needed to see real client IPs in login limits. */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
 
   // Auth & Inter-Service Secrets
   JWT_SECRET: secretOrDevDefault(DEV_JWT_SECRET),

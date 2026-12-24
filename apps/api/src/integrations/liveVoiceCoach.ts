@@ -9,13 +9,18 @@ import {
   type PromptLearnerMemoryContext,
   type PromptTargetVocabItem,
 } from '../domain/uzbekAccentCalibration.js';
-import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
+import {
+  createAnonymousSessionUuid,
+  restorePii,
+  sanitizeTextForFreeAi,
+} from '../security/piiFilter.js';
 import { isAzureF0Configured } from './azureF0.js';
 import { scoreToColor } from './accentAnalyzer.js';
 import { parseJsonClean } from './jsonExtractor.js';
 import { audioProviderCooldown } from './providerCooldown.js';
 import { NoSpeechError, transcribeWithFallback } from './sttRouter.js';
 import {
+  prepareSpeechText,
   resolveKokoroServiceUrl,
   synthesizeGeminiTtsAudio,
   synthesizeLocalizedViaKokoro,
@@ -131,10 +136,11 @@ export async function synthesizeLocalizedCoachVoice(params: {
     return { buffer: res.audioBuffer, mimeType: res.mimeType, provider: res.provider };
   }
 
+  const text = prepareSpeechText(params.text);
   if (resolveKokoroServiceUrl()) {
     try {
       return await synthesizeLocalizedViaKokoro({
-        text: params.text,
+        text,
         uiLang: params.uiLang,
         timeoutMs: params.timeoutMs ?? 8_000,
       });
@@ -149,10 +155,10 @@ export async function synthesizeLocalizedCoachVoice(params: {
       : 'calm, clear Northern Uzbek female English mentor speaking direct concise Uzbek';
 
   return synthesizeGeminiTtsAudio({
-    text: params.text,
+    text,
     style,
     voice: 'Kore',
-    cacheKey: `coach:${params.uiLang}:${params.text.trim()}`,
+    cacheKey: `coach:${params.uiLang}:${text}`,
     timeoutMs: params.timeoutMs ?? 12_000,
     preferModels: ['gemini-3.8-flash-tts', env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-lite-tts'],
   });
@@ -263,6 +269,7 @@ export async function runDualVoiceCoachTurn(params: {
       jsonMode: true,
       sessionUuid,
       timeoutMs: 12_000,
+      allowUntrustedRelays: !params.learnerMemory,
       validateOutput: (raw) => {
         try {
           LiveVoiceAnalysisSchema.parse(parseJsonClean(raw));
@@ -382,7 +389,9 @@ export async function runDualVoiceCoachTurn(params: {
           if (!rawText) {
             throw new Error(`Live Voice Coach analyzer (${model}) returned empty output`);
           }
-          geminiParsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(rawText));
+          geminiParsed = LiveVoiceAnalysisSchema.parse(
+            parseJsonClean(restorePii(rawText, { insideJson: true })),
+          );
           analyzerProvider = model;
           break;
         } catch (primaryErr) {
@@ -399,7 +408,9 @@ export async function runDualVoiceCoachTurn(params: {
           try {
             const fallbackRaw = await invokeGemini(model, true);
             if (fallbackRaw) {
-              geminiParsed = LiveVoiceAnalysisSchema.parse(parseJsonClean(fallbackRaw));
+              geminiParsed = LiveVoiceAnalysisSchema.parse(
+                parseJsonClean(restorePii(fallbackRaw, { insideJson: true })),
+              );
               analyzerProvider = model;
               break;
             }

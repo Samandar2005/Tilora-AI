@@ -9,6 +9,7 @@ import { seedScenarios } from './domain/seedScenarios.js';
 import { attachCooldownRedis, llmProviderCooldown } from './integrations/providerCooldown.js';
 import { buildApp } from './server.js';
 import { ensureDefaultProAccount } from './services/accountService.js';
+import { AttemptLimiter } from './services/attemptLimiter.js';
 import { QuotaGuard } from './services/quotaGuard.js';
 import {
   FileBackedTiloraStore,
@@ -69,7 +70,7 @@ async function bootstrap(): Promise<void> {
   });
 
   const quotaGuard = new QuotaGuard(store, redis);
-  const app = await buildApp({ store, quotaGuard });
+  const app = await buildApp({ store, quotaGuard, attemptLimiter: new AttemptLimiter(redis) });
   const botAbort = new AbortController();
 
   const shutdown = async () => {

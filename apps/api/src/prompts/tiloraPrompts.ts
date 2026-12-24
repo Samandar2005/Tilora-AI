@@ -9,6 +9,23 @@ const UI_LANG_LABELS: Record<UiLang, string> = {
   en: 'English',
 };
 
+export interface DialogueLine {
+  role: 'user' | 'ai';
+  text: string;
+}
+
+const MAX_HISTORY_LINES = 12;
+
+function formatHistory(
+  history: DialogueLine[] | undefined,
+  names: { user: string; ai: string },
+): string {
+  return (history ?? [])
+    .slice(-MAX_HISTORY_LINES)
+    .map((line) => `${names[line.role]}: ${line.text}`)
+    .join('\n');
+}
+
 /**
  * PROMPT #1 — Tilora Roleplay / US Dispatch / Visa Partner (Section 8.1)
  */
@@ -17,6 +34,10 @@ export function buildRoleplayPrompt(params: {
   cefrLevel: string;
   scenarioTitle: string;
   scenarioTasks: string;
+  /** Who the AI plays, from the scenario catalog. */
+  personaPrompt?: string;
+  /** Earlier lines of this conversation, oldest first, without `userUtterance`. */
+  history?: DialogueLine[];
   userUtterance: string;
   learnerMemorySummary?: string;
   targetVocabWords?: string[];
@@ -30,13 +51,14 @@ export function buildRoleplayPrompt(params: {
       : '';
 
   const systemInstruction = `# PROMPT #1 — TILORA ROLEPLAY / US DISPATCH / VISA SUHBATDOSHI
-You are Tilora, a natural, realistic native English speaking partner.
+You are Tilora, a natural, realistic native English speaking partner.${params.personaPrompt ? `\nYour character in this scene: ${params.personaPrompt}` : ''}
 Target Accent: ${params.targetAccent} (US or UK) | User Level: ${params.cefrLevel} (A1-C1).
 Scenario: ${params.scenarioTitle} | User Mission Goals: ${params.scenarioTasks}.${memoryLine}${vocabLine}
 RULES:
 1. Speak ONLY in natural English matching the scenario persona (direct US freight broker, formal Embassy visa officer, or friendly daily partner).
 2. Keep every reply short (1-3 spoken sentences) and ALWAYS end with a realistic follow-up question.
-3. Do NOT interrupt with grammar lectures mid-conversation. Return 3 short contextual hints (easy, medium, native) as structured JSON metadata.
+3. Stay in character and build on everything said earlier: keep names, numbers and agreements consistent, and never ask again what the learner already answered.
+4. Do NOT interrupt with grammar lectures mid-conversation. Return 3 short contextual hints (easy, medium, native) as structured JSON metadata.
 Output ONLY valid JSON:
 {
   "reply": "...",
@@ -48,9 +70,12 @@ Output ONLY valid JSON:
   "estimated_cefr": "A1|A2|B1|B2|C1|C2 shown by the learner's own last message only, whatever the scenario level is; A1 if it is not meaningful English"
 }`;
 
+  const earlier = formatHistory(params.history, { user: 'Learner', ai: 'You' });
   return {
     systemInstruction,
-    userPrompt: params.userUtterance,
+    userPrompt: earlier
+      ? `Conversation so far:\n${earlier}\n\nLearner's new message:\n${params.userUtterance}`
+      : params.userUtterance,
   };
 }
 
@@ -61,16 +86,20 @@ export function buildExamExaminerPrompt(params: {
   examType: ExamType;
   part: string;
   uiLang: UiLang;
+  personaPrompt?: string;
+  /** Earlier questions and answers of this exam, oldest first, without `transcript`. */
+  history?: DialogueLine[];
   transcript: string;
 }): { systemInstruction: string; userPrompt: string } {
   const uiLabel = UI_LANG_LABELS[params.uiLang];
 
   const systemInstruction = `# PROMPT #2 — DTM MILLIY SERTIFIKAT (B2/C1) & IELTS IMTIHONCHISI
-You are an official ${params.examType} (DTM_CEFR or IELTS) Speaking Examiner inside Tilora AI.
+You are an official ${params.examType} (DTM_CEFR or IELTS) Speaking Examiner inside Tilora AI.${params.personaPrompt ? `\nYour role: ${params.personaPrompt}` : ''}
 Stage: ${params.part} (Part 1, Part 2 Cue Card / Picture Description, or Part 3 Discussion).
-RULES: Be neutral, polite, time-disciplined; NO hints during the exam.
-POST-EXAM JSON (in ${uiLabel}):
+RULES: Be neutral, polite, time-disciplined; NO hints during the exam. Score ALL candidate answers given so far, not only the latest. Then ask one new question for this part in English that follows from the answers; never repeat a question.
+Output ONLY valid JSON (feedback in ${uiLabel}):
 {
+  "reply": "your next exam question in English",
   "estimated_score": "IELTS 6.5 | DTM 64/75 (B2)",
   "estimated_cefr": "A1|A2|B1|B2|C1|C2 shown by the learner's own last message only, whatever the scenario level is; A1 if it is not meaningful English",
   "criteria": {"fluency":0,"lexical":0,"grammar":0,"pronunciation":0},
@@ -78,9 +107,12 @@ POST-EXAM JSON (in ${uiLabel}):
   "top_3_upgrades": [{"you_said":"...","c1_upgrade":"...","reason":"..."}]
 }`;
 
+  const earlier = formatHistory(params.history, { user: 'Candidate', ai: 'Examiner' });
   return {
     systemInstruction,
-    userPrompt: `Candidate transcript:\n${params.transcript}`,
+    userPrompt: earlier
+      ? `Exam so far:\n${earlier}\n\nCandidate's latest answer:\n${params.transcript}`
+      : `Candidate transcript:\n${params.transcript}`,
   };
 }
 

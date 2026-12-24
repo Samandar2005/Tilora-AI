@@ -21,7 +21,7 @@
    * `APP_ENV` (`development`, `staging`, `production`, `content`) ga qarab `getActiveGeminiKey()` faqat bitta kalitni tanlaydi.
    * Production'da `429` xatosi chiqqanda boshqa Gemini kalitga emas, boshqa provayderlarga (`Groq -> Cerebras -> OpenRouter`) o'tiladi.
 3. **PII Filtri va O'RQ-547 (`6.2`-bo'lim):**
-   * Tashqi bepul AI API larga foydalanuvchining ismi, telefoni, emaili yoki `telegramId` si **ASLO yuborilmaydi** — `apps/api/src/security/piiFilter.ts` orqali tozalanib, faqat anonim `sessionUuid` uzatiladi.
+   * Tashqi bepul AI API larga foydalanuvchining ismi, telefoni, emaili yoki `telegramId` si **ASLO yuborilmaydi** — `apps/api/src/security/piiFilter.ts` orqali tozalanib, faqat anonim `sessionUuid` uzatiladi. Yangi AI endpoint yozganda foydalanuvchini `server.ts` dagi `loadUser()` orqali oling (filtr ismni shundan biladi).
    * Gemini so'rovlarida `store: false` belgilanadi.
 4. **RAM-Only Audio (`4.3`-bo'lim):**
    * Foydalanuvchi ovoz fayllari diskka yoki bulutga saqlanmaydi; faqat RAM/`tmpfs` da ishlanib darhol tozalanadi (`Buffer.fill(0)` / Go `clear(raw)`).
@@ -54,7 +54,8 @@
 * `apps/api/src/domain/cefrProgress.ts` & `vocabEngine.ts` — Suhbatlar asosida dinamik CEFR (`A1`..`C2`), kuniga 10 ta so'z va har so'zga 10 tadan gap tuzuvchi + chatda ishlatilishini aniqlovchi dvigatel
 * `apps/api/src/domain/learnerText.ts` — Matn uchun nutq soniyasi bahosi va gap o'quvchining o'ziniki ekanini (CEFR uchun yaroqliligini) aniqlash
 * `apps/api/src/integrations/learnerMemoryAi.ts` — Chatlar, fonetik xatolar va lug'at asosida foydalanuvchi xotirasini (`UserMemoryProfile`, PII-tozalangan) tahlil qilib, keyingi barcha chatlarga uzatuvchi alohida AI agent
-* `apps/api/src/security/piiFilter.ts` — PII tozalovchi va anonim `sessionUuid`
+* `apps/api/src/security/piiFilter.ts` & `personNames.ts` — PII ni `[NAME]` kabi belgilarga almashtiruvchi va javobda serverning o'zida qaytaruvchi filtr, anonim `sessionUuid`
+* `apps/api/src/services/attemptLimiter.ts` — Kirish va ro'yxatdan o'tish urinishlarini cheklovchi (Redis yoki xotira)
 * `apps/api/src/domain/phonetics.ts` — Top-12 O'zbek L1 fonetik qoidalar (4 tilda) + 15 ta PoC gap
 * `apps/api/src/domain/uzbekAccentCalibration.ts` — 12 juft O'zbek-L1 akustik chalg'ish matritsasi (`UZ_L1_CONFUSION_MATRIX`), real-hayot suhbat kontekstlari, so'z qismi xatosini ko'rsatish (`pinpoint_fixes`), yangi variantlar (`alternative_variants`) va maqtovsiz tabiiy mentor prompti
 * `apps/api/src/domain/scenarios.ts` & `seedScenarios.ts` — 14 ta mahalliylashtirilgan ssenariy
@@ -159,4 +160,10 @@ cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
   * AI zanjiri: LLM/STT/TTS routerlari har qanday provayder xatosida (DNS, timeout, HTTP 4xx, JSON o'rniga HTML) keyingisiga o'tadi, butun zanjir uchun umumiy vaqt chegarasi bor. Jim audio uchun `422` qaytadi, bahosi o'ylab topilmaydi.
   * CEFR (`cefrProgress.ts`): ball faqat o'quvchining o'z gapi baholanganda o'zgaradi va baholangan darajadan oshmaydi; aniqlik, tuzatish va yangi so'zlar faqat daraja ichida ta'sir qiladi. Roleplay ssenariy darajasini emas, AI qaytargan `estimated_cefr` ni oladi. Tayyor gapni o'qish (Aksent Rentgeni, drill), taklif qilingan javobni bosish va 4 xil so'zdan qisqa xabar darajaga ta'sir qilmaydi.
   * Tekshiruvlar: API `94/94`, TMA `9/9`, Go testlari, `stress:50` `50/50`; migratsiyalar va `PrismaTiloraStore` kvota hisobi Postgres (PGlite) da sinaldi.
+* **[Yakunlandi] 17-Bosqich (Roleplay Xotirasi, Shaxsiy Ma'lumot Himoyasi va Parol Cheklovi):**
+  * Roleplay: matnli, ovozli va Go shlyuz navbatlari AI ga oldingi gaplarni (oxirgi 12 qator) va ssenariy `personaPrompt` ini yuboradi. Imtihonchi barcha javoblarni baholaydi va keyingi savolni beradi. Web suhbatning oxirgi 30 qatorini saqlaydi (`lib/roleplay.ts`), 30 xabardan keyin saqlash to'xtamaydi.
+  * PII: o'quvchining o'z ismi (lotin/kirill), "My name is ..." bilan aytilgan ismlar, pasport, uy manzili, telefon va email AI ga `[NAME]` / `[REDACTED_*]` ko'rinishida ketadi, javobda asl qiymat serverning o'zida qaytariladi. TTS matnidan ism va kontaktlar olib tashlanadi. Saqlanadigan AI xotira profilida ism yo'q. Ishonchsiz relaylar faqat `allowUntrustedRelays` bilan, ya'ni o'quvchi xotirasi bo'lmagan so'rovlarda ishlatiladi.
+  * AI xotira tahlili eng yangi suhbatlarni oladi va roleplay'da faqat o'quvchining gaplarini hisoblaydi.
+  * Kirish: bitta manzildan bitta akkauntga 15 daqiqada 5, istalgan manzildan soatiga 30, bitta IP dan 15 daqiqada 100 urinish; ro'yxatdan o'tish bitta IP dan soatiga 60. Proksi ortida `TRUST_PROXY_HOPS` ni sozlash kerak. `scrypt` asinxron. Email va username alohida qidiriladi.
+  * Tekshiruvlar: API `134/134`, TMA `12/12`, Go testlari, `stress:50` `50/50`, brauzerda soxta AI server bilan to'liq roleplay sinovi.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

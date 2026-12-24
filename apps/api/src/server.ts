@@ -1,8 +1,9 @@
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import type { SessionMode } from '@prisma/client';
-import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { parseLoginIdentifier } from './auth/passwordAuth.js';
 import {
   verifyTelegramInitData,
   verifyTiloraToken,
@@ -52,13 +53,18 @@ import {
 } from './integrations/zeroBudgetRouter.js';
 import { audioProviderCooldown, llmProviderCooldown } from './integrations/providerCooldown.js';
 import { buildExamExaminerPrompt, buildRoleplayPrompt } from './prompts/tiloraPrompts.js';
-import { createAnonymousSessionUuid } from './security/piiFilter.js';
+import {
+  createAnonymousSessionUuid,
+  registerPiiIdentity,
+  runWithPiiVault,
+} from './security/piiFilter.js';
 import {
   appendLiveCoachTurnToThread,
   applyUserTurnProgression,
   buildAuthSessionResponse,
   serializePublicUser,
 } from './services/accountService.js';
+import { AttemptLimiter } from './services/attemptLimiter.js';
 import { buildB2BStudentsCsv, type StudentSpeakingRow } from './services/b2bTeachers.js';
 import {
   getTashkentDateKey,
@@ -66,12 +72,13 @@ import {
   type DailyQuotaState,
   type QuotaGuard,
 } from './services/quotaGuard.js';
-import type { TiloraStore, UserVocabWordRecord } from './store/tiloraStore.js';
+import type { TiloraStore, UserRecord, UserVocabWordRecord } from './store/tiloraStore.js';
 import { saveOptInTrainingSample } from './training/datasetCollector.js';
 
 export interface ServerDeps {
   store: TiloraStore;
   quotaGuard: QuotaGuard;
+  attemptLimiter?: AttemptLimiter;
   analyzeAccentFn?: typeof analyzeAccent;
   runDualVoiceCoachFn?: typeof runDualVoiceCoachTurn;
   synthesizeUzFn?: typeof synthesizeLocalizedCoachVoice;
@@ -92,6 +99,22 @@ const AuthTelegramBody = z.object({
   initData: z.string().min(10),
 });
 
+/** Earlier dialogue lines sent by the client; long lines are shortened instead of rejected. */
+const HistorySchema = z.array(
+  z.object({
+    role: z.enum(['user', 'ai']),
+    text: z.string().transform((text) => text.slice(0, 1000)),
+  }),
+);
+
+function parseHistoryField(raw: unknown): z.infer<typeof HistorySchema> {
+  try {
+    return HistorySchema.parse(JSON.parse(String(raw)));
+  } catch {
+    return [];
+  }
+}
+
 const ChatTurnBody = z.object({
   scenarioSlug: z.string().min(1),
   userUtterance: z.string().min(1).max(2000),
@@ -99,6 +122,7 @@ const ChatTurnBody = z.object({
   targetAccent: z.enum(['US', 'UK']).optional(),
   uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
   examPart: z.string().optional(),
+  history: HistorySchema.optional().default([]),
 });
 
 const TtsSpeakBody = z.object({
@@ -139,6 +163,14 @@ const RegisterBody = z.object({
   enablePro: z.boolean().optional(),
 });
 
+const LOGIN_LIMITS = {
+  accountFromOneIp: { max: 5, windowSec: 15 * 60 },
+  accountFromAnywhere: { max: 30, windowSec: 60 * 60 },
+  anyAccountFromOneIp: { max: 100, windowSec: 15 * 60 },
+};
+/** High enough for a whole class registering from one school network. */
+const REGISTER_LIMIT = { maxPerIp: 60, windowSec: 60 * 60 };
+
 const LoginBody = z.object({
   identifier: z.string().min(2).max(120),
   password: z.string().min(1).max(100),
@@ -176,6 +208,25 @@ const UpsertThreadBody = z.object({
     .default([]),
 });
 
+/** Whether a roleplay/exam answer can be shown; otherwise the next provider is asked. */
+function isUsableRoleplayJson(raw: string): boolean {
+  try {
+    const { reply } = parseJsonClean(raw) as { reply?: unknown };
+    return typeof reply === 'string' && reply.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Removes code fences and `<think>` blocks some models add, so clients can `JSON.parse` it. */
+function normalizeLlmJson(raw: string): string {
+  try {
+    return JSON.stringify(parseJsonClean(raw));
+  } catch {
+    return raw;
+  }
+}
+
 /** CEFR rating the AI gave a roleplay/exam message, if the message is enough to rate at all. */
 function readRoleplayCefr(llmJson: string, learnerText: string): CefrLevel | undefined {
   if (!isOwnLanguageSample(learnerText)) return undefined;
@@ -198,6 +249,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: env.APP_ENV !== 'development' ? true : false,
     bodyLimit: 6 * 1024 * 1024, // 6MB max RAM payload for compressed audio
+    trustProxy: (_address: string, hop: number) => hop < env.TRUST_PROXY_HOPS,
   });
 
   await app.register(cors, {
@@ -207,6 +259,34 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   await app.register(multipart, {
     limits: { fileSize: 5 * 1024 * 1024, files: 1 },
   });
+
+  // Everything a request sends to an AI provider shares one set of PII tokens
+  app.addHook('preHandler', (_req, _reply, done) => runWithPiiVault(done));
+
+  /** Loads the learner and tells the PII filter whose name must not leave the server. */
+  const loadUser = async (userId: string): Promise<UserRecord | null> => {
+    const user = await deps.store.getUserById(userId);
+    if (user) registerPiiIdentity(user);
+    return user;
+  };
+
+  const attempts = deps.attemptLimiter ?? new AttemptLimiter();
+
+  /** The caller's address, or `null` when it is only the address of a proxy we do not know about. */
+  const clientIp = (req: FastifyRequest): string | null => {
+    const forwarded = req.headers['x-forwarded-for'] ?? req.headers['cf-connecting-ip'];
+    return forwarded && !env.TRUST_PROXY_HOPS ? null : req.ip;
+  };
+
+  const tooManyAttempts = (reply: FastifyReply, retryAfterSec: number) =>
+    reply
+      .header('Retry-After', String(retryAfterSec))
+      .status(429)
+      .send({
+        error: 'TOO_MANY_ATTEMPTS',
+        message: `Urinishlar juda ko'p. ${Math.ceil(retryAfterSec / 60)} daqiqadan keyin qayta urinib ko'ring.`,
+        retryAfterSec,
+      });
 
   const analyzeFn = deps.analyzeAccentFn ?? analyzeAccent;
   const dualCoachFn = deps.runDualVoiceCoachFn ?? runDualVoiceCoachTurn;
@@ -336,7 +416,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     claims: TiloraTokenClaims,
     metric: 'ttsRequestsUsed' | 'vocabAiUsed' | 'memoryAnalysesUsed',
   ): Promise<DailyQuotaState> => {
-    const user = await deps.store.getUserById(claims.sub);
+    const user = await loadUser(claims.sub);
     return deps.quotaGuard.consume(claims.sub, user?.isPro ?? claims.isPro, metric);
   };
 
@@ -484,8 +564,14 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   // 2c) Account Registration & Login + Persistent Profile & CEFR Progress
-  app.post('/api/v1/auth/register', async (req) => {
+  app.post('/api/v1/auth/register', async (req, reply) => {
     const body = RegisterBody.parse(req.body ?? {});
+    const ip = clientIp(req);
+    if (ip) {
+      const { maxPerIp, windowSec } = REGISTER_LIMIT;
+      const res = await attempts.hit(`register:ip:${ip}`, maxPerIp, windowSec);
+      if (!res.allowed) return tooManyAttempts(reply, res.retryAfterSec);
+    }
     const user = await deps.store.createLocalAccount({
       username: body.username,
       email: body.email?.trim() ? body.email : null,
@@ -502,6 +588,23 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   app.post('/api/v1/auth/login', async (req, reply) => {
     const body = LoginBody.parse(req.body ?? {});
+    const ip = clientIp(req);
+    const login = parseLoginIdentifier(body.identifier);
+    const account = 'email' in login ? `email:${login.email}` : `user:${login.username}`;
+    const fromHereKey = `login:${account}:ip:${ip ?? 'unknown'}`;
+    const accountKey = `login:${account}`;
+
+    // Checked one by one: attempts blocked at one address must not use up the account-wide limit,
+    // or a single attacker could lock the owner out everywhere
+    for (const [key, limit] of [
+      [fromHereKey, LOGIN_LIMITS.accountFromOneIp],
+      [accountKey, LOGIN_LIMITS.accountFromAnywhere],
+      ...(ip ? ([[`login:ip:${ip}`, LOGIN_LIMITS.anyAccountFromOneIp]] as const) : []),
+    ] as const) {
+      const res = await attempts.hit(key, limit.max, limit.windowSec);
+      if (!res.allowed) return tooManyAttempts(reply, res.retryAfterSec);
+    }
+
     const user = await deps.store.authenticateLocalAccount(body.identifier, body.password);
     if (!user) {
       return reply.status(401).send({
@@ -509,12 +612,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         message: 'Foydalanuvchi nomi/email yoki parol noto‘g‘ri.',
       });
     }
+    await Promise.all([attempts.clear(fromHereKey), attempts.clear(accountKey)]);
     return buildAuthSessionResponse(deps.quotaGuard, user);
   });
 
   app.get('/api/v1/account/me', async (req, reply) => {
     const claims = await requireAuth(req);
-    const user = await deps.store.getUserById(claims.sub);
+    const user = await loadUser(claims.sub);
     if (!user) {
       return reply.status(401).send({
         error: 'ACCOUNT_NOT_FOUND',
@@ -659,7 +763,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   // 5) RAM-Only 60s Accent X-Ray Endpoint (Never writes audio to disk)
   app.post('/api/v1/accent/analyze', async (req) => {
     const claims = await requireAuth(req);
-    const user = await deps.store.getUserById(claims.sub);
+    const user = await loadUser(claims.sub);
     const isPro = user?.isPro ?? claims.isPro;
 
     let audioBuffer: Buffer | null = null;
@@ -770,7 +874,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   app.post('/api/v1/chat/turn', async (req) => {
     const claims = await requireAuth(req);
     const body = ChatTurnBody.parse(req.body);
-    const user = await deps.store.getUserById(claims.sub);
+    const user = await loadUser(claims.sub);
     const isPro = user?.isPro ?? claims.isPro;
 
     const scenario = await deps.store.getScenarioBySlug(body.scenarioSlug);
@@ -804,6 +908,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           examType: scenario.mode === 'IELTS' ? 'IELTS' : 'DTM_CEFR',
           part: body.examPart ?? 'Part 1',
           uiLang,
+          personaPrompt: scenario.personaPrompt,
+          history: body.history,
           transcript: body.userUtterance,
         })
       : buildRoleplayPrompt({
@@ -811,6 +917,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           cefrLevel: user?.cefrLevel ?? scenario.cefrTarget,
           scenarioTitle: scenario.titleJson.en ?? scenario.slug,
           scenarioTasks: scenario.missionTasks,
+          personaPrompt: scenario.personaPrompt,
+          history: body.history,
           userUtterance: body.userUtterance,
           learnerMemorySummary: memory?.personaSummary,
           targetVocabWords: targetVocab.map((w) => w.word),
@@ -831,6 +939,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           systemInstruction: promptPair.systemInstruction,
           jsonMode: true,
           sessionUuid,
+          allowUntrustedRelays: !memory,
+          validateOutput: isUsableRoleplayJson,
           preferTier: selectLlmBufferPolicy({ isPro, workload: isExam ? 'exam' : 'roleplay' }),
         }),
     );
@@ -857,7 +967,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       provider: llmRes.provider,
       routingTier: routingDecision.tier,
       latencyMs: llmRes.latencyMs,
-      responseRaw: llmRes.data,
+      responseRaw: normalizeLlmJson(llmRes.data),
       quota,
       userProgress,
       usedLearnedWords: usedWords.map((w) => ({
@@ -871,7 +981,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   // 6b) Voice Roleplay / Exam Turn Endpoint (RAM-Only Audio STT -> Prompt #1/#2)
   app.post('/api/v1/chat/voice-turn', async (req) => {
     const claims = await requireAuth(req);
-    const user = await deps.store.getUserById(claims.sub);
+    const user = await loadUser(claims.sub);
     const isPro = user?.isPro ?? claims.isPro;
 
     let audioBuffer: Buffer | null = null;
@@ -881,6 +991,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     let targetAccent: AccentTarget = user?.targetAccent ?? 'US';
     let uiLang: UiLang = user?.uiLang ?? claims.uiLang;
     let examPart = 'Part 1';
+    let history: z.infer<typeof HistorySchema> = [];
 
     if (req.isMultipart()) {
       for await (const part of req.parts()) {
@@ -902,6 +1013,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
             uiLang = part.value as UiLang;
           }
           if (part.fieldname === 'examPart') examPart = String(part.value);
+          if (part.fieldname === 'historyJson') history = parseHistoryField(part.value);
         }
       }
     }
@@ -948,6 +1060,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
               examType: scenario.mode === 'IELTS' ? 'IELTS' : 'DTM_CEFR',
               part: examPart,
               uiLang,
+              personaPrompt: scenario.personaPrompt,
+              history,
               transcript: stt.transcript,
             })
           : buildRoleplayPrompt({
@@ -955,6 +1069,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
               cefrLevel: user?.cefrLevel ?? scenario.cefrTarget,
               scenarioTitle: scenario.titleJson.en ?? scenario.slug,
               scenarioTasks: scenario.missionTasks,
+              personaPrompt: scenario.personaPrompt,
+              history,
               userUtterance: stt.transcript,
               learnerMemorySummary: personalization.memory?.personaSummary,
               targetVocabWords: personalization.targetVocab.map((w) => w.word),
@@ -964,6 +1080,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           systemInstruction: promptPair.systemInstruction,
           jsonMode: true,
           sessionUuid,
+          allowUntrustedRelays: !personalization.memory,
+          validateOutput: isUsableRoleplayJson,
           preferTier: selectLlmBufferPolicy({ isPro, workload: isExam ? 'exam' : 'roleplay' }),
         });
         return {
@@ -999,7 +1117,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       sttProvider,
       provider: llmRes.provider,
       latencyMs: llmRes.latencyMs,
-      responseRaw: llmRes.data,
+      responseRaw: normalizeLlmJson(llmRes.data),
       quota,
       userProgress,
       usedLearnedWords: usedWords.map((w) => ({
@@ -1013,7 +1131,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   // 6c) Variant B Real-Time Dual-Voice Coach Turn (English Input -> Uzbek Spoken Analysis + English Native Demo)
   app.post('/api/v1/coach/live-voice-turn', async (req) => {
     const claims = await requireAuth(req);
-    const user = await deps.store.getUserById(claims.sub);
+    const user = await loadUser(claims.sub);
     const isPro = user?.isPro ?? claims.isPro;
 
     let audioBuffer: Buffer | null = null;
@@ -1030,13 +1148,6 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     let optInDataset = false;
     let skipTts = false;
 
-    const HistoryItemSchema = z.array(
-      z.object({
-        role: z.enum(['user', 'ai']),
-        text: z.string().max(1000),
-      }),
-    );
-
     if (req.isMultipart()) {
       for await (const part of req.parts()) {
         if (part.type === 'file' && part.fieldname === 'audio') {
@@ -1050,13 +1161,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
             conversationContext = String(part.value).slice(0, 500);
           }
           if (part.fieldname === 'repairTarget') repairTarget = String(part.value).slice(0, 300);
-          if (part.fieldname === 'historyJson') {
-            try {
-              history = HistoryItemSchema.parse(JSON.parse(String(part.value))).slice(-6);
-            } catch {
-              history = [];
-            }
-          }
+          if (part.fieldname === 'historyJson') history = parseHistoryField(part.value).slice(-6);
           if (part.fieldname === 'activeSpeechSec') {
             activeSpeechSec = Math.max(0, Math.min(180, Number(part.value) || 0));
           }
@@ -1087,7 +1192,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           expectedText: z.string().optional().default(''),
           conversationContext: z.string().max(500).optional().default(''),
           repairTarget: z.string().max(300).optional().default(''),
-          history: HistoryItemSchema.optional().default([]),
+          history: HistorySchema.optional().default([]),
           activeSpeechSec: z.coerce.number().int().min(0).max(180).default(10),
           targetAccent: z.enum(['US', 'UK']).optional(),
           uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
@@ -1331,10 +1436,11 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         mimeType: z.string().default('audio/wav'),
         activeSpeechSec: z.coerce.number().int().min(1).max(180).default(10),
         targetAccent: z.enum(['US', 'UK']).default('US'),
+        history: HistorySchema.optional().default([]),
       })
       .parse(req.body);
 
-    const user = await deps.store.getUserById(body.userId);
+    const user = await loadUser(body.userId);
     if (!user) {
       return reply.status(404).send({ error: 'ACCOUNT_NOT_FOUND', message: 'Akkaunt topilmadi.' });
     }
@@ -1373,6 +1479,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       cefrLevel: scenario?.cefrTarget ?? 'B1',
       scenarioTitle: scenario?.titleJson.en ?? 'Everyday Conversation',
       scenarioTasks: scenario?.missionTasks ?? 'Keep the conversation flowing naturally.',
+      personaPrompt: scenario?.personaPrompt,
+      history: body.history,
       userUtterance: transcript,
     });
 
@@ -1380,6 +1488,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       systemInstruction: promptPair.systemInstruction,
       jsonMode: true,
       sessionUuid,
+      allowUntrustedRelays: true, // this prompt carries no learner memory
       preferTier: selectLlmBufferPolicy({ isPro: user.isPro, workload: 'live_voice' }),
     });
 
@@ -1513,7 +1622,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   // 12) Daily Personalized Vocabulary (~10 words/day) + 10 Context Sentences + Chat Loop
   app.get('/api/v1/vocab/daily', async (req) => {
     const claims = await requireAuth(req);
-    const user = await deps.store.getUserById(claims.sub);
+    const user = await loadUser(claims.sub);
     const query = z
       .object({
         topic: z.string().max(80).optional(),
@@ -1567,7 +1676,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   app.post('/api/v1/vocab/daily/generate', async (req, reply) => {
     const claims = await requireAuth(req);
-    const user = await deps.store.getUserById(claims.sub);
+    const user = await loadUser(claims.sub);
     if (!user) {
       return reply.status(404).send({ error: 'ACCOUNT_NOT_FOUND', message: 'Akkaunt topilmadi.' });
     }
@@ -1624,7 +1733,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     }
     await consumeForUser(claims, 'vocabAiUsed');
 
-    const user = await deps.store.getUserById(claims.sub);
+    const user = await loadUser(claims.sub);
     const memory = await deps.store.getLearnerMemoryProfile(claims.sub);
     const sentences = await generateTenSentencesForWord({
       word: word.word,

@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { isAzureF0Configured, synthesizeWithAzureF0 } from './azureF0.js';
+import { removePiiTokens, sanitizeTextForFreeAi } from '../security/piiFilter.js';
 import { audioProviderCooldown } from './providerCooldown.js';
 import { buildR2AudioObjectKey, getCachedAudioFromR2, putCachedAudioToR2 } from './r2Cache.js';
 import {
@@ -47,6 +48,13 @@ function writeRamTtsCache(
 export function clampTtsSpeed(rawSpeed?: number): number {
   if (typeof rawSpeed !== 'number' || !Number.isFinite(rawSpeed)) return 1.0;
   return Math.round(Math.max(0.6, Math.min(1.6, rawSpeed)) * 100) / 100;
+}
+
+/** Text as it may be sent to a speech provider and cached: names and contact details are left out. */
+export function prepareSpeechText(text: string): string {
+  const speech = removePiiTokens(sanitizeTextForFreeAi(text).sanitizedText);
+  if (/[\p{L}\p{N}]/u.test(speech)) return speech;
+  throw Object.assign(new Error("Bu matnda ovozga aylantiriladigan so'z yo'q."), { statusCode: 422 });
 }
 
 export interface TtsResult {
@@ -382,12 +390,13 @@ export async function synthesizeWithFallback(params: {
   preferSecondaryGemini?: boolean;
 }): Promise<TtsResult> {
   const targetAccent = params.targetAccent ?? 'US';
+  const text = prepareSpeechText(params.text);
   const safeSpeed = clampTtsSpeed(params.speed);
   const speedKey = safeSpeed.toFixed(2);
   const maxStepMs = params.timeoutMs ?? 20_000;
   const totalBudgetMs = params.totalBudgetMs ?? 30_000;
   const start = performance.now();
-  const ramKey = `${targetAccent}:${speedKey}:${params.text.trim()}`;
+  const ramKey = `${targetAccent}:${speedKey}:${text}`;
   const cachedRam = readRamTtsCache(ramKey);
   if (cachedRam) {
     return {
@@ -401,7 +410,7 @@ export async function synthesizeWithFallback(params: {
 
   const r2Key = params.cacheStatic
     ? buildR2AudioObjectKey({
-        text: params.text,
+        text,
         targetAccent,
         voice: speedKey === '1.00' ? undefined : `speed-${speedKey}`,
       })
@@ -429,7 +438,7 @@ export async function synthesizeWithFallback(params: {
     {
       name: 'kokoro-82m',
       appliesSpeed: true,
-      fn: (timeoutMs) => synthesizeWithKokoro(params.text, targetAccent, safeSpeed, timeoutMs),
+      fn: (timeoutMs) => synthesizeWithKokoro(text, targetAccent, safeSpeed, timeoutMs),
     },
     {
       name: 'azure-f0',
@@ -440,7 +449,7 @@ export async function synthesizeWithFallback(params: {
         }
         return {
           buffer: await synthesizeWithAzureF0({
-            text: params.text,
+            text,
             targetAccent,
             speed: safeSpeed,
             timeoutMs,
@@ -452,14 +461,14 @@ export async function synthesizeWithFallback(params: {
     {
       name: 'deepgram-aura',
       appliesSpeed: safeSpeed === 1.0,
-      fn: (timeoutMs) => synthesizeWithDeepgramAura(params.text, targetAccent, timeoutMs),
+      fn: (timeoutMs) => synthesizeWithDeepgramAura(text, targetAccent, timeoutMs),
     },
     {
       name: 'gemini-tts',
       appliesSpeed: true,
       fn: (timeoutMs) =>
         synthesizeWithGeminiTts(
-          params.text,
+          text,
           targetAccent,
           safeSpeed,
           timeoutMs,
@@ -469,7 +478,7 @@ export async function synthesizeWithFallback(params: {
     {
       name: 'baseten-tts',
       appliesSpeed: true,
-      fn: (timeoutMs) => synthesizeWithBasetenTts(params.text, targetAccent, safeSpeed, timeoutMs),
+      fn: (timeoutMs) => synthesizeWithBasetenTts(text, targetAccent, safeSpeed, timeoutMs),
     },
   ];
 

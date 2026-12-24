@@ -237,6 +237,7 @@ Return ONLY valid JSON:
       jsonMode: true,
       timeoutMs: 12_000,
       preferTier: 'free_only',
+      allowUntrustedRelays: !params.memoryProfile,
     });
     const parsed = parseJsonClean(res.data) as { words?: Array<Partial<GeneratedVocabCandidate>> };
     for (const item of parsed.words ?? []) {
@@ -422,6 +423,7 @@ Return ONLY valid JSON:
       jsonMode: true,
       timeoutMs: 12_000,
       preferTier: 'free_only',
+      allowUntrustedRelays: !params.memoryProfile,
     });
     const parsed = parseJsonClean(res.data) as {
       sentences?: Array<{ english?: string; localized?: string }>;

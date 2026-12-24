@@ -11,7 +11,11 @@ import {
   buildGeminiNativeAudioAccentPrompt,
   buildPhoneticCoachPrompt,
 } from '../prompts/tiloraPrompts.js';
-import { createAnonymousSessionUuid, sanitizeTextForFreeAi } from '../security/piiFilter.js';
+import {
+  createAnonymousSessionUuid,
+  restorePii,
+  sanitizeTextForFreeAi,
+} from '../security/piiFilter.js';
 import {
   assessPronunciationWithAzureF0,
   azureQuotaTracker,
@@ -184,7 +188,9 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
           { maxRetries: 0 },
         );
         if (interaction.output_text) {
-          parsed = AccentAnalysisSchema.parse(normalizeJsonOutput(interaction.output_text));
+          parsed = AccentAnalysisSchema.parse(
+            normalizeJsonOutput(restorePii(interaction.output_text, { insideJson: true })),
+          );
           accentProvider =
             model === env.GEMINI_FLASH_MODEL ? 'gemini-native-audio' : `gemini-native-audio:${model}`;
           break;
@@ -308,6 +314,7 @@ export async function analyzeAccent(params: {
         systemInstruction: coachPrompt.systemInstruction,
         jsonMode: true,
         sessionUuid,
+        allowUntrustedRelays: true,
       });
 
       const coachParsed = z

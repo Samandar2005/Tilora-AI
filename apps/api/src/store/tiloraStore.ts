@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Prisma, PrismaClient, SessionMode } from '@prisma/client';
-import { hashPassword, normalizeEmail, normalizeUsername, verifyPassword } from '../auth/passwordAuth.js';
+import {
+  hashPassword,
+  normalizeEmail,
+  normalizeUsername,
+  parseLoginIdentifier,
+  verifyPassword,
+} from '../auth/passwordAuth.js';
 import { cefrLevelToDefaultScore } from '../domain/cefrProgress.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { SCENARIO_SEEDS } from '../domain/scenarios.js';
@@ -513,7 +519,7 @@ export class PrismaTiloraStore implements TiloraStore {
         username,
         email,
         displayName: params.displayName.trim() || username,
-        passwordHash: hashPassword(params.password),
+        passwordHash: await hashPassword(params.password),
         avatarUrl: params.avatarUrl ?? null,
         uiLang: params.uiLang ?? 'uz_latn',
         targetAccent: params.targetAccent ?? 'US',
@@ -535,17 +541,11 @@ export class PrismaTiloraStore implements TiloraStore {
     identifier: string,
     password: string,
   ): Promise<UserRecord | null> {
-    const norm = identifier.trim().toLowerCase();
-    if (!norm || !password) return null;
+    if (!identifier.trim() || !password) return null;
 
-    const user = await this.prisma.user.findFirst({
-      where: {
-        OR: [{ username: normalizeUsername(norm) }, { email: normalizeEmail(norm) }],
-      },
-    });
-    if (!user || !verifyPassword(password, user.passwordHash)) {
-      return null;
-    }
+    const user = await this.prisma.user.findUnique({ where: parseLoginIdentifier(identifier) });
+    const passwordOk = await verifyPassword(password, user?.passwordHash);
+    if (!user || !passwordOk) return null;
 
     const isPro = await this.hasActiveSubscription(user.id);
     return this.mapUser(user, isPro);
@@ -572,7 +572,7 @@ export class PrismaTiloraStore implements TiloraStore {
         username,
         email,
         displayName: params.displayName,
-        passwordHash: hashPassword(params.password),
+        passwordHash: await hashPassword(params.password),
         uiLang: params.uiLang ?? 'uz_latn',
         cefrLevel,
         cefrScore,
@@ -1055,6 +1055,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       throw conflictError('Foydalanuvchi nomi kamida 3 ta belgidan iborat bo‘lishi kerak.');
     }
     const email = params.email ? normalizeEmail(params.email) : null;
+    const passwordHash = await hashPassword(params.password); // before the check: no await after it
 
     if (this.usersByUsername.has(username) || (email && this.usersByEmail.has(email))) {
       throw conflictError('Bu foydalanuvchi nomi yoki email allaqachon ro‘yxatdan o‘tgan.');
@@ -1084,7 +1085,7 @@ export class InMemoryTiloraStore implements TiloraStore {
     this.users.set(user.id, user);
     this.usersByUsername.set(username, user.id);
     if (email) this.usersByEmail.set(email, user.id);
-    this.passwordHashes.set(user.id, hashPassword(params.password));
+    this.passwordHashes.set(user.id, passwordHash);
     this.onMutated();
     return { ...user };
   }
@@ -1093,16 +1094,15 @@ export class InMemoryTiloraStore implements TiloraStore {
     identifier: string,
     password: string,
   ): Promise<UserRecord | null> {
-    const raw = identifier.trim().toLowerCase();
-    if (!raw || !password) return null;
+    if (!identifier.trim() || !password) return null;
 
+    const login = parseLoginIdentifier(identifier);
     const userId =
-      this.usersByUsername.get(normalizeUsername(raw)) ??
-      this.usersByEmail.get(normalizeEmail(raw));
-    if (!userId) return null;
-
-    const hash = this.passwordHashes.get(userId);
-    if (!verifyPassword(password, hash)) return null;
+      'email' in login
+        ? this.usersByEmail.get(login.email)
+        : this.usersByUsername.get(login.username);
+    const passwordOk = await verifyPassword(password, userId && this.passwordHashes.get(userId));
+    if (!userId || !passwordOk) return null;
 
     const user = this.users.get(userId);
     return user ? { ...user } : null;
@@ -1119,7 +1119,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       if (existing) {
         existing.isPro = true;
         if (!this.passwordHashes.has(existing.id)) {
-          this.passwordHashes.set(existing.id, hashPassword(params.password));
+          this.passwordHashes.set(existing.id, await hashPassword(params.password));
         }
         this.onMutated();
         return { ...existing };
@@ -1152,7 +1152,7 @@ export class InMemoryTiloraStore implements TiloraStore {
     this.users.set(user.id, user);
     this.usersByUsername.set(username, user.id);
     if (email) this.usersByEmail.set(email, user.id);
-    this.passwordHashes.set(user.id, hashPassword(params.password));
+    this.passwordHashes.set(user.id, await hashPassword(params.password));
     this.onMutated();
     return { ...user };
   }

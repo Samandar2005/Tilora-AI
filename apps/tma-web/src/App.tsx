@@ -155,18 +155,20 @@ export function App() {
   const activeNavItem = navItems.find((item) => item.key === tab) ?? navItems[0];
 
   const loadUserCatalogs = async (activeToken: string) => {
-    const [phoneticsData, scenariosData, vocabData, memoryData] = await Promise.all([
+    // These two may wait for AI generation, so the rest of the app must not wait for them
+    void fetchDailyVocab(activeToken).then(setVocabPayload, () => setVocabPayload(null));
+    void fetchLearnerMemory(activeToken).then(
+      (res) => setLearnerMemory(res.memory),
+      () => setLearnerMemory(null),
+    );
+    const [phoneticsData, scenariosData] = await Promise.all([
       fetchPhoneticsAndRules(activeToken),
       fetchScenarios(activeToken),
-      fetchDailyVocab(activeToken).catch(() => null),
-      fetchLearnerMemory(activeToken).catch(() => ({ memory: null })),
     ]);
     setRules(phoneticsData.rules);
     setSentences(phoneticsData.diagnosticSentences);
     setStats(phoneticsData.stats);
     setScenarios(scenariosData);
-    setVocabPayload(vocabData);
-    setLearnerMemory(memoryData.memory);
   };
 
   useEffect(() => {

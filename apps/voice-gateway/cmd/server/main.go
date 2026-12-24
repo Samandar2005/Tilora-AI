@@ -46,6 +46,30 @@ type ControlMessage struct {
 	ActiveSpeechSec int    `json:"activeSpeechSec"`
 }
 
+// DialogueLine is one earlier line of the conversation, as the API expects it.
+type DialogueLine struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+const maxHistoryLines = 12
+
+// rememberTurn adds a finished turn to the connection's history and keeps only the latest lines.
+func rememberTurn(history []DialogueLine, apiResponse []byte) []DialogueLine {
+	var turn struct {
+		Transcript string `json:"transcript"`
+		ReplyText  string `json:"replyText"`
+	}
+	if json.Unmarshal(apiResponse, &turn) != nil || turn.Transcript == "" || turn.ReplyText == "" {
+		return history
+	}
+	history = append(history, DialogueLine{"user", turn.Transcript}, DialogueLine{"ai", turn.ReplyText})
+	if extra := len(history) - maxHistoryLines; extra > 0 {
+		history = history[extra:]
+	}
+	return history
+}
+
 type GatewayConfig struct {
 	AppEnv                string
 	Port                  string
@@ -241,6 +265,7 @@ func main() {
 		scenarioSlug := "free-talk-daily"
 		targetAccent := "US"
 		mimeType := "audio/wav"
+		history := []DialogueLine{}
 
 		clearAudioBuf := func() {
 			raw := audioBuf.Bytes()
@@ -277,8 +302,9 @@ func main() {
 				switch ctrl.Type {
 				case "start":
 					clearAudioBuf()
-					if ctrl.ScenarioSlug != "" {
+					if ctrl.ScenarioSlug != "" && ctrl.ScenarioSlug != scenarioSlug {
 						scenarioSlug = ctrl.ScenarioSlug
+						history = []DialogueLine{}
 					}
 					if ctrl.TargetAccent == "US" || ctrl.TargetAccent == "UK" {
 						targetAccent = ctrl.TargetAccent
@@ -317,6 +343,7 @@ func main() {
 						"mimeType":        mimeType,
 						"activeSpeechSec": speechSec,
 						"targetAccent":    targetAccent,
+						"history":         history,
 					})
 					// Wipe RAM audio immediately before outbound AI call completes
 					clearAudioBuf()
@@ -351,6 +378,7 @@ func main() {
 						continue
 					}
 
+					history = rememberTurn(history, respBytes)
 					_ = conn.WriteMessage(websocket.TextMessage, respBytes)
 				}
 			}

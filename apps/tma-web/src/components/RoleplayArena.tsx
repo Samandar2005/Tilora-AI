@@ -9,6 +9,12 @@ import {
   sendRoleplayVoiceTurn,
   triggerHaptic,
 } from '../lib/apiClient.ts';
+import {
+  parseRoleplayAnswer,
+  toDialogueHistory,
+  toSavedRoleplay,
+  type RoleplayTurn,
+} from '../lib/roleplay.ts';
 import { playServerTtsOrBrowserFallback } from '../lib/speechFallback.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import type {
@@ -21,20 +27,6 @@ import type {
   UserProfile,
   UserProgressSnapshot,
 } from '../types.ts';
-
-interface ExamEvaluation {
-  estimated_score: string;
-  criteria?: { fluency?: number; lexical?: number; grammar?: number; pronunciation?: number };
-  strong_points?: string[];
-  top_3_upgrades?: Array<{ you_said: string; c1_upgrade: string; reason: string }>;
-}
-
-interface ChatTurnItem {
-  role: 'user' | 'ai';
-  text: string;
-  hints?: { easy?: string; medium?: string; native?: string };
-  examEval?: ExamEvaluation;
-}
 
 interface RoleplayArenaProps {
   token: string;
@@ -61,9 +53,8 @@ export function RoleplayArena(props: RoleplayArenaProps) {
   const t = TRANSLATIONS[props.uiLang];
   const [filter, setFilter] = useState<SessionMode | 'ALL'>('ALL');
   const [activeScenario, setActiveScenario] = useState<ScenarioItem | null>(null);
-  const [roleplayThreadId, setRoleplayThreadId] = useState<string | null>(null);
   const [savedRoleplays, setSavedRoleplays] = useState<ChatThreadSummary[]>([]);
-  const [turns, setTurns] = useState<ChatTurnItem[]>([]);
+  const [turns, setTurns] = useState<RoleplayTurn[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -71,6 +62,9 @@ export function RoleplayArena(props: RoleplayArenaProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const micRef = useRef<ActiveMicSession | null>(null);
+  const threadIdRef = useRef<string | null>(null);
+  /** Scenario on screen right now; answers that arrive after leaving it must not appear elsewhere. */
+  const openSlugRef = useRef<string | null>(null);
 
   useEffect(() => {
     void fetchChatThreads(props.token, 'roleplay')
@@ -78,39 +72,28 @@ export function RoleplayArena(props: RoleplayArenaProps) {
       .catch(() => undefined);
   }, [props.token, props.user.id]);
 
-  const persistRoleplayTurns = async (
+  const saveConversation = async (
     scenario: ScenarioItem,
-    nextTurns: ChatTurnItem[],
+    nextTurns: RoleplayTurn[],
     existingId: string | null,
-  ) => {
+  ): Promise<string | null> => {
     try {
       const saved = await saveChatThread(props.token, {
         id: existingId ?? undefined,
         kind: 'roleplay',
-        title: `${scenario.mode}: ${scenario.titleJson[props.uiLang] ?? scenario.slug}`,
+        title: `${scenario.mode}: ${scenario.titleJson[props.uiLang] ?? scenario.slug}`.slice(0, 120),
         contextPreset: scenario.slug,
         customContext: scenario.mode,
         targetAccent: props.targetAccent,
         latestCefr: props.user.cefrLevel,
-        turnsJson: nextTurns.map((item, idx) => ({
-          id: `rp_${idx}`,
-          heardText: item.text,
-          intendedEnglish: item.text,
-          betterVariant: '',
-          upgradeReasonUz: '',
-          aiReply: item.role === 'ai' ? item.text : '',
-          turnStatus: 'continue_chat',
-          retryTarget: '',
-          intelligibilityPct: 80,
-          cefr: props.user.cefrLevel,
-        })),
-        historyJson: nextTurns.map((item) => ({ role: item.role, text: item.text })),
+        ...toSavedRoleplay(nextTurns, props.user.cefrLevel),
       });
-      setRoleplayThreadId(saved.id);
-      const list = await fetchChatThreads(props.token, 'roleplay');
-      setSavedRoleplays(list);
+      void fetchChatThreads(props.token, 'roleplay')
+        .then((list) => setSavedRoleplays(list))
+        .catch(() => undefined);
+      return saved.id;
     } catch {
-      // Ignore save failure silently
+      return existingId; // The chat goes on; the next turn saves the whole conversation again
     }
   };
 
@@ -124,19 +107,23 @@ export function RoleplayArena(props: RoleplayArenaProps) {
       return;
     }
     setActiveScenario(scenario);
+    openSlugRef.current = scenario.slug;
+    threadIdRef.current = null;
+    setTurns([]);
     setErrorMsg(null);
     const prev = savedRoleplays.find((item) => item.contextPreset === scenario.slug);
     if (prev) {
       try {
         const detail = await fetchChatThreadDetail(props.token, prev.id);
-        setRoleplayThreadId(detail.id);
+        if (openSlugRef.current !== scenario.slug) return;
+        threadIdRef.current = detail.id;
         setTurns(detail.historyJson.map((h) => ({ role: h.role, text: h.text })));
         return;
       } catch {
+        if (openSlugRef.current !== scenario.slug) return;
         // Start clean below
       }
     }
-    setRoleplayThreadId(null);
     setTurns([
       {
         role: 'ai',
@@ -145,41 +132,14 @@ export function RoleplayArena(props: RoleplayArenaProps) {
     ]);
   };
 
-  const appendAiPayload = (raw: string) => {
-    let reply = raw;
-    let hints: ChatTurnItem['hints'];
-    let examEval: ExamEvaluation | undefined;
-    try {
-      const parsed = JSON.parse(raw) as {
-        reply?: string;
-        hints?: ChatTurnItem['hints'];
-        estimated_score?: string;
-        criteria?: ExamEvaluation['criteria'];
-        strong_points?: string[];
-        top_3_upgrades?: ExamEvaluation['top_3_upgrades'];
-      };
-      if (parsed.reply) {
-        reply = parsed.reply;
-        hints = parsed.hints;
-      } else if (parsed.estimated_score) {
-        reply = parsed.estimated_score;
-        examEval = {
-          estimated_score: parsed.estimated_score,
-          criteria: parsed.criteria,
-          strong_points: parsed.strong_points,
-          top_3_upgrades: parsed.top_3_upgrades,
-        };
-      }
-    } catch {
-      // Plain text reply
-    }
-    setTurns((prev) => {
-      const next = [...prev, { role: 'ai' as const, text: reply, hints, examEval }];
-      if (activeScenario) {
-        void persistRoleplayTurns(activeScenario, next, roleplayThreadId);
-      }
-      return next;
-    });
+  /** Shows and saves a finished exchange. Waits for the save so the next turn reuses its thread. */
+  const finishTurn = async (scenario: ScenarioItem, soFar: RoleplayTurn[], rawAnswer: string) => {
+    const isOpen = () => openSlugRef.current === scenario.slug;
+    const next = [...soFar, parseRoleplayAnswer(rawAnswer)];
+    if (!isOpen()) return;
+    setTurns(next);
+    const savedId = await saveConversation(scenario, next, threadIdRef.current);
+    if (isOpen()) threadIdRef.current = savedId;
   };
 
   const handleApiError = (err: unknown) => {
@@ -196,15 +156,17 @@ export function RoleplayArena(props: RoleplayArenaProps) {
   const handleSend = async () => {
     if (!activeScenario || !draft.trim() || sending) return;
     const text = draft.trim();
+    const soFar: RoleplayTurn[] = [...turns, { role: 'user', text }];
     setDraft('');
     setSending(true);
     setErrorMsg(null);
-    setTurns((prev) => [...prev, { role: 'user', text }]);
+    setTurns(soFar);
 
     try {
       const res = await sendRoleplayTurn({
         token: props.token,
         scenarioSlug: activeScenario.slug,
+        history: toDialogueHistory(turns),
         userUtterance: text,
         activeSpeechSec: 15,
         targetAccent: props.targetAccent,
@@ -212,7 +174,7 @@ export function RoleplayArena(props: RoleplayArenaProps) {
       });
       props.onQuotaUpdated(res.quota);
       if (res.userProgress) props.onProgressUpdated?.(res.userProgress);
-      appendAiPayload(res.responseRaw);
+      await finishTurn(activeScenario, soFar, res.responseRaw);
     } catch (err) {
       handleApiError(err);
     } finally {
@@ -245,19 +207,20 @@ export function RoleplayArena(props: RoleplayArenaProps) {
       const res = await sendRoleplayVoiceTurn({
         token: props.token,
         scenarioSlug: activeScenario.slug,
+        history: toDialogueHistory(turns),
         audioBlob: blob,
         activeSpeechSec: durationSec,
         targetAccent: props.targetAccent,
         uiLang: props.uiLang,
       });
-      setTurns((prev) => [
-        ...prev,
-        { role: 'user', text: res.transcript || '(Ovozli javob)' },
-      ]);
       props.onQuotaUpdated(res.quota);
       if (res.userProgress) props.onProgressUpdated?.(res.userProgress);
-      appendAiPayload(res.responseRaw);
       triggerHaptic('success');
+      await finishTurn(
+        activeScenario,
+        [...turns, { role: 'user', text: res.transcript }],
+        res.responseRaw,
+      );
     } catch (err) {
       triggerHaptic('warning');
       handleApiError(err);
@@ -285,7 +248,10 @@ export function RoleplayArena(props: RoleplayArenaProps) {
               <button
                 type="button"
                 className="btn-ghost btn-sm"
-                onClick={() => setActiveScenario(null)}
+                onClick={() => {
+                  openSlugRef.current = null;
+                  setActiveScenario(null);
+                }}
               >
                 ← {t.backToList}
               </button>
@@ -340,6 +306,7 @@ export function RoleplayArena(props: RoleplayArenaProps) {
               <p>{turn.text}</p>
               {turn.examEval && (
                 <div className="exam-eval-box">
+                  <strong>{turn.examEval.estimated_score}</strong>
                   {turn.examEval.criteria && (
                     <div className="criteria-row">
                       <span>Fluency: {turn.examEval.criteria.fluency ?? '-'}</span>

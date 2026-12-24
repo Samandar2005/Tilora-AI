@@ -304,6 +304,7 @@ export async function analyzeAccentAudio(params: {
 export async function sendRoleplayTurn(params: {
   token: string;
   scenarioSlug: string;
+  history: Array<{ role: 'user' | 'ai'; text: string }>;
   userUtterance: string;
   activeSpeechSec: number;
   targetAccent: AccentTarget;
@@ -315,6 +316,7 @@ export async function sendRoleplayTurn(params: {
       method: 'POST',
       body: JSON.stringify({
         scenarioSlug: params.scenarioSlug,
+        history: params.history,
         userUtterance: params.userUtterance,
         activeSpeechSec: params.activeSpeechSec,
         targetAccent: params.targetAccent,
@@ -328,6 +330,7 @@ export async function sendRoleplayTurn(params: {
 export async function sendRoleplayVoiceTurn(params: {
   token: string;
   scenarioSlug: string;
+  history: Array<{ role: 'user' | 'ai'; text: string }>;
   audioBlob: Blob;
   activeSpeechSec: number;
   targetAccent: AccentTarget;
@@ -336,6 +339,7 @@ export async function sendRoleplayVoiceTurn(params: {
   const form = new FormData();
   form.append('audio', params.audioBlob, 'roleplay.wav');
   form.append('scenarioSlug', params.scenarioSlug);
+  form.append('historyJson', JSON.stringify(params.history));
   form.append('activeSpeechSec', String(params.activeSpeechSec));
   form.append('targetAccent', params.targetAccent);
   form.append('uiLang', params.uiLang);
