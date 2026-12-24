@@ -1,22 +1,17 @@
-import { type ReactNode, useEffect, useState } from 'react';
-import { AccentXRay } from './components/AccentXRay.tsx';
-import { AccountModal } from './components/AccountModal.tsx';
+import { useCallback, useEffect, useState } from 'react';
+import { AccountSheet, type Preferences } from './components/AccountSheet.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
 import { BrandMark } from './components/BrandMark.tsx';
-import { LiveVoiceCoach } from './components/LiveVoiceCoach.tsx';
-import {
-  ArenaChatIcon,
-  BookSparkIcon,
-  MicWaveIcon,
-  RulesGridIcon,
-  ScanPulseIcon,
-} from './components/NavIcons.tsx';
-import { PhoneticsLibrary } from './components/PhoneticsLibrary.tsx';
-import { ProWaitlistModal } from './components/ProWaitlistModal.tsx';
-import { RoleplayArena } from './components/RoleplayArena.tsx';
-import { ViralStoryCard } from './components/ViralStoryCard.tsx';
-import { VocabularyLab } from './components/VocabularyLab.tsx';
-import { LANG_LABELS, TRANSLATIONS } from './i18n/translations.ts';
+import { Icon, type IconName } from './components/Icon.tsx';
+import { ProSheet } from './components/ProSheet.tsx';
+import { ScenesView } from './components/ScenesView.tsx';
+import { SoundsView } from './components/SoundsView.tsx';
+import { StorySheet } from './components/StorySheet.tsx';
+import { TalkView } from './components/TalkView.tsx';
+import { TodayView } from './components/TodayView.tsx';
+import { Avatar } from './components/ui.tsx';
+import { WordsView } from './components/WordsView.tsx';
+import { TRANSLATIONS } from './i18n/translations.ts';
 import {
   authenticateDevAccount,
   authenticateSession,
@@ -24,8 +19,11 @@ import {
   fetchLearnerMemory,
   fetchPhoneticsAndRules,
   fetchScenarios,
+  getTelegramWebApp,
+  saveAuthToken,
+  updateAccountProfile,
 } from './lib/apiClient.ts';
-import { getInitials } from './lib/profileHelpers.ts';
+import { readStored, writeStored } from './lib/storage.ts';
 import type {
   AccentAnalysisResult,
   AccentTarget,
@@ -41,691 +39,413 @@ import type {
   UserProgressSnapshot,
 } from './types.ts';
 
-type TabKey = 'live' | 'vocab' | 'xray' | 'phonetics' | 'roleplay';
-type ThemeMode = 'light' | 'dark';
+type Tab = 'today' | 'talk' | 'words' | 'sound' | 'scenes';
+type Theme = 'light' | 'dark';
+type AuthMode = 'telegram' | 'dev_preview' | 'local';
 
 const THEME_STORAGE_KEY = 'tilora_theme_v1';
+const THEME_BACKGROUND: Record<Theme, string> = { light: '#F3F4FA', dark: '#0B0E22' };
+const HTML_LANG: Record<UiLang, string> = {
+  uz_latn: 'uz-Latn',
+  uz_cyrl: 'uz-Cyrl',
+  ru: 'ru',
+  en: 'en',
+};
 
-function resolveInitialTheme(): ThemeMode {
-  if (typeof window === 'undefined') return 'light';
-  try {
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'dark' || saved === 'light') return saved;
-  } catch {
-    // Ignore storage access errors
-  }
-  const tgScheme = window.Telegram?.WebApp?.colorScheme;
-  if (tgScheme === 'dark' || tgScheme === 'light') return tgScheme;
-  if (window.matchMedia?.('(prefers-color-scheme: dark)')?.matches) {
-    return 'dark';
-  }
-  return 'light';
+function resolveInitialTheme(): Theme {
+  const saved = readStored(THEME_STORAGE_KEY);
+  if (saved === 'dark' || saved === 'light') return saved;
+  const telegram = getTelegramWebApp();
+  if (telegram?.initData && telegram.colorScheme) return telegram.colorScheme;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
 export function App() {
-  const [theme, setTheme] = useState<ThemeMode>(resolveInitialTheme);
+  const [theme, setTheme] = useState<Theme>(resolveInitialTheme);
   const [uiLang, setUiLang] = useState<UiLang>('uz_latn');
   const [targetAccent, setTargetAccent] = useState<AccentTarget>('US');
-  const [tab, setTab] = useState<TabKey>('live');
+  const [tab, setTab] = useState<Tab>('today');
+
+  const [booting, setBooting] = useState(true);
+  const [bootError, setBootError] = useState(false);
   const [token, setToken] = useState<string | null>(null);
-  const [authMode, setAuthMode] = useState<'telegram' | 'dev_preview' | 'local'>('dev_preview');
-  const [switchingTier, setSwitchingTier] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthMode>('local');
   const [user, setUser] = useState<UserProfile | null>(null);
   const [quota, setQuota] = useState<DailyQuota | null>(null);
+
   const [rules, setRules] = useState<PhoneticRule[]>([]);
   const [stats, setStats] = useState<PhonemeStat[]>([]);
   const [sentences, setSentences] = useState<DiagnosticSentence[]>([]);
   const [scenarios, setScenarios] = useState<ScenarioItem[]>([]);
-  const [vocabPayload, setVocabPayload] = useState<DailyVocabPayload | null>(null);
-  const [learnerMemory, setLearnerMemory] = useState<LearnerMemoryProfile | null>(null);
+  const [vocab, setVocab] = useState<DailyVocabPayload | null>(null);
+  const [memory, setMemory] = useState<LearnerMemoryProfile | null>(null);
+
   const [practicePrompt, setPracticePrompt] = useState<{ sentence: string; word: string } | null>(
     null,
   );
-  const [loading, setLoading] = useState(true);
-  const [bootError, setBootError] = useState<string | null>(null);
+  const [startReview, setStartReview] = useState(false);
+  const [focusRuleId, setFocusRuleId] = useState<number | null>(null);
   const [storyResult, setStoryResult] = useState<AccentAnalysisResult | null>(null);
-  const [showWaitlist, setShowWaitlist] = useState(false);
-  const [showAccount, setShowAccount] = useState(false);
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#0B1220' : '#1B365D');
-    }
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // Ignore storage access errors
-    }
-  }, [theme]);
-
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  };
+  const [sheet, setSheet] = useState<'account' | 'pro' | null>(null);
 
   const t = TRANSLATIONS[uiLang];
 
-  const navItems: Array<{
-    key: TabKey;
-    label: string;
-    title: string;
-    subtitle: string;
-    icon: ReactNode;
-  }> = [
-    {
-      key: 'live',
-      label: t.navLiveCoach,
-      title: t.liveTitle,
-      subtitle: t.liveSubtitle,
-      icon: <MicWaveIcon size={18} />,
-    },
-    {
-      key: 'vocab',
-      label: t.navVocab,
-      title: t.vocabTitle,
-      subtitle: t.vocabSubtitle,
-      icon: <BookSparkIcon size={18} />,
-    },
-    {
-      key: 'xray',
-      label: t.navXray,
-      title: t.xrayTitle,
-      subtitle: t.xraySubtitle,
-      icon: <ScanPulseIcon size={18} />,
-    },
-    {
-      key: 'phonetics',
-      label: t.navPhonetics,
-      title: t.phoneticsTitle,
-      subtitle: t.phoneticsSubtitle,
-      icon: <RulesGridIcon size={18} />,
-    },
-    {
-      key: 'roleplay',
-      label: t.navRoleplay,
-      title: t.roleplayTitle,
-      subtitle: t.roleplaySubtitle,
-      icon: <ArenaChatIcon size={18} />,
-    },
-  ];
-
-  const activeNavItem = navItems.find((item) => item.key === tab) ?? navItems[0];
-
-  const loadUserCatalogs = async (activeToken: string) => {
-    // These two may wait for AI generation, so the rest of the app must not wait for them
-    void fetchDailyVocab(activeToken).then(setVocabPayload, () => setVocabPayload(null));
-    void fetchLearnerMemory(activeToken).then(
-      (res) => setLearnerMemory(res.memory),
-      () => setLearnerMemory(null),
-    );
-    const [phoneticsData, scenariosData] = await Promise.all([
-      fetchPhoneticsAndRules(activeToken),
-      fetchScenarios(activeToken),
-    ]);
-    setRules(phoneticsData.rules);
-    setSentences(phoneticsData.diagnosticSentences);
-    setStats(phoneticsData.stats);
-    setScenarios(scenariosData);
-  };
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', THEME_BACKGROUND[theme]);
+    getTelegramWebApp()?.setHeaderColor?.(THEME_BACKGROUND[theme]);
+  }, [theme]);
 
   useEffect(() => {
-    let active = true;
+    document.documentElement.lang = HTML_LANG[uiLang];
+  }, [uiLang]);
 
-    async function init() {
-      try {
-        const auth = await authenticateSession('uz_latn');
-        if (!active || !auth) return; // No session yet: AuthGate is rendered below
-
-        setToken(auth.token);
-        setAuthMode(auth.mode);
-        setUser(auth.user);
-        setQuota(auth.quota);
-        setUiLang(auth.user.uiLang);
-        setTargetAccent(auth.user.targetAccent);
-
-        const [phoneticsData, scenariosData, vocabData, memoryData] = await Promise.all([
-          fetchPhoneticsAndRules(auth.token),
-          fetchScenarios(auth.token),
-          fetchDailyVocab(auth.token).catch(() => null),
-          fetchLearnerMemory(auth.token).catch(() => ({ memory: null })),
-        ]);
-        if (!active) return;
-
-        setRules(phoneticsData.rules);
-        setSentences(phoneticsData.diagnosticSentences);
-        setStats(phoneticsData.stats);
-        setScenarios(scenariosData);
-        setVocabPayload(vocabData);
-        setLearnerMemory(memoryData.memory);
-      } catch (err) {
-        if (active) {
-          setBootError(err instanceof Error ? err.message : 'Serverga ulanib bo‘lmadi');
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-
-    void init();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleToggleDevPro = async () => {
-    if (authMode === 'telegram' || switchingTier) return;
-    setSwitchingTier(true);
-    try {
-      const nextPro = !(user?.isPro ?? false);
-      const auth = await authenticateDevAccount(uiLang, nextPro);
-      setToken(auth.token);
-      setAuthMode(auth.mode);
-      setUser(auth.user);
-      setQuota(auth.quota);
-      await loadUserCatalogs(auth.token);
-    } finally {
-      setSwitchingTier(false);
-    }
+  const changeTheme = (next: Theme) => {
+    setTheme(next);
+    writeStored(THEME_STORAGE_KEY, next);
   };
 
-  const handleProgressUpdated = (p: UserProgressSnapshot) => {
-    setUser((prev) =>
-      prev
-        ? {
-            ...prev,
-            cefrLevel: p.currentCefr,
-            cefrScore: p.cefrScore,
-            totalXp: p.totalXp,
-            sessionsCount: p.sessionsCount,
-            avgIntelligibility: p.avgIntelligibility,
-            currentStreak: typeof p.currentStreak === 'number' ? p.currentStreak : prev.currentStreak,
-            lastActiveDate:
-              p.lastActiveDate !== undefined ? p.lastActiveDate : prev.lastActiveDate,
-            practicedToday:
-              p.practicedToday !== undefined ? p.practicedToday : prev.practicedToday,
-            progress: p,
-          }
-        : prev,
+  const refreshVocab = (activeToken: string) =>
+    void fetchDailyVocab(activeToken).then(setVocab, () => undefined);
+  const refreshMemory = (activeToken: string) =>
+    void fetchLearnerMemory(activeToken).then(
+      (res) => setMemory(res.memory),
+      () => undefined,
     );
-    if (token) {
-      void fetchPhoneticsAndRules(token)
-        .then((d) => setStats(d.stats))
-        .catch(() => undefined);
-      void fetchLearnerMemory(token)
-        .then((res) => setLearnerMemory(res.memory))
-        .catch(() => undefined);
+
+  const enter = useCallback(
+    async (session: { token: string; user: UserProfile; quota: DailyQuota; mode: AuthMode }) => {
+      setToken(session.token);
+      setAuthMode(session.mode);
+      setUser(session.user);
+      setQuota(session.quota);
+      setUiLang(session.user.uiLang);
+      setTargetAccent(session.user.targetAccent);
+      setVocab(null);
+      setMemory(null);
+      // These two may wait for AI generation, so nothing else waits for them
+      refreshVocab(session.token);
+      refreshMemory(session.token);
+      const [phonetics, scenes] = await Promise.all([
+        fetchPhoneticsAndRules(session.token),
+        fetchScenarios(session.token),
+      ]);
+      setRules(phonetics.rules);
+      setSentences(phonetics.diagnosticSentences);
+      setStats(phonetics.stats);
+      setScenarios(scenes);
+    },
+    [],
+  );
+
+  const boot = useCallback(async () => {
+    setBooting(true);
+    setBootError(false);
+    try {
+      const session = await authenticateSession('uz_latn');
+      if (session) await enter(session); // Without a session AuthGate is rendered below
+    } catch {
+      setBootError(true);
+    } finally {
+      setBooting(false);
     }
+  }, [enter]);
+
+  useEffect(() => {
+    getTelegramWebApp()?.disableVerticalSwipes?.(); // scrolling a chat must not close the app
+    void boot();
+  }, [boot]);
+
+  const go = (next: Tab) => {
+    if (next !== 'sound') setFocusRuleId(null);
+    setTab(next);
+    window.scrollTo({ top: 0 });
   };
 
-  const refreshVocabAndMemory = () => {
+  const applyProgress = (progress: UserProgressSnapshot) => {
+    setUser(
+      (prev) =>
+        prev && {
+          ...prev,
+          cefrLevel: progress.currentCefr,
+          cefrScore: progress.cefrScore,
+          totalXp: progress.totalXp,
+          sessionsCount: progress.sessionsCount,
+          avgIntelligibility: progress.avgIntelligibility,
+          currentStreak: progress.currentStreak ?? prev.currentStreak,
+          lastActiveDate: progress.lastActiveDate ?? prev.lastActiveDate,
+          practicedToday: progress.practicedToday ?? prev.practicedToday,
+          progress,
+        },
+    );
     if (!token) return;
-    void fetchDailyVocab(token)
-      .then((d) => setVocabPayload(d))
-      .catch(() => undefined);
-    void fetchLearnerMemory(token)
-      .then((res) => setLearnerMemory(res.memory))
-      .catch(() => undefined);
+    void fetchPhoneticsAndRules(token).then(
+      (res) => setStats(res.stats),
+      () => undefined,
+    );
+    refreshMemory(token);
   };
 
-  const handleAuthenticated = async (payload: {
-    token: string;
-    user: UserProfile;
-    quota: DailyQuota;
-    mode: 'telegram' | 'dev_preview' | 'local';
-  }) => {
-    setToken(payload.token);
-    setUser(payload.user);
-    setQuota(payload.quota);
-    setAuthMode(payload.mode);
-    setUiLang(payload.user.uiLang);
-    setTargetAccent(payload.user.targetAccent);
-    await loadUserCatalogs(payload.token);
+  /** Applies a choice at once and saves it in the background, so it follows the learner around. */
+  const savePreferences = (next: Preferences) => {
+    if (next.uiLang) setUiLang(next.uiLang);
+    if (next.targetAccent) setTargetAccent(next.targetAccent);
+    setUser((prev) => prev && { ...prev, ...next });
+    if (token) void updateAccountProfile(token, next).catch(() => undefined);
   };
 
-  if (loading) {
+  const logout = () => {
+    saveAuthToken(null);
+    setSheet(null);
+    setTab('today');
+    setToken(null);
+    setUser(null);
+    setQuota(null);
+    setVocab(null);
+    setMemory(null);
+  };
+
+  const toggleDevTier = async () => {
+    const session = await authenticateDevAccount(uiLang, !(user?.isPro ?? false));
+    await enter(session);
+  };
+
+  if (booting) {
     return (
-      <main className="app-shell boot-center">
-        <BrandMark size={56} />
-        <p className="boot-title">Tilora AI</p>
-        <p className="boot-sub">{t.slogan}</p>
+      <main className="boot" role="status" aria-label={t.loading}>
+        <BrandMark size={64} />
+        <p className="muted">{t.slogan}</p>
       </main>
     );
   }
 
   if (bootError) {
     return (
-      <main className="app-shell boot-center">
-        <BrandMark size={48} />
-        <p className="error-banner">{bootError}</p>
+      <main className="boot">
+        <BrandMark size={56} />
+        <p role="alert">{t.connectionError}</p>
+        <button type="button" className="btn primary" onClick={() => void boot()}>
+          <Icon name="refresh" />
+          {t.retry}
+        </button>
       </main>
     );
   }
 
-  if (!token) {
+  if (!token || !user) {
     return (
       <AuthGate
         uiLang={uiLang}
         onChangeUiLang={setUiLang}
-        onAuthenticated={(session) => {
-          handleAuthenticated({ ...session, mode: 'local' }).catch((err: unknown) => {
-            setBootError(err instanceof Error ? err.message : 'Serverga ulanib bo‘lmadi');
-          });
-        }}
+        onAuthenticated={(session) =>
+          void enter({ ...session, mode: 'local' }).catch(() => setBootError(true))
+        }
       />
     );
   }
 
-  return (
-    <div className="app-shell">
-      <aside className="desktop-sidebar" aria-label="Workspace sidebar">
-        <div className="sidebar-brand">
-          <BrandMark size={38} />
-          <div className="sidebar-brand-text">
-            <span className="brand-name">Tilora AI</span>
-            <span className="brand-slogan">{t.slogan}</span>
-          </div>
-        </div>
+  const nav: Array<{ tab: Tab; label: string; icon: IconName }> = [
+    { tab: 'today', label: t.navToday, icon: 'today' },
+    { tab: 'talk', label: t.navTalk, icon: 'talk' },
+    { tab: 'words', label: t.navWords, icon: 'words' },
+    { tab: 'sound', label: t.navSound, icon: 'sound' },
+    { tab: 'scenes', label: t.navScenes, icon: 'scenes' },
+  ];
+  const openWaitlist = () => setSheet('pro');
+  const accountButton = (
+    <button
+      type="button"
+      className="head-account"
+      aria-label={t.accountTitle}
+      onClick={() => setSheet('account')}
+    >
+      <Avatar name={user.displayName} url={user.avatarUrl} />
+    </button>
+  );
 
-        <nav className="sidebar-nav" aria-label="Primary workspace navigation">
-          {navItems.map((item) => (
+  return (
+    <div className="shell">
+      <aside className="rail">
+        <div className="rail-brand">
+          <BrandMark size={34} />
+          Tilora
+        </div>
+        <nav aria-label="Tilora">
+          {nav.map((item) => (
             <button
-              key={item.key}
+              key={item.tab}
               type="button"
-              className={tab === item.key ? 'sidebar-nav-btn active' : 'sidebar-nav-btn'}
-              onClick={() => setTab(item.key)}
+              aria-current={tab === item.tab ? 'page' : undefined}
+              onClick={() => go(item.tab)}
             >
-              <span className="nav-icon-wrap">{item.icon}</span>
-              <span className="nav-text-wrap">{item.label}</span>
+              <Icon name={item.icon} size={22} />
+              {item.label}
             </button>
           ))}
         </nav>
-
-        <div className="sidebar-footer">
-          {user && (
-            <button
-              type="button"
-              className="sidebar-learner-card"
-              onClick={() => setShowAccount(true)}
-            >
-              <div className="sidebar-learner-top">
-                {user.avatarUrl ? (
-                  <img src={user.avatarUrl} alt={user.displayName} className="avatar-img-sm" />
-                ) : (
-                  <span className="avatar-fallback-sm">{getInitials(user.displayName)}</span>
-                )}
-                <div className="sidebar-learner-meta">
-                  <strong>{user.displayName}</strong>
-                  <span>{user.learningGoal}</span>
-                </div>
-                <span className="profile-pill-cefr">{user.cefrLevel}</span>
-              </div>
-              <div className="sidebar-cefr-bar">
-                <div
-                  className="sidebar-cefr-fill"
-                  style={{
-                    width: `${Math.max(8, user.progress?.progressWithinLevelPct ?? 20)}%`,
-                  }}
-                />
-              </div>
-              <div className="sidebar-learner-metrics">
-                <span
-                  className={
-                    user.currentStreak > 0 ? 'sidebar-streak-badge is-hot' : 'sidebar-streak-badge'
-                  }
-                  title={t.accountStreakLabel}
-                >
-                  🔥 {t.streakDays(user.currentStreak)}
-                </span>
-                <span className="sidebar-xp-badge">⚡ {user.totalXp} XP</span>
-              </div>
-            </button>
-          )}
-
-          {quota && (
-            <div className="sidebar-quota-box">
-              <div className="sidebar-quota-row">
-                <span>{t.quotaTestsLeft}</span>
-                <strong>{quota.isPro ? '∞' : quota.accentTestsRemaining}</strong>
-              </div>
-              <div className="sidebar-quota-row">
-                <span>{t.quotaVoiceLeft}</span>
-                <strong>{quota.isPro ? '∞' : `${quota.voiceSecRemaining}s`}</strong>
-              </div>
-            </div>
-          )}
-
-          <div className="sidebar-lang-grid" role="group" aria-label="Language">
-            {(Object.keys(LANG_LABELS) as UiLang[]).map((code) => (
-              <button
-                key={code}
-                type="button"
-                className={uiLang === code ? 'lang-btn active' : 'lang-btn'}
-                onClick={() => setUiLang(code)}
-              >
-                {LANG_LABELS[code]}
+        <div className="rail-foot">
+          {quota && !quota.isPro && (
+            <>
+              <p className="num">{t.voiceLeft(quota.voiceSecRemaining)}</p>
+              <button type="button" className="btn small" onClick={openWaitlist}>
+                {t.proCta}
               </button>
-            ))}
-          </div>
-
-          <div className="sidebar-cta-row">
-            <button
-              type="button"
-              className={user?.isPro ? 'btn-pro-pill is-active-pro sidebar-pro-btn' : 'btn-pro-pill sidebar-pro-btn'}
-              onClick={() => (user?.isPro ? setShowAccount(true) : setShowWaitlist(true))}
-            >
-              {user?.isPro ? '✓ PRO ∞' : t.proCta}
-            </button>
-            {authMode === 'dev_preview' && (
-              <button
-                type="button"
-                className="btn-dev-switch"
-                disabled={switchingTier}
-                onClick={() => void handleToggleDevPro()}
-                title="Dev QA: PRO / Free almashtirish"
-              >
-                {user?.isPro ? 'Free' : 'PRO'}
-              </button>
-            )}
-          </div>
+            </>
+          )}
+          <button type="button" className="rail-user" onClick={() => setSheet('account')}>
+            <Avatar name={user.displayName} url={user.avatarUrl} />
+            <span>
+              <b>{user.displayName}</b>
+              <small>
+                {user.cefrLevel}
+                {user.currentStreak > 0 && ` · ${t.streak(user.currentStreak)}`}
+              </small>
+            </span>
+          </button>
         </div>
       </aside>
 
-      <div className="workspace-main">
-        <header className="top-bar mobile-only-bar">
-          <div className="brand-row">
-            <div className="brand-left">
-              <BrandMark size={34} />
-              <div>
-                <span className="brand-name">Tilora AI</span>
-                <span className="brand-slogan">{t.slogan}</span>
-              </div>
-            </div>
-
-            <div className="brand-actions">
-              <button
-                type="button"
-                className="btn-theme-toggle"
-                onClick={toggleTheme}
-                title={theme === 'dark' ? t.themeLightLabel : t.themeDarkLabel}
-                aria-label={theme === 'dark' ? t.themeLightLabel : t.themeDarkLabel}
-              >
-                {theme === 'dark' ? '☀️' : '🌙'}
-              </button>
-              {user && (
-                <button
-                  type="button"
-                  className="btn-profile-pill"
-                  onClick={() => setShowAccount(true)}
-                  title={t.accountTitle}
-                >
-                  {user.avatarUrl ? (
-                    <img src={user.avatarUrl} alt={user.displayName} className="avatar-img-xs" />
-                  ) : (
-                    <span className="avatar-fallback-xs">{getInitials(user.displayName)}</span>
-                  )}
-                  <span className="profile-pill-name">{user.displayName.split(' ')[0]}</span>
-                  <span
-                    className={
-                      user.currentStreak > 0 ? 'profile-pill-streak is-hot' : 'profile-pill-streak'
-                    }
-                    title={t.accountStreakLabel}
-                  >
-                    🔥{user.currentStreak}
-                  </span>
-                  <span className="profile-pill-cefr">{user.cefrLevel}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                className={user?.isPro ? 'btn-pro-pill is-active-pro' : 'btn-pro-pill'}
-                onClick={() => (user?.isPro ? setShowAccount(true) : setShowWaitlist(true))}
-              >
-                {user?.isPro ? '✓ PRO ∞' : t.proCta}
-              </button>
-              {authMode === 'dev_preview' && (
-                <button
-                  type="button"
-                  className="btn-dev-switch"
-                  disabled={switchingTier}
-                  onClick={() => void handleToggleDevPro()}
-                  title="Dev QA: PRO / Free almashtirish"
-                >
-                  {user?.isPro ? 'Free' : 'PRO'}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="meta-row">
-            <div className="lang-switcher" role="group" aria-label="Language">
-              {(Object.keys(LANG_LABELS) as UiLang[]).map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  className={uiLang === code ? 'lang-btn active' : 'lang-btn'}
-                  onClick={() => setUiLang(code)}
-                >
-                  {LANG_LABELS[code]}
-                </button>
-              ))}
-            </div>
-
-            {quota && (
-              <div className="quota-pill">
-                <span>
-                  {t.quotaTestsLeft} <strong>{quota.isPro ? '∞' : quota.accentTestsRemaining}</strong>
-                </span>
-                <span>
-                  {t.quotaVoiceLeft} <strong>{quota.isPro ? '∞' : `${quota.voiceSecRemaining}s`}</strong>
-                </span>
-              </div>
-            )}
-          </div>
-        </header>
-
-        <header className="desktop-topbar">
-          <div className="desktop-topbar-left">
-            <span className="desktop-view-kicker">Tilora Studio</span>
-            <h2 className="desktop-view-title">{activeNavItem.title}</h2>
-          </div>
-
-          <div className="desktop-topbar-right">
-            <button
-              type="button"
-              className="btn-theme-toggle"
-              onClick={toggleTheme}
-              title={theme === 'dark' ? t.themeLightLabel : t.themeDarkLabel}
-              aria-label={theme === 'dark' ? t.themeLightLabel : t.themeDarkLabel}
-            >
-              {theme === 'dark' ? '☀️' : '🌙'}
-            </button>
-
-            {learnerMemory && (
-              <button
-                type="button"
-                className="desktop-memory-pill"
-                onClick={() => setShowAccount(true)}
-                title={learnerMemory.personaSummary}
-              >
-                <span className="memory-dot" />
-                <span>{t.memoryTitle}</span>
-              </button>
-            )}
-
-            <div className="accent-toggle" role="group" aria-label="Target Accent">
-              <button
-                type="button"
-                className={targetAccent === 'US' ? 'pill active' : 'pill'}
-                onClick={() => setTargetAccent('US')}
-              >
-                US
-              </button>
-              <button
-                type="button"
-                className={targetAccent === 'UK' ? 'pill active' : 'pill'}
-                onClick={() => setTargetAccent('UK')}
-              >
-                UK
-              </button>
-            </div>
-
-            {user && (
-              <button
-                type="button"
-                className="btn-profile-pill"
-                onClick={() => setShowAccount(true)}
-                title={t.accountTitle}
-              >
-                {user.avatarUrl ? (
-                  <img src={user.avatarUrl} alt={user.displayName} className="avatar-img-xs" />
-                ) : (
-                  <span className="avatar-fallback-xs">{getInitials(user.displayName)}</span>
-                )}
-                <span className="profile-pill-name">{user.displayName.split(' ')[0]}</span>
-                <span
-                  className={
-                    user.currentStreak > 0 ? 'profile-pill-streak is-hot' : 'profile-pill-streak'
-                  }
-                  title={t.accountStreakLabel}
-                >
-                  🔥{user.currentStreak}
-                </span>
-                <span className="profile-pill-cefr">{user.cefrLevel}</span>
-              </button>
-            )}
-          </div>
-        </header>
-
-        <main className="content-area">
-        {tab === 'live' && user && (
-          <LiveVoiceCoach
+      <main>
+        {tab === 'today' && (
+          <TodayView
+            key={token}
             token={token}
             user={user}
             uiLang={uiLang}
-            targetAccent={targetAccent}
-            onChangeAccent={setTargetAccent}
-            sentences={sentences}
-            learnerMemory={learnerMemory}
-            targetVocab={vocabPayload?.targetForChat ?? []}
-            practicePrompt={practicePrompt}
-            onClearPracticePrompt={() => setPracticePrompt(null)}
-            onVocabUsedInChat={refreshVocabAndMemory}
-            onOpenAccount={() => setShowAccount(true)}
-            onQuotaUpdated={setQuota}
-            onProgressUpdated={handleProgressUpdated}
-            onOpenWaitlist={() => setShowWaitlist(true)}
-          />
-        )}
-
-        {tab === 'vocab' && user && (
-          <VocabularyLab
-            token={token}
-            user={user}
-            uiLang={uiLang}
-            targetAccent={targetAccent}
-            vocab={vocabPayload}
-            onVocabUpdated={setVocabPayload}
-            onPracticeSentenceInChat={(sentence, word) => {
-              setPracticePrompt({ sentence, word });
-              setTab('live');
-            }}
-          />
-        )}
-
-        {tab === 'xray' && (
-          <AccentXRay
-            token={token}
-            uiLang={uiLang}
-            targetAccent={targetAccent}
-            onChangeAccent={setTargetAccent}
-            sentences={sentences}
-            rules={rules}
             quota={quota}
-            onQuotaUpdated={setQuota}
-            onProgressUpdated={handleProgressUpdated}
-            onOpenStoryCard={setStoryResult}
-            onOpenWaitlist={() => setShowWaitlist(true)}
-          />
-        )}
-
-        {tab === 'phonetics' && (
-          <PhoneticsLibrary
-            token={token}
-            uiLang={uiLang}
-            targetAccent={targetAccent}
+            vocab={vocab}
             rules={rules}
             stats={stats}
+            accountButton={accountButton}
+            onTalk={() => go('talk')}
+            onReviewWords={() => {
+              setStartReview(true);
+              go('words');
+            }}
+            onOpenSounds={(ruleId) => {
+              go('sound');
+              setFocusRuleId(ruleId ?? null);
+            }}
+            onPickGoal={(learningGoal) => savePreferences({ learningGoal })}
           />
         )}
-
-        {tab === 'roleplay' && user && (
-          <RoleplayArena
+        {tab === 'talk' && (
+          <TalkView
+            key={token}
             token={token}
             user={user}
             uiLang={uiLang}
             targetAccent={targetAccent}
-            isPro={user.isPro}
-            scenarios={scenarios}
+            sentences={sentences}
+            quota={quota}
+            targetVocab={vocab?.targetForChat ?? []}
+            practicePrompt={practicePrompt}
+            onClearPracticePrompt={() => setPracticePrompt(null)}
+            onVocabUsedInChat={() => refreshVocab(token)}
             onQuotaUpdated={setQuota}
-            onProgressUpdated={handleProgressUpdated}
-            onOpenWaitlist={() => setShowWaitlist(true)}
+            onProgressUpdated={applyProgress}
+            onOpenWaitlist={openWaitlist}
           />
         )}
-        </main>
-      </div>
+        {tab === 'words' && (
+          <WordsView
+            token={token}
+            uiLang={uiLang}
+            targetAccent={targetAccent}
+            vocab={vocab}
+            startReview={startReview}
+            onReviewStarted={() => setStartReview(false)}
+            accountButton={accountButton}
+            onVocabUpdated={setVocab}
+            onPractise={(sentence, word) => {
+              setPracticePrompt({ sentence, word });
+              go('talk');
+            }}
+            onTalk={() => go('talk')}
+          />
+        )}
+        {tab === 'sound' && (
+          <SoundsView
+            token={token}
+            uiLang={uiLang}
+            targetAccent={targetAccent}
+            sentences={sentences}
+            rules={rules}
+            stats={stats}
+            quota={quota}
+            focusRuleId={focusRuleId}
+            accountButton={accountButton}
+            onQuotaUpdated={setQuota}
+            onProgressUpdated={applyProgress}
+            onShare={setStoryResult}
+            onOpenWaitlist={openWaitlist}
+          />
+        )}
+        {tab === 'scenes' && (
+          <ScenesView
+            token={token}
+            user={user}
+            uiLang={uiLang}
+            targetAccent={targetAccent}
+            scenarios={scenarios}
+            accountButton={accountButton}
+            onQuotaUpdated={setQuota}
+            onProgressUpdated={applyProgress}
+            onOpenWaitlist={openWaitlist}
+          />
+        )}
+      </main>
 
-      <nav className="bottom-nav bottom-nav-5" aria-label="Primary navigation">
-        {navItems.map((item) => (
+      <nav className="tabbar" aria-label="Tilora">
+        {nav.map((item) => (
           <button
-            key={item.key}
+            key={item.tab}
             type="button"
-            className={tab === item.key ? 'nav-btn active' : 'nav-btn'}
-            onClick={() => setTab(item.key)}
+            aria-current={tab === item.tab ? 'page' : undefined}
+            onClick={() => go(item.tab)}
           >
-            <span className="mobile-nav-icon">{item.icon}</span>
-            <span className="mobile-nav-lbl">{item.label}</span>
+            <Icon name={item.icon} size={24} />
+            <span>{item.label}</span>
           </button>
         ))}
       </nav>
 
       {storyResult && (
-        <ViralStoryCard
+        <StorySheet
           result={storyResult}
           rules={rules}
           uiLang={uiLang}
           onClose={() => setStoryResult(null)}
         />
       )}
-
-      {showWaitlist && (
-        <ProWaitlistModal
-          token={token}
-          uiLang={uiLang}
-          onClose={() => setShowWaitlist(false)}
-        />
+      {sheet === 'pro' && (
+        <ProSheet token={token} uiLang={uiLang} onClose={() => setSheet(null)} />
       )}
-
-      {showAccount && user && (
-        <AccountModal
+      {sheet === 'account' && (
+        <AccountSheet
+          key={token}
           token={token}
           user={user}
           uiLang={uiLang}
           targetAccent={targetAccent}
-          rules={rules}
-          stats={stats}
-          memory={learnerMemory}
+          theme={theme}
+          memory={memory}
           authMode={authMode}
-          onClose={() => setShowAccount(false)}
-          onAuthenticated={(payload) => void handleAuthenticated(payload)}
-          onProfileUpdated={({ user: updatedUser, quota: updatedQuota }) => {
-            setUser(updatedUser);
-            setQuota(updatedQuota);
-            setTargetAccent(updatedUser.targetAccent);
+          onClose={() => setSheet(null)}
+          onPreferences={savePreferences}
+          onThemeChange={changeTheme}
+          onAuthenticated={(session) => void enter(session).catch(() => setBootError(true))}
+          onProfileUpdated={(next) => {
+            setUser(next.user);
+            setQuota(next.quota);
           }}
-          onMemoryUpdated={setLearnerMemory}
+          onMemoryUpdated={setMemory}
+          onOpenWaitlist={openWaitlist}
+          onLogout={logout}
+          onToggleDevTier={() => void toggleDevTier()}
         />
       )}
     </div>

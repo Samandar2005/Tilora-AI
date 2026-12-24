@@ -26,6 +26,8 @@ interface TelegramWebApp {
   colorScheme?: 'light' | 'dark';
   ready?: () => void;
   expand?: () => void;
+  setHeaderColor?: (color: string) => void;
+  disableVerticalSwipes?: () => void;
   HapticFeedback?: {
     impactOccurred?: (style: 'light' | 'medium' | 'heavy') => void;
     notificationOccurred?: (type: 'error' | 'success' | 'warning') => void;
@@ -154,9 +156,6 @@ export async function registerAccount(payload: {
   displayName: string;
   password: string;
   uiLang: UiLang;
-  targetAccent: AccentTarget;
-  learningGoal: string;
-  avatarUrl?: string | null;
   enablePro?: boolean;
 }): Promise<{ token: string; user: UserProfile; quota: DailyQuota }> {
   const res = await apiRequest<{ token: string; user: UserProfile; quota: DailyQuota }>(

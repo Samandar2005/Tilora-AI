@@ -1,19 +1,29 @@
+/** Warp threads hanging from a loom bar: they read as a "T" and as a voice waveform. */
+const THREADS = [
+  { x: 9.2, h: 5 },
+  { x: 13, h: 10 },
+  { x: 16.8, h: 16 },
+  { x: 20.6, h: 16 },
+  { x: 24.4, h: 10 },
+  { x: 28.2, h: 5 },
+];
+
 export function BrandMark({ size = 34 }: { size?: number }) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 40 40"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-label="Tilora AI logo"
-    >
-      <rect width="40" height="40" rx="11" fill="#1B365D" />
-      {/* 3 ta ovoz to'lqinidan hosil bo'lgan «T» */}
-      <rect x="8" y="10" width="24" height="5" rx="2.5" fill="#FFFFFF" />
-      <rect x="17.5" y="17" width="5" height="14" rx="2.5" fill="#2AD1C9" />
-      <rect x="10" y="17" width="4.5" height="7" rx="2.25" fill="#0D7377" />
-      <rect x="25.5" y="17" width="4.5" height="7" rx="2.25" fill="#0D7377" />
+    <svg width={size} height={size} viewBox="0 0 40 40" role="img" aria-label="Tilora AI">
+      <rect width="40" height="40" rx="10" fill="#1E32B4" />
+      <rect x="8" y="9" width="24" height="3.6" rx="1.8" fill="#FFFFFF" />
+      {THREADS.map(({ x, h }, i) => (
+        <rect
+          key={x}
+          x={x}
+          y={14.6}
+          width="2.6"
+          height={h}
+          rx="1.3"
+          fill={i === 2 || i === 3 ? '#FFB51F' : i === 1 || i === 4 ? '#FF6B8A' : '#FFFFFF'}
+        />
+      ))}
     </svg>
   );
 }

@@ -139,6 +139,8 @@ export interface ChatTurnItem {
   intelligibilityPct: number;
   cefr: string;
   latencyMs?: number;
+  /** The learner typed this turn, so it has no pronunciation to score. */
+  typed?: boolean;
   /** Transient browser RAM blob URL for self-comparison playback; never persisted. */
   userAudioUrl?: string;
 }

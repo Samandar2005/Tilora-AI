@@ -1,0 +1,163 @@
+import { useState } from 'react';
+import type { TranslationPack } from '../i18n/translations.ts';
+import { markWords } from '../lib/markWords.ts';
+import type { Say } from '../lib/useSay.ts';
+import type { ChatTurnItem, WordAssessment } from '../types.ts';
+import { Icon } from './Icon.tsx';
+import { ListenButton } from './ui.tsx';
+
+/** A spoken sentence whose words show how clearly each one came out. */
+export function SpokenLine(props: {
+  text: string;
+  words?: WordAssessment[];
+  className?: string;
+  selected?: WordAssessment | null;
+  onPick?: (word: WordAssessment | null, text: string) => void;
+}) {
+  return (
+    <p className={`read ${props.className ?? ''}`} lang="en">
+      {markWords(props.text, props.words).map(({ text, assessment }, idx) => {
+        const className = assessment ? `w ${assessment.color}` : 'w';
+        return (
+          <span key={idx}>
+            {idx > 0 && ' '}
+            {props.onPick ? (
+              <button
+                type="button"
+                className={className}
+                aria-pressed={props.selected ? props.selected === assessment : undefined}
+                onClick={() => props.onPick?.(assessment, text)}
+              >
+                {text}
+              </button>
+            ) : (
+              <span className={className}>{text}</span>
+            )}
+          </span>
+        );
+      })}
+    </p>
+  );
+}
+
+/** Everything the coach has to say about one turn, most useful first. */
+export function Feedback(props: {
+  turn: ChatTurnItem;
+  t: TranslationPack;
+  say: Say;
+  onReplayFeedback: (text: string) => Promise<void>;
+  onPlayMine: (url: string) => void;
+}) {
+  const { turn, t, say } = props;
+  const [replaying, setReplaying] = useState(false);
+  const fixes = turn.typed ? [] : (turn.pinpointFixes ?? []);
+  const model = turn.betterVariant || turn.intendedEnglish || turn.heardText;
+
+  return (
+    <div className="feedback">
+      <section>
+        <SpokenLine
+          className="feedback-line"
+          text={turn.heardText || turn.intendedEnglish}
+          words={turn.typed ? [] : turn.words}
+          onPick={(_word, text) => void say.say(text.replace(/[^\p{L}\p{N}' -]/gu, ''))}
+        />
+        {!turn.typed && (
+          <p className="small muted">
+            {t.understood(turn.intelligibilityPct)}. {t.tapWord}
+          </p>
+        )}
+      </section>
+
+      {turn.spokenFeedbackLocalized && (
+        <section>
+          <p>{turn.spokenFeedbackLocalized}</p>
+          <button
+            type="button"
+            className="btn plain small"
+            disabled={replaying}
+            onClick={() => {
+              setReplaying(true);
+              void props
+                .onReplayFeedback(turn.spokenFeedbackLocalized ?? '')
+                .finally(() => setReplaying(false));
+            }}
+          >
+            <Icon name={replaying ? 'playing' : 'play'} size={18} />
+            {t.replayFeedback}
+          </button>
+        </section>
+      )}
+
+      {fixes.length > 0 && (
+        <section>
+          <h3>{t.fixesTitle}</h3>
+          {fixes.map((fix) => (
+            <div key={`${fix.word}-${fix.wrong_part}`} className="fix">
+              <div>
+                <strong lang="en">{fix.word}</strong>
+                <em>{fix.wrong_part}</em>
+                <p className="small">{fix.how_to_fix_uz}</p>
+              </div>
+              <ListenButton text={fix.word} say={say} t={t} />
+              <ListenButton text={fix.word} say={say} t={t} speed={0.75} />
+            </div>
+          ))}
+        </section>
+      )}
+
+      {turn.betterVariant && turn.betterVariant !== turn.heardText && (
+        <section>
+          <h3>{t.betterTitle}</h3>
+          <div className="phrase">
+            <div>
+              <p className="read" lang="en">
+                {turn.betterVariant}
+              </p>
+              {turn.upgradeReasonUz && <p className="small muted">{turn.upgradeReasonUz}</p>}
+            </div>
+            <ListenButton text={turn.betterVariant} say={say} t={t} />
+            <ListenButton text={turn.betterVariant} say={say} t={t} speed={0.75} />
+          </div>
+        </section>
+      )}
+
+      {(turn.alternativeVariants?.length ?? 0) > 0 && (
+        <section>
+          <h3>{t.variantsTitle}</h3>
+          {turn.alternativeVariants?.map((variant) => (
+            <div key={variant.english} className="phrase">
+              <div>
+                <p className="read" lang="en">
+                  {variant.english}
+                </p>
+                <p className="small muted">{variant.style}</p>
+              </div>
+              <ListenButton text={variant.english} say={say} t={t} />
+            </div>
+          ))}
+        </section>
+      )}
+
+      {turn.userAudioUrl && (
+        <section>
+          <h3>{t.compareTitle}</h3>
+          <div className="compare">
+            <button
+              type="button"
+              className="btn small outline"
+              onClick={() => props.onPlayMine(turn.userAudioUrl!)}
+            >
+              <Icon name="play" size={18} />
+              {t.myVoice}
+            </button>
+            <button type="button" className="btn small outline" onClick={() => void say.say(model)}>
+              <Icon name={say.isSaying(model) ? 'playing' : 'play'} size={18} />
+              {t.sample}
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

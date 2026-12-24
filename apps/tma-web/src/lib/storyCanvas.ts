@@ -1,177 +1,84 @@
 import { TRANSLATIONS } from '../i18n/translations.ts';
 import type { AccentAnalysisResult, PhoneticRule, UiLang } from '../types.ts';
+import { ABR, drawAbr } from './abr.ts';
 
-function drawRoundedRect(
+const W = 1080;
+const H = 1920;
+const UI = 'Onest, system-ui, sans-serif';
+const READ = '"Gentium Book Plus", Georgia, serif';
+
+function fillWrapped(
   ctx: CanvasRenderingContext2D,
+  text: string,
   x: number,
   y: number,
-  w: number,
-  h: number,
-  r: number,
+  maxWidth: number,
+  lineHeight: number,
 ): void {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
+  let line = '';
+  let top = y;
+  for (const word of text.split(' ')) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(next).width > maxWidth) {
+      ctx.fillText(line, x, top);
+      line = word;
+      top += lineHeight;
+    } else {
+      line = next;
+    }
+  }
+  ctx.fillText(line, x, top);
 }
 
-/**
- * Renders a 1080x1920 (9:16) Viral Stories Share Card using Tilora brand colors
- * (#1B365D Indigo -> #0D7377 Teal -> #FFFFFF) onto the provided canvas.
- */
-export function renderViralStoryCard(
+/** Draws a 1080x1920 share card: the learner's score under a bolt of their own voice cloth. */
+export function renderStoryCard(
   canvas: HTMLCanvasElement,
-  params: {
-    result: AccentAnalysisResult;
-    rules: PhoneticRule[];
-    uiLang: UiLang;
-  },
+  params: { result: AccentAnalysisResult; rules: PhoneticRule[]; uiLang: UiLang },
 ): void {
-  const W = 1080;
-  const H = 1920;
   canvas.width = W;
   canvas.height = H;
-
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
   const t = TRANSLATIONS[params.uiLang];
-  const pct = Math.round(params.result.intelligibility_pct);
+  const { result } = params;
+  const pct = Math.round(result.intelligibility_pct);
+  const left = 90;
 
-  // 1) Deep Indigo -> Emerald Teal background gradient
-  const grad = ctx.createLinearGradient(0, 0, W, H);
-  grad.addColorStop(0, '#1B365D');
-  grad.addColorStop(0.55, '#134D6B');
-  grad.addColorStop(1, '#0D7377');
-  ctx.fillStyle = grad;
+  ctx.fillStyle = ABR.ground;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle decorative glow circles
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-  ctx.beginPath();
-  ctx.arc(880, 320, 290, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(180, 1580, 340, 0, Math.PI * 2);
-  ctx.fill();
+  // The cloth is woven from this test: every word opens the threads as far as it was clear
+  const levels = result.words.length > 0 ? result.words.map((w) => w.score / 125) : [0.6];
+  drawAbr(ctx, W, 760, { mode: 'live', timeMs: 0, levels, pitch: 14 });
 
-  // 2) Top Brand Lockup (Tilora 3-wave T + Title)
+  ctx.fillStyle = '#D5DBFF';
+  ctx.font = `600 44px ${UI}`;
+  ctx.fillText(t.storyHeadline, left, 900);
   ctx.fillStyle = '#FFFFFF';
-  drawRoundedRect(ctx, 90, 120, 96, 96, 24);
-  ctx.fill();
+  ctx.font = `800 260px ${UI}`;
+  ctx.fillText(`${pct}%`, left - 10, 1130);
+  ctx.fillStyle = '#FFB51F';
+  ctx.font = `800 72px ${UI}`;
+  ctx.fillText(result.estimated_cefr, W - left - ctx.measureText(result.estimated_cefr).width, 1130);
 
-  // Three voice bars forming "T"
-  ctx.fillStyle = '#1B365D';
-  drawRoundedRect(ctx, 114, 144, 48, 13, 6);
-  ctx.fill();
-  ctx.fillStyle = '#0D7377';
-  drawRoundedRect(ctx, 131, 165, 14, 34, 7);
-  ctx.fill();
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 54px system-ui, -apple-system, sans-serif';
-  ctx.fillText('TILORA AI', 212, 178);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
-  ctx.font = '500 28px system-ui, -apple-system, sans-serif';
-  ctx.fillText(t.slogan, 212, 218);
-
-  // 3) Main Center White Card
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-  drawRoundedRect(ctx, 84, 320, W - 168, 1080, 44);
-  ctx.fill();
-
-  ctx.fillStyle = '#0D7377';
-  ctx.font = '700 32px system-ui, -apple-system, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(t.storyHeadline, W / 2, 420);
-
-  // Score Circle Ring
-  const cx = W / 2;
-  const cy = 665;
-  const radius = 190;
-  ctx.lineWidth = 28;
-  ctx.strokeStyle = '#E4ECF4';
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  ctx.stroke();
-
-  const endAngle = -Math.PI / 2 + (Math.PI * 2 * Math.max(5, Math.min(100, pct))) / 100;
-  ctx.strokeStyle = pct >= 80 ? '#137333' : pct >= 60 ? '#0D7377' : '#C5221F';
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius, -Math.PI / 2, endAngle);
-  ctx.stroke();
-
-  ctx.fillStyle = '#1B365D';
-  ctx.font = '900 132px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`${pct}%`, cx, cy + 36);
-
-  ctx.fillStyle = '#4A5D78';
-  ctx.font = '700 34px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`CEFR: ${params.result.estimated_cefr}  •  ${params.result.accent_influence}`, cx, cy + 102);
-
-  // Top 3 Weakest Sounds Pills
-  ctx.fillStyle = '#1B365D';
-  ctx.font = '700 30px system-ui, -apple-system, sans-serif';
-  ctx.fillText(t.weakSoundsTitle, cx, 965);
-
-  const uniqueRuleIds = Array.from(
-    new Set(
-      params.result.words
-        .filter((w) => w.color !== 'green' && w.uz_rule_id)
-        .map((w) => w.uz_rule_id as number),
-    ),
-  ).slice(0, 3);
-
-  const focusList =
-    uniqueRuleIds.length > 0
-      ? uniqueRuleIds.map((id) => params.rules.find((r) => r.id === id)).filter(Boolean)
-      : params.rules.slice(0, 3);
-
-  focusList.forEach((rule, idx) => {
-    if (!rule) return;
-    const py = 1015 + idx * 104;
-    ctx.fillStyle = '#F2F6FA';
-    drawRoundedRect(ctx, 148, py, W - 296, 82, 20);
-    ctx.fill();
-
-    ctx.fillStyle = '#0D7377';
-    ctx.textAlign = 'left';
-    ctx.font = '800 30px system-ui, -apple-system, sans-serif';
-    ctx.fillText(`#${rule.id} ${rule.ipa}`, 182, py + 52);
-
-    ctx.fillStyle = '#1B365D';
-    ctx.font = '600 28px system-ui, -apple-system, sans-serif';
-    const label = rule.title[params.uiLang].slice(0, 34);
-    ctx.fillText(label, 385, py + 52);
-  });
-
-  // 4) Bottom Viral Callout
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '700 38px system-ui, -apple-system, sans-serif';
-  const caption = t.storySubline(pct);
-  const mid = Math.ceil(caption.length / 2);
-  const splitIdx = caption.lastIndexOf(' ', mid);
-  const line1 = splitIdx > 0 ? caption.slice(0, splitIdx) : caption;
-  const line2 = splitIdx > 0 ? caption.slice(splitIdx + 1) : '';
-  ctx.fillText(line1, W / 2, 1525);
-  if (line2) {
-    ctx.fillText(line2, W / 2, 1585);
+  const weakRules = [...new Set(result.words.filter((w) => w.color !== 'green').map((w) => w.uz_rule_id))]
+    .map((id) => params.rules.find((rule) => rule.id === id))
+    .filter((rule): rule is PhoneticRule => Boolean(rule))
+    .slice(0, 3);
+  if (weakRules.length > 0) {
+    ctx.fillStyle = '#D5DBFF';
+    ctx.font = `600 36px ${UI}`;
+    ctx.fillText(t.storyFocus, left, 1260);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `400 92px ${READ}`;
+    ctx.fillText(weakRules.map((rule) => rule.ipa).join('   '), left, 1375);
   }
 
-  // Bot Pill CTA
   ctx.fillStyle = '#FFFFFF';
-  drawRoundedRect(ctx, 270, 1665, W - 540, 96, 48);
-  ctx.fill();
-  ctx.fillStyle = '#1B365D';
-  ctx.font = '800 38px system-ui, -apple-system, sans-serif';
-  ctx.fillText('@tiloraAi_bot', W / 2, 1726);
+  ctx.font = `600 46px ${UI}`;
+  fillWrapped(ctx, t.storySubline(pct), left, 1560, W - left * 2, 64);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `800 52px ${UI}`;
+  ctx.fillText('Tilora', left, 1810);
 }

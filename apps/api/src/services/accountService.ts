@@ -208,6 +208,7 @@ export async function appendLiveCoachTurnToThread(
     targetAccent: AccentTarget;
     analysis: DualVoiceTurnResult['analysis'];
     latencyMs: number;
+    typed?: boolean;
   },
 ): Promise<ChatThreadRecord> {
   const existing = params.threadId
@@ -240,6 +241,7 @@ export async function appendLiveCoachTurnToThread(
     intelligibilityPct: Math.round(a.intelligibility_pct),
     cefr: a.estimated_cefr,
     latencyMs: params.latencyMs,
+    ...(params.typed ? { typed: true } : {}),
   };
 
   const turnsJson = [...(existing?.turnsJson ?? []), newTurn].slice(-40);
@@ -256,9 +258,10 @@ export async function appendLiveCoachTurnToThread(
   const repairsFixedCount =
     (existing?.repairsFixedCount ?? 0) + (a.turn_status === 'fixed_and_continue' ? 1 : 0);
 
+  const spokenTurns = turnsJson.filter((item) => !item.typed);
   const avgIntelligibility =
-    turnsJson.reduce((acc, item) => acc + item.intelligibilityPct, 0) /
-    Math.max(1, turnsJson.length);
+    spokenTurns.reduce((acc, item) => acc + item.intelligibilityPct, 0) /
+    Math.max(1, spokenTurns.length);
 
   return store.upsertChatThread({
     id: existing?.id,

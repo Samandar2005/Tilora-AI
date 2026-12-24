@@ -1363,6 +1363,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       targetAccent,
       analysis: result.analysis,
       latencyMs: result.latencyMs,
+      typed: !hasAudio,
     });
 
     return {

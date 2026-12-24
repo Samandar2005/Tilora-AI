@@ -66,6 +66,8 @@ export interface ChatTurnRecord {
   intelligibilityPct: number;
   cefr: string;
   latencyMs?: number;
+  /** Typed turns have no voice, so their pronunciation scores mean nothing. */
+  typed?: boolean;
 }
 
 export interface ChatThreadRecord {

@@ -241,7 +241,11 @@ Return ONLY valid JSON:
     });
     const parsed = parseJsonClean(res.data) as { words?: Array<Partial<GeneratedVocabCandidate>> };
     for (const item of parsed.words ?? []) {
-      const cleanWord = (item.word ?? '').trim().toLowerCase().replace(/[^a-z-]/g, '');
+      const cleanWord = (item.word ?? '')
+        .toLowerCase()
+        .replace(/[^a-z' -]/g, '')
+        .replace(/ +/g, ' ') // keep the space of phrases such as "figure out"
+        .trim();
       if (!cleanWord || cleanWord.length < 3 || seen.has(cleanWord)) continue;
       seen.add(cleanWord);
       collected.push({

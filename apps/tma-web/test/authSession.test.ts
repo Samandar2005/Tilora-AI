@@ -6,7 +6,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthGate } from '../src/components/AuthGate.tsx';
 import { TRANSLATIONS } from '../src/i18n/translations.ts';
-import { authenticateSession, readSavedAuthToken, saveAuthToken } from '../src/lib/apiClient.ts';
+import {
+  ApiError,
+  authenticateSession,
+  readSavedAuthToken,
+  saveAuthToken,
+} from '../src/lib/apiClient.ts';
+import { errorText } from '../src/lib/errorText.ts';
 import type { UiLang } from '../src/types.ts';
 
 const calls: string[] = [];
@@ -92,5 +98,21 @@ describe('Browser visitors never share an account', () => {
       expect(html).toContain('type="password"');
       expect(html).toContain(TRANSLATIONS[uiLang].accountTabRegister);
     }
+  });
+});
+
+describe('Error messages', () => {
+  const t = TRANSLATIONS.uz_latn;
+
+  it('explains failures in the learner language and hides server internals', () => {
+    expect(errorText(new TypeError('Failed to fetch'), t)).toBe(t.connectionError);
+    expect(errorText(new ApiError(502, 'HTTP_ERROR', 'Request failed (502)'), t)).toBe(
+      t.connectionError,
+    );
+    expect(errorText(new ApiError(500, 'INTERNAL_ERROR', 'ECONNREFUSED 10.0.0.4'), t)).toBe(t.error);
+    expect(errorText(new Error('x is not iterable'), t)).toBe(t.error);
+    expect(errorText(new ApiError(401, 'INVALID_LOGIN', 'Parol noto‘g‘ri'), t)).toBe(
+      'Parol noto‘g‘ri',
+    );
   });
 });

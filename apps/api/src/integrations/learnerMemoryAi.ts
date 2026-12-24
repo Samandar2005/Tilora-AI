@@ -122,14 +122,19 @@ async function runMemoryAnalysis(
     )
     .slice(0, MAX_LINES_TOTAL);
 
-  const weakPhonemes = phonemeStats
+  const weakStats = phonemeStats
     .filter((s) => s.attempts > 0 && s.avgScore < 80)
     .sort((a, b) => a.avgScore - b.avgScore)
-    .slice(0, 4)
-    .map((s) => {
-      const rule = UZBEK_L1_RULES.find((r) => r.id === s.ruleId);
-      return rule ? `${rule.code} (${Math.round(s.avgScore)}%)` : `Rule#${s.ruleId}`;
-    });
+    .slice(0, 4);
+  const weakPhonemes = weakStats.map((s) => {
+    const rule = UZBEK_L1_RULES.find((r) => r.id === s.ruleId);
+    return rule ? `${rule.code} (${Math.round(s.avgScore)}%)` : `Rule#${s.ruleId}`;
+  });
+  // The learner reads these lists in the profile, so they get names instead of rule codes
+  const weakSounds = weakStats.flatMap((s) => {
+    const rule = UZBEK_L1_RULES.find((r) => r.id === s.ruleId);
+    return rule ? [`${rule.title[user.uiLang]}: ${Math.round(s.avgScore)}%`] : [];
+  });
 
   const strongPhonemes = phonemeStats
     .filter((s) => s.attempts > 0 && s.avgScore >= 82)
@@ -152,9 +157,7 @@ async function runMemoryAnalysis(
         : ['Suhbatlarda faol qatnashmoqda'];
 
   const heuristicWeaknesses =
-    weakPhonemes.length > 0
-      ? weakPhonemes.map((p) => `Fonetik fokus: ${p}`)
-      : ['Yangi o‘rganilgan so‘zlarni suhbatda ko‘proq ishlatish'];
+    weakSounds.length > 0 ? weakSounds : [VOCAB_ADVICE[user.uiLang].general];
 
   const heuristicInterests = mergeUniqueStrings(
     [
@@ -219,8 +222,8 @@ Output ONLY valid JSON:
       existing?.knownFacts,
       sanitizedUtterances
         .slice(0, 3)
-        .map((u) => (u.topic ? `Mavzu: ${u.topic}` : ''))
-        .filter(Boolean),
+        .map((u) => u.topic)
+        .filter((topic) => /\s/.test(topic)), // typed by the learner; presets are ids like "daily_life"
     ],
     10,
   );
@@ -255,8 +258,8 @@ Output ONLY valid JSON:
         vocabWords
           .filter((w) => w.usageCountInChat < w.targetUseCount)
           .slice(0, 3)
-          .map((w) => `Suhbatda "${w.word}" so‘zini ishlatish`),
-        weakPhonemes.map((p) => `${p} tovushini mustahkamlash`),
+          .map((w) => VOCAB_ADVICE[user.uiLang].word(w.word)),
+        weakSounds,
       ],
       5,
     ),
@@ -271,6 +274,25 @@ Output ONLY valid JSON:
     lastAnalyzedAt: new Date().toISOString(),
   });
 }
+
+const VOCAB_ADVICE: Record<UiLang, { general: string; word: (word: string) => string }> = {
+  uz_latn: {
+    general: 'Yangi so‘zlarni suhbatda ko‘proq ishlatish',
+    word: (word) => `Suhbatda “${word}” so‘zini ishlatish`,
+  },
+  uz_cyrl: {
+    general: 'Янги сўзларни суҳбатда кўпроқ ишлатиш',
+    word: (word) => `Суҳбатда “${word}” сўзини ишлатиш`,
+  },
+  ru: {
+    general: 'Чаще использовать новые слова в разговоре',
+    word: (word) => `Использовать в разговоре слово «${word}»`,
+  },
+  en: {
+    general: 'Use new words in conversation more often',
+    word: (word) => `Use “${word}” in a conversation`,
+  },
+};
 
 const BACKGROUND_ANALYSIS_INTERVAL_MS = 5 * 60_000;
 

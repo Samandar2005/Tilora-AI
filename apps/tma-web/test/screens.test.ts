@@ -1,0 +1,295 @@
+import { createElement, type ComponentProps } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { Feedback } from '../src/components/Feedback.tsx';
+import { ScenesView } from '../src/components/ScenesView.tsx';
+import { soundName, SoundsView } from '../src/components/SoundsView.tsx';
+import { openQuestion, TodayView } from '../src/components/TodayView.tsx';
+import { WordsView } from '../src/components/WordsView.tsx';
+import { TRANSLATIONS } from '../src/i18n/translations.ts';
+import { threadOpening, type WaveMode } from '../src/lib/abr.ts';
+import { markWords } from '../src/lib/markWords.ts';
+import type {
+  ChatTurnItem,
+  DailyQuota,
+  DailyVocabPayload,
+  PhoneticRule,
+  ScenarioItem,
+  UiLang,
+  UserProfile,
+  UserVocabWord,
+  WordAssessment,
+} from '../src/types.ts';
+
+const LANGS: UiLang[] = ['uz_latn', 'uz_cyrl', 'ru', 'en'];
+const everywhere = (text: string) => ({ uz_latn: text, uz_cyrl: text, ru: text, en: text });
+const nothing = () => undefined;
+
+const user = {
+  id: 'u1',
+  displayName: 'Dilnoza Karimova',
+  cefrLevel: 'B1',
+  currentStreak: 3,
+  sessionsCount: 5,
+  practicedToday: false,
+  isPro: false,
+  learningGoal: 'IELTS',
+  progress: { currentCefr: 'B1', cefrScore: 47, nextLevel: 'B2', pointsToNextLevel: 15.4 },
+} as unknown as UserProfile;
+const quota = { isPro: false, accentTestsUsed: 0, accentTestsRemaining: 2 } as DailyQuota;
+const rule: PhoneticRule = {
+  id: 1,
+  code: 'voiceless_th',
+  ipa: '/θ/',
+  title: everywhere('/θ/ (jarangsiz th)'),
+  examples: ['think'],
+  commonMistakeUz: 'sink',
+  tip: everywhere('Til uchi tishlar orasida'),
+};
+const word = (over: Partial<UserVocabWord>): UserVocabWord => ({
+  id: 'w1',
+  userId: 'u1',
+  assignedDate: '2026-12-25',
+  word: 'reliable',
+  ipa: '/rɪˈlaɪəbəl/',
+  partOfSpeech: 'adjective',
+  cefrLevel: 'B1',
+  topic: 'work',
+  meaningLocalized: 'ishonchli',
+  examplesJson: [],
+  status: 'new',
+  usageCountInChat: 0,
+  targetUseCount: 3,
+  easeFactor: 2.5,
+  intervalDays: 1,
+  lastUsedAt: null,
+  createdAt: '',
+  updatedAt: '',
+  ...over,
+});
+const vocab = (dueTodayCount: number): DailyVocabPayload =>
+  ({
+    dateKey: '2026-12-25',
+    todayWords: [word({})],
+    allWords: [word({})],
+    dueWords: dueTodayCount > 0 ? [word({})] : [],
+    targetForChat: [],
+    stats: { dueTodayCount },
+  }) as unknown as DailyVocabPayload;
+
+function today(uiLang: UiLang, over: Partial<ComponentProps<typeof TodayView>> = {}): string {
+  return renderToStaticMarkup(
+    createElement(TodayView, {
+      token: 't',
+      user,
+      uiLang,
+      quota,
+      vocab: vocab(4),
+      rules: [rule],
+      stats: [{ ruleId: 1, attempts: 3, avgScore: 58 }],
+      accountButton: null,
+      onTalk: nothing,
+      onReviewWords: nothing,
+      onOpenSounds: nothing,
+      onPickGoal: nothing,
+      ...over,
+    } as ComponentProps<typeof TodayView>),
+  );
+}
+
+describe('Today screen', () => {
+  it('shows what is left to do and the weakest sound in every language', () => {
+    for (const uiLang of LANGS) {
+      const t = TRANSLATIONS[uiLang];
+      const html = today(uiLang);
+      expect(html).toContain(t.planWordsTodo(4));
+      expect(html).toContain(t.planTalkTodo);
+      expect(html).toContain(t.planSoundTodo);
+      expect(html).toContain('/θ/');
+      expect(html).toContain('58%');
+      expect(html).not.toContain('is-done');
+      expect(html).not.toContain(t.goalAsk);
+    }
+  });
+
+  it('ticks off finished steps', () => {
+    const t = TRANSLATIONS.uz_latn;
+    const html = today('uz_latn', {
+      user: { ...user, practicedToday: true },
+      quota: { ...quota, accentTestsUsed: 1 },
+      vocab: vocab(0),
+    });
+    expect(html.match(/row is-done/g)).toHaveLength(3);
+    expect(html).toContain(t.planTalkDone);
+  });
+
+  it('does not claim the words are done while they are still loading', () => {
+    expect(today('uz_latn', { vocab: null })).not.toContain('is-done');
+  });
+
+  it('asks a newcomer for a goal', () => {
+    const html = today('en', { user: { ...user, sessionsCount: 0 } });
+    expect(html).toContain(TRANSLATIONS.en.goalAsk);
+  });
+
+  it('continues with the question the learner has to answer', () => {
+    expect(openQuestion('Same here! I go to the park. Where do you like to walk?')).toBe(
+      'Where do you like to walk?',
+    );
+    expect(openQuestion('What do you do? Tell me more.')).toBe('What do you do?');
+    expect(openQuestion('Tell me about your city')).toBe('Tell me about your city');
+  });
+});
+
+describe('Practice screens', () => {
+  const common = { token: 't', targetAccent: 'US' as const, accountButton: null };
+  const scene = (slug: string, isFreeTier: boolean): ScenarioItem =>
+    ({
+      slug,
+      mode: 'IELTS',
+      isFreeTier,
+      cefrTarget: 'B2',
+      titleJson: everywhere(slug),
+      descriptionJson: everywhere('...'),
+      missionTasks: '',
+    }) as unknown as ScenarioItem;
+
+  it('offers the review when words are due, and only then', () => {
+    const words = (dueCount: number) =>
+      renderToStaticMarkup(
+        createElement(WordsView, {
+          ...common,
+          uiLang: 'uz_latn',
+          vocab: vocab(dueCount),
+          startReview: false,
+          onReviewStarted: nothing,
+          onVocabUpdated: nothing,
+          onPractise: nothing,
+          onTalk: nothing,
+        }),
+      );
+    expect(words(1)).toContain(TRANSLATIONS.uz_latn.reviewTitle(1));
+    expect(words(1)).toContain('review-call');
+    expect(words(0)).not.toContain('review-call');
+  });
+
+  it('names sounds without repeating their symbol and opens the one asked for', () => {
+    expect(soundName('/θ/ (jarangsiz th)')).toBe('Jarangsiz th');
+    expect(soundName('/w/ va /v/ farqi')).toBe('/w/ va /v/ farqi');
+    const html = renderToStaticMarkup(
+      createElement(SoundsView, {
+        ...common,
+        uiLang: 'uz_latn',
+        sentences: [],
+        rules: [rule],
+        stats: [],
+        quota,
+        focusRuleId: 1,
+        onQuotaUpdated: nothing,
+        onProgressUpdated: nothing,
+        onShare: nothing,
+        onOpenWaitlist: nothing,
+      }),
+    );
+    expect(html).toContain('Til uchi tishlar orasida');
+    expect(html).toContain(TRANSLATIONS.uz_latn.testsLeft(2));
+  });
+
+  it('locks Pro scenes for free learners only', () => {
+    const scenes = (isPro: boolean) =>
+      renderToStaticMarkup(
+        createElement(ScenesView, {
+          ...common,
+          user: { ...user, isPro },
+          uiLang: 'en',
+          scenarios: [scene('free', true), scene('paid', false)],
+          onQuotaUpdated: nothing,
+          onProgressUpdated: nothing,
+          onOpenWaitlist: nothing,
+        }),
+      );
+    expect(scenes(false).match(/Pro<\/span>/g)).toHaveLength(1);
+    expect(scenes(true)).not.toMatch(/Pro<\/span>/);
+  });
+
+  it('gives every icon-only button a name', () => {
+    const html = today('en');
+    for (const [button, content] of html.matchAll(/<button[^>]*>(.*?)<\/button>/gs)) {
+      const text = (content ?? '').replace(/<[^>]+>/g, '').trim();
+      expect(text !== '' || button.includes('aria-label='), button).toBe(true);
+    }
+  });
+});
+
+describe('Feedback on a turn', () => {
+  const score = (w: string, color: WordAssessment['color']): WordAssessment => ({
+    word: w,
+    score: color === 'green' ? 95 : 50,
+    color,
+    uz_rule_id: null,
+    tip_localized: '',
+  });
+  const turn = {
+    id: 't1',
+    createdAt: '',
+    heardText: 'I sink so',
+    intendedEnglish: 'I think so',
+    betterVariant: 'I believe so.',
+    upgradeReasonUz: '',
+    aiReply: 'Why?',
+    turnStatus: 'continue_chat',
+    retryTarget: '',
+    intelligibilityPct: 78,
+    cefr: 'B1',
+    words: [score('think', 'red')],
+    pinpointFixes: [{ word: 'think', wrong_part: 'th', how_to_fix_uz: 'Til uchi' }],
+  } as unknown as ChatTurnItem;
+  const render = (over: Partial<ChatTurnItem>) =>
+    renderToStaticMarkup(
+      createElement(Feedback, {
+        turn: { ...turn, ...over },
+        t: TRANSLATIONS.uz_latn,
+        say: { say: async () => undefined, isSaying: () => false },
+        onReplayFeedback: nothing,
+        onPlayMine: nothing,
+      } as unknown as ComponentProps<typeof Feedback>),
+    );
+
+  it('scores pronunciation of spoken turns but never of typed ones', () => {
+    expect(render({})).toContain('78%');
+    expect(render({ typed: true })).not.toContain('78%');
+    expect(render({ typed: true })).toContain('I believe so.');
+  });
+
+  it('puts each score on its own word even when the AI skipped some', () => {
+    const marked = markWords('I think, that I think so', [
+      score('think', 'red'),
+      score('think', 'green'),
+      score('missing', 'red'),
+    ]);
+    expect(marked.map((m) => m.assessment?.color ?? null)).toEqual([
+      null,
+      'red',
+      null,
+      null,
+      'green',
+      null,
+    ]);
+    expect(markWords('', [])).toEqual([]);
+  });
+});
+
+describe('Voice pattern', () => {
+  it('stays inside the cloth in every state and opens with the voice', () => {
+    for (const mode of ['idle', 'live', 'busy', 'play'] as WaveMode[]) {
+      for (let time = 0; time < 4000; time += 170) {
+        for (const distance of [0, 7, 40]) {
+          const opening = threadOpening(mode, distance, time, [0.2, 1]);
+          expect(opening).toBeGreaterThanOrEqual(0);
+          expect(opening).toBeLessThanOrEqual(1);
+        }
+      }
+    }
+    expect(threadOpening('live', 0, 0, [0.9])).toBeGreaterThan(threadOpening('live', 0, 0, [0]));
+  });
+});
