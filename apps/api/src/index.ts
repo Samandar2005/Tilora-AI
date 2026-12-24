@@ -1,43 +1,19 @@
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { PrismaClient } from '@prisma/client';
 import { Redis } from 'ioredis';
 import { startTelegramPolling } from './bot/telegramBot.js';
 import { env } from './config/env.js';
 import { assertSafeServerConfig } from './config/startupGuard.js';
-import { seedScenarios } from './domain/seedScenarios.js';
 import { attachCooldownRedis, llmProviderCooldown } from './integrations/providerCooldown.js';
 import { buildApp } from './server.js';
 import { ensureDefaultProAccount } from './services/accountService.js';
 import { AttemptLimiter } from './services/attemptLimiter.js';
 import { QuotaGuard } from './services/quotaGuard.js';
-import {
-  FileBackedTiloraStore,
-  PrismaTiloraStore,
-  type TiloraStore,
-} from './store/tiloraStore.js';
+import { openStore } from './store/openStore.js';
 
 async function bootstrap(): Promise<void> {
   assertSafeServerConfig(env);
 
-  let prisma: PrismaClient | null = null;
   let redis: Redis | null = null;
-  let store: TiloraStore;
-
-  if (env.DATABASE_URL.trim()) {
-    prisma = new PrismaClient();
-    await prisma.$connect();
-    const seeded = await seedScenarios(prisma);
-    store = new PrismaTiloraStore(prisma);
-    console.log(`[TiloraAPI] PostgreSQL (Prisma) ulandi (${seeded} ssenariy sinxronlandi).`);
-  } else {
-    const monorepoRoot = existsSync(resolve(process.cwd(), 'apps', 'api'))
-      ? process.cwd()
-      : resolve(process.cwd(), '..', '..');
-    const devStorePath = resolve(monorepoRoot, '.data', 'tilora-dev-store.json');
-    store = new FileBackedTiloraStore(devStorePath);
-    console.warn(`[TiloraAPI] DATABASE_URL kiritilmagan — FileBackedTiloraStore (${devStorePath}) rejimida ishlamoqda.`);
-  }
+  const { store, close: closeStore } = await openStore();
 
   const proSeed = await ensureDefaultProAccount(store);
   if (proSeed) {
@@ -77,7 +53,7 @@ async function bootstrap(): Promise<void> {
     botAbort.abort();
     await app.close();
     if (redis) await redis.quit();
-    if (prisma) await prisma.$disconnect();
+    await closeStore();
     process.exit(0);
   };
 

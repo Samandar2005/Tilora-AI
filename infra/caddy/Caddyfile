@@ -1,0 +1,19 @@
+# Public entrance of the server: HTTPS certificates are issued and renewed automatically.
+# API_DOMAIN must already point (DNS A record) to this server.
+{$API_DOMAIN} {
+	encode zstd gzip
+
+	# Only the containers talk to these, over the private Docker network
+	@internal path /api/v1/internal /api/v1/internal/*
+	handle @internal {
+		respond 404
+	}
+
+	handle /ws/* {
+		reverse_proxy voice-gateway:8080
+	}
+
+	handle {
+		reverse_proxy api:3000
+	}
+}

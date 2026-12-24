@@ -3,7 +3,12 @@ import multipart from '@fastify/multipart';
 import type { SessionMode } from '@prisma/client';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { parseLoginIdentifier } from './auth/passwordAuth.js';
+import { normalizeEmail, parseLoginIdentifier, verifyPassword } from './auth/passwordAuth.js';
+import {
+  isPasswordResetTokenValid,
+  readPasswordResetUserId,
+  signPasswordResetToken,
+} from './auth/passwordReset.js';
 import { matchesSharedSecret } from './auth/sharedSecret.js';
 import {
   verifyTelegramInitData,
@@ -67,13 +72,19 @@ import {
 } from './services/accountService.js';
 import { AttemptLimiter } from './services/attemptLimiter.js';
 import { buildB2BStudentsCsv, type StudentSpeakingRow } from './services/b2bTeachers.js';
+import { buildPasswordResetMail, createMailer, type SendMail } from './services/mailer.js';
 import {
   getTashkentDateKey,
   QuotaExceededError,
   type DailyQuotaState,
   type QuotaGuard,
 } from './services/quotaGuard.js';
-import type { TiloraStore, UserRecord, UserVocabWordRecord } from './store/tiloraStore.js';
+import type {
+  AccountAuthState,
+  TiloraStore,
+  UserRecord,
+  UserVocabWordRecord,
+} from './store/tiloraStore.js';
 import { saveOptInTrainingSample } from './training/datasetCollector.js';
 
 export interface ServerDeps {
@@ -88,6 +99,8 @@ export interface ServerDeps {
   generateLlmFn?: typeof generateWithFallback;
   analyzeMemoryFn?: typeof analyzeAndUpdateLearnerMemory;
   measureAudioFn?: typeof measureAudioSeconds;
+  /** `null` turns password recovery by email off. */
+  sendMail?: SendMail | null;
 }
 
 declare module 'fastify' {
@@ -152,11 +165,13 @@ const AvatarUrlSchema = z
     'Rasm formati PNG, JPEG, WebP yoki HTTPS havola bo‘lishi kerak',
   );
 
+const NewPasswordSchema = z.string().min(6).max(100);
+
 const RegisterBody = z.object({
   username: z.string().min(3).max(32),
   email: z.string().email().optional().or(z.literal('')),
   displayName: z.string().min(1).max(60),
-  password: z.string().min(6).max(100),
+  password: NewPasswordSchema,
   uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).default('uz_latn'),
   targetAccent: z.enum(['US', 'UK']).default('US'),
   learningGoal: z.string().min(1).max(32).default('IELTS'),
@@ -171,6 +186,15 @@ const LOGIN_LIMITS = {
 };
 /** High enough for a whole class registering from one school network. */
 const REGISTER_LIMIT = { maxPerIp: 60, windowSec: 60 * 60 };
+
+/** Letters are sent to addresses strangers type in, so both sides are limited. */
+const FORGOT_PASSWORD_LIMITS = {
+  oneIp: { max: 20, windowSec: 60 * 60 },
+  oneEmail: { max: 3, windowSec: 60 * 60 },
+};
+const RESET_PASSWORD_LIMIT = { maxPerIp: 30, windowSec: 15 * 60 };
+/** Wrong passwords typed inside an open session, e.g. on a phone somebody left unlocked. */
+const CONFIRM_PASSWORD_LIMIT = { max: 5, windowSec: 15 * 60 };
 
 const LoginBody = z.object({
   identifier: z.string().min(2).max(120),
@@ -272,6 +296,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   };
 
   const attempts = deps.attemptLimiter ?? new AttemptLimiter();
+  const sendMail = deps.sendMail === undefined ? createMailer() : deps.sendMail;
 
   /** The caller's address, or `null` when it is only the address of a proxy we do not know about. */
   const clientIp = (req: FastifyRequest): string | null => {
@@ -391,26 +416,25 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     };
   };
 
+  const unauthorized = (message: string): Error & { statusCode: number } =>
+    Object.assign(new Error(message), { statusCode: 401 });
+
+  /** Accepts a token only while its account exists and its session has not been ended. */
   const requireAuth = async (req: FastifyRequest): Promise<TiloraTokenClaims> => {
     const token = extractBearer(req);
-    if (!token) {
-      const err = new Error('Authorization Bearer token talab qilinadi') as Error & {
-        statusCode?: number;
-      };
-      err.statusCode = 401;
-      throw err;
-    }
+    if (!token) throw unauthorized('Authorization Bearer token talab qilinadi');
+    let claims: TiloraTokenClaims;
     try {
-      const claims = verifyTiloraToken(token, env.JWT_SECRET);
-      req.authClaims = claims;
-      return claims;
+      claims = verifyTiloraToken(token, env.JWT_SECRET);
     } catch (e) {
-      const err = new Error(e instanceof Error ? e.message : 'Invalid token') as Error & {
-        statusCode?: number;
-      };
-      err.statusCode = 401;
-      throw err;
+      throw unauthorized(e instanceof Error ? e.message : 'Invalid token');
     }
+    const account = await deps.store.getAuthState(claims.sub);
+    if (!account || account.sessionVersion !== (claims.sv ?? 0)) {
+      throw unauthorized('Sessiya tugagan, iltimos qayta kiring.');
+    }
+    req.authClaims = claims;
+    return claims;
   };
 
   const consumeForUser = async (
@@ -615,6 +639,158 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     return buildAuthSessionResponse(deps.quotaGuard, user);
   });
 
+  // Password recovery. The answer never tells whether the address belongs to an account.
+  app.post('/api/v1/auth/password/forgot', async (req, reply) => {
+    const { email } = z.object({ email: z.string().max(120).email() }).parse(req.body ?? {});
+    if (!sendMail || !env.TMA_WEB_URL.trim()) {
+      return reply.status(503).send({
+        error: 'MAIL_NOT_CONFIGURED',
+        message: 'Parolni email orqali tiklash hozircha ishlamaydi.',
+      });
+    }
+    const ip = clientIp(req);
+    if (ip) {
+      const { max, windowSec } = FORGOT_PASSWORD_LIMITS.oneIp;
+      const res = await attempts.hit(`forgot:ip:${ip}`, max, windowSec);
+      if (!res.allowed) return tooManyAttempts(reply, res.retryAfterSec);
+    }
+
+    const sendResetLink = async () => {
+      const address = normalizeEmail(email);
+      const { max, windowSec } = FORGOT_PASSWORD_LIMITS.oneEmail;
+      if (!(await attempts.hit(`forgot:email:${address}`, max, windowSec)).allowed) return;
+      const user = await deps.store.findUserByEmail(address);
+      if (!user) return;
+      const account = await deps.store.getAuthState(user.id);
+      if (!account?.passwordHash) return;
+      const token = signPasswordResetToken(
+        {
+          userId: user.id,
+          passwordHash: account.passwordHash,
+          sessionVersion: account.sessionVersion,
+        },
+        env.JWT_SECRET,
+      );
+      await sendMail(buildPasswordResetMail(address, user.uiLang, env.TMA_WEB_URL.trim(), token));
+    };
+    // Not awaited: the time a letter takes would give away that the account exists
+    void sendResetLink().catch((err: unknown) => {
+      console.error('[Mailer] Tiklash xati yuborilmadi:', err instanceof Error ? err.message : err);
+    });
+    return { ok: true };
+  });
+
+  app.post('/api/v1/auth/password/reset', async (req, reply) => {
+    const body = z
+      .object({ token: z.string().min(10).max(600), password: NewPasswordSchema })
+      .parse(req.body ?? {});
+    const ip = clientIp(req);
+    if (ip) {
+      const { maxPerIp, windowSec } = RESET_PASSWORD_LIMIT;
+      const res = await attempts.hit(`reset:ip:${ip}`, maxPerIp, windowSec);
+      if (!res.allowed) return tooManyAttempts(reply, res.retryAfterSec);
+    }
+    const userId = readPasswordResetUserId(body.token);
+    const account = userId ? await deps.store.getAuthState(userId) : null;
+    const valid =
+      userId !== null &&
+      Boolean(account?.passwordHash) &&
+      isPasswordResetTokenValid(
+        body.token,
+        {
+          userId,
+          passwordHash: account?.passwordHash ?? '',
+          sessionVersion: account?.sessionVersion ?? 0,
+        },
+        env.JWT_SECRET,
+      );
+    const user =
+      valid && account
+        ? await deps.store.setPassword(userId, body.password, account.sessionVersion)
+        : null;
+    if (!user) {
+      return reply.status(400).send({
+        error: 'RESET_LINK_INVALID',
+        message: 'Havola eskirgan yoki ishlatib bo‘lingan. Yangisini so‘rang.',
+      });
+    }
+    return buildAuthSessionResponse(deps.quotaGuard, user);
+  });
+
+  /**
+   * Asks for the password again before a change that would lock the owner out or cannot be undone.
+   * Returns the account, or `null` after it has sent the refusal itself.
+   */
+  const confirmPassword = async (
+    reply: FastifyReply,
+    userId: string,
+    password: string | undefined,
+  ): Promise<AccountAuthState | null> => {
+    const account = await deps.store.getAuthState(userId);
+    if (!account) throw unauthorized('Akkaunt topilmadi, iltimos qayta kiring.');
+    if (!account.passwordHash) return account; // Telegram-only: Telegram itself is the sign-in
+    const key = `confirm:${userId}`;
+    const { max, windowSec } = CONFIRM_PASSWORD_LIMIT;
+    const attempt = await attempts.hit(key, max, windowSec);
+    if (!attempt.allowed) {
+      await tooManyAttempts(reply, attempt.retryAfterSec);
+      return null;
+    }
+    if (!(await verifyPassword(password ?? '', account.passwordHash))) {
+      await reply.status(403).send({ error: 'INVALID_PASSWORD', message: 'Parol noto‘g‘ri.' });
+      return null;
+    }
+    await attempts.clear(key);
+    return account;
+  };
+
+  const refuseWithoutPassword = (reply: FastifyReply) =>
+    reply.status(400).send({
+      error: 'NO_PASSWORD_LOGIN',
+      message: 'Bu akkauntga faqat Telegram orqali kiriladi.',
+    });
+
+  app.post('/api/v1/account/password', async (req, reply) => {
+    const claims = await requireAuth(req);
+    const body = z
+      .object({ currentPassword: z.string().max(100).optional(), newPassword: NewPasswordSchema })
+      .parse(req.body ?? {});
+    const account = await confirmPassword(reply, claims.sub, body.currentPassword);
+    if (!account) return reply;
+    if (!account.passwordHash) return refuseWithoutPassword(reply);
+    const user = await deps.store.setPassword(
+      claims.sub,
+      body.newPassword,
+      account.sessionVersion,
+    );
+    if (!user) throw unauthorized('Sessiya tugagan, iltimos qayta kiring.');
+    return buildAuthSessionResponse(deps.quotaGuard, user);
+  });
+
+  app.post('/api/v1/account/email', async (req, reply) => {
+    const claims = await requireAuth(req);
+    const body = z
+      .object({ email: z.string().max(120).email(), password: z.string().max(100) })
+      .parse(req.body ?? {});
+    const account = await confirmPassword(reply, claims.sub, body.password);
+    if (!account) return reply;
+    if (!account.passwordHash) return refuseWithoutPassword(reply);
+    const user = await deps.store.setEmail(claims.sub, body.email);
+    if (!user) throw unauthorized('Akkaunt topilmadi, iltimos qayta kiring.');
+    return {
+      user: serializePublicUser(user),
+      quota: await deps.quotaGuard.getQuotaState(user.id, user.isPro),
+    };
+  });
+
+  app.delete('/api/v1/account', async (req, reply) => {
+    const claims = await requireAuth(req);
+    const body = z.object({ password: z.string().max(100).optional() }).parse(req.body ?? {});
+    if (!(await confirmPassword(reply, claims.sub, body.password))) return reply;
+    await deps.store.deleteUser(claims.sub);
+    return { deleted: true };
+  });
+
   app.get('/api/v1/account/me', async (req, reply) => {
     const claims = await requireAuth(req);
     const user = await loadUser(claims.sub);
@@ -734,7 +910,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const token = extractBearer(req);
     let userStats: Awaited<ReturnType<TiloraStore['listPhonemeStats']>> = [];
     if (token) {
-      const claims = verifyTiloraToken(token, env.JWT_SECRET);
+      const claims = await requireAuth(req);
       userStats = await deps.store.listPhonemeStats(claims.sub);
     }
 
@@ -1430,6 +1606,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const body = z
       .object({
         userId: z.string(),
+        /** From the token the gateway checked: only its signature, not whether it was revoked. */
+        sessionVersion: z.number().int().min(0).default(0),
         scenarioSlug: z.string().default('free-talk-daily'),
         audioBase64: z.string().min(10),
         mimeType: z.string().default('audio/wav'),
@@ -1440,8 +1618,10 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       .parse(req.body);
 
     const user = await loadUser(body.userId);
-    if (!user) {
-      return reply.status(404).send({ error: 'ACCOUNT_NOT_FOUND', message: 'Akkaunt topilmadi.' });
+    if (!user || user.sessionVersion !== body.sessionVersion) {
+      return reply
+        .status(401)
+        .send({ error: 'SESSION_ENDED', message: 'Sessiya tugagan, iltimos qayta kiring.' });
     }
 
     const sessionUuid = createAnonymousSessionUuid();

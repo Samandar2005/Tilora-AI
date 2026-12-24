@@ -77,6 +77,9 @@ const EnvSchema = z.object({
   // Auth & Inter-Service Secrets
   JWT_SECRET: secretOrDevDefault(DEV_JWT_SECRET),
   INTERNAL_GATEWAY_SECRET: secretOrDevDefault(DEV_GATEWAY_SECRET),
+  /** SMTP service for password reset letters, e.g. `smtps://user:password@smtp.example.com:465`. */
+  SMTP_URL: z.string().optional().default(''),
+  MAIL_FROM: z.string().optional().default(''),
   /** Enables the local PRO QA account (`samandar_pro`); ignored outside APP_ENV=development. */
   SEED_PRO_PASSWORD: z.string().optional().default(''),
 

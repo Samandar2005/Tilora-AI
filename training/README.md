@@ -12,6 +12,7 @@ Ushbu papka **O'zbekcha aksentli inglizcha nutqni** (va o'zbek-ingliz aralash nu
 3. **3-Qatlam (Model Fine-Tuning):**
    * `train_whisper_lora.py` — `openai/whisper-large-v3-turbo` ni **PEFT LoRA** orqali o'zbekcha aksentli inglizcha va o'zbek-ingliz nutqiga moslash (`--commercial-only` qo'llab-quvvatlaydi).
    * `train_phoneme_gop.py` — `wav2vec2` CTC fonema tanuvchi modelini o'qitish (**Goodness of Pronunciation / GOP**).
+   * **Yorliqlar qoidasi (`spoken_labels.py`):** ikkala model ham kutilgan matnni emas, **aslida aytilganini** o'rganadi, aks holda "sree" deganni "three" deb yashirishga o'rganib qoladi. Whisper faqat so'zma-so'z transkripti bor yozuvlarni (rozilik bergan foydalanuvchilar + xatosiz o'qilgan ochiq namunalar), fonema modeli esa inson belgilagan tovushlarni (IPA yoki SpeechOcean762 `mispronunciations`) oladi. Bunday yorlig'i yo'q yozuv o'tkazib yuboriladi va soni ekranga chiqadi. Avval yuklangan `manifest.jsonl` da bu yorliqlar yo'q: `npm run training:fetch-datasets` ni qayta ishga tushiring.
    * `export_gemini_sft.ts` — Yig'ilgan va yuklangan namunalarni **Google Gemini Supervised Fine-Tuning (SFT)** JSONL formatiga eksport qilish.
 
 ## Ishga Tushirish

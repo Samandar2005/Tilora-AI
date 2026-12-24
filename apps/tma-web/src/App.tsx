@@ -20,6 +20,7 @@ import {
   fetchPhoneticsAndRules,
   fetchScenarios,
   getTelegramWebApp,
+  onSessionEnded,
   saveAuthToken,
   updateAccountProfile,
 } from './lib/apiClient.ts';
@@ -52,6 +53,13 @@ const HTML_LANG: Record<UiLang, string> = {
   en: 'en',
 };
 
+/** Takes the token out of a password reset link, and out of the address bar and history. */
+function takeResetToken(): string | null {
+  const token = window.location.hash.match(/^#reset=([\w.-]+)$/)?.[1] ?? null;
+  if (token) window.history.replaceState(null, '', window.location.pathname);
+  return token;
+}
+
 function resolveInitialTheme(): Theme {
   const saved = readStored(THEME_STORAGE_KEY);
   if (saved === 'dark' || saved === 'light') return saved;
@@ -66,6 +74,7 @@ export function App() {
   const [targetAccent, setTargetAccent] = useState<AccentTarget>('US');
   const [tab, setTab] = useState<Tab>('today');
 
+  const [resetToken, setResetToken] = useState<string | null>(takeResetToken);
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState(false);
   const [token, setToken] = useState<string | null>(null);
@@ -154,6 +163,27 @@ export function App() {
     }
   }, [enter]);
 
+  const logout = useCallback(() => {
+    saveAuthToken(null);
+    setSheet(null);
+    setTab('today');
+    setToken(null);
+    setUser(null);
+    setQuota(null);
+    setVocab(null);
+    setMemory(null);
+  }, []);
+
+  // The API refused the session: it expired, or the password was changed on another device
+  useEffect(
+    () =>
+      onSessionEnded(() => {
+        logout();
+        if (getTelegramWebApp()?.initData) void boot(); // Telegram can open a new one by itself
+      }),
+    [boot, logout],
+  );
+
   useEffect(() => {
     getTelegramWebApp()?.disableVerticalSwipes?.(); // scrolling a chat must not close the app
     void boot();
@@ -197,21 +227,25 @@ export function App() {
     if (token) void updateAccountProfile(token, next).catch(() => undefined);
   };
 
-  const logout = () => {
-    saveAuthToken(null);
-    setSheet(null);
-    setTab('today');
-    setToken(null);
-    setUser(null);
-    setQuota(null);
-    setVocab(null);
-    setMemory(null);
-  };
-
   const toggleDevTier = async () => {
     const session = await authenticateDevAccount(uiLang, !(user?.isPro ?? false));
     await enter(session);
   };
+
+  if (resetToken) {
+    return (
+      <AuthGate
+        uiLang={uiLang}
+        onChangeUiLang={setUiLang}
+        resetToken={resetToken}
+        onLeaveReset={() => setResetToken(null)}
+        onAuthenticated={(session) => {
+          setResetToken(null);
+          void enter({ ...session, mode: 'local' }).catch(() => setBootError(true));
+        }}
+      />
+    );
+  }
 
   if (booting) {
     return (
@@ -426,7 +460,7 @@ export function App() {
       )}
       {sheet === 'account' && (
         <AccountSheet
-          key={token}
+          key={user.id}
           token={token}
           user={user}
           uiLang={uiLang}
@@ -445,6 +479,14 @@ export function App() {
           onMemoryUpdated={setMemory}
           onOpenWaitlist={openWaitlist}
           onLogout={logout}
+          onSessionReplaced={(session) => {
+            setToken(session.token);
+            setUser(session.user);
+          }}
+          onDeleted={() => {
+            logout();
+            getTelegramWebApp()?.close?.(); // opening the app again would start a new account
+          }}
           onToggleDevTier={() => void toggleDevTier()}
         />
       )}

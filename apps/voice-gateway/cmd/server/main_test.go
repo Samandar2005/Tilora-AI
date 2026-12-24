@@ -4,6 +4,8 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -61,12 +63,17 @@ func TestRememberTurn(t *testing.T) {
 
 func dialGateway(t *testing.T) *websocket.Conn {
 	t.Helper()
+	return dialGatewayWithAPI(t, "")
+}
+
+func dialGatewayWithAPI(t *testing.T, apiURL string) *websocket.Conn {
+	t.Helper()
 	secret := strings.Repeat("a", 64)
-	server := httptest.NewServer(newGatewayMux(GatewayConfig{JWTSecret: secret, FreeDailyVoiceSec: 180}, nil))
+	server := httptest.NewServer(newGatewayMux(GatewayConfig{JWTSecret: secret, FreeDailyVoiceSec: 180, APIInternalURL: apiURL}, nil))
 	t.Cleanup(server.Close)
 
 	encode := base64.RawURLEncoding.EncodeToString
-	signed := encode([]byte(`{"alg":"HS256"}`)) + "." + encode([]byte(`{"sub":"learner","exp":4000000000}`))
+	signed := encode([]byte(`{"alg":"HS256"}`)) + "." + encode([]byte(`{"sub":"learner","sv":3,"exp":4000000000}`))
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(signed))
 
@@ -114,5 +121,33 @@ func TestAudioOverTheTurnLimitIsRejectedButTheConnectionStaysOpen(t *testing.T) 
 	}
 	if msg := readMessage(t, conn); !strings.Contains(msg, "EMPTY_AUDIO") {
 		t.Fatalf("expected EMPTY_AUDIO, got %s", msg)
+	}
+}
+
+func TestEndedSessionClosesTheConnection(t *testing.T) {
+	received := make(chan map[string]any, 1)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		received <- body
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(api.Close)
+
+	conn := dialGatewayWithAPI(t, api.URL)
+	if err := conn.WriteMessage(websocket.BinaryMessage, make([]byte, 64)); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"end"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if msg := readMessage(t, conn); !strings.Contains(msg, "SESSION_ENDED") {
+		t.Fatalf("expected SESSION_ENDED, got %s", msg)
+	}
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("the connection must be closed after the session ended")
+	}
+	if body := <-received; body["sessionVersion"] != float64(3) || body["userId"] != "learner" {
+		t.Fatalf("the API must get the session version from the token, got %v", body)
 	}
 }

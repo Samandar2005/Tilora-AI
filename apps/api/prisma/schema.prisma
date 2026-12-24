@@ -47,6 +47,7 @@ model User {
   email              String?      @unique
   displayName        String       @default("Tilora Learner")
   passwordHash       String?
+  sessionVersion     Int          @default(0) // Parol o'zgarganda oshadi, eski tokenlar bekor bo'ladi
   avatarUrl          String?
   uiLang             UiLang       @default(uz_latn)
   targetAccent       AccentTarget @default(US)

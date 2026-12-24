@@ -1,0 +1,309 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PrismaClient } from '@prisma/client';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { handleTelegramUpdate } from '../src/bot/telegramBot.js';
+import { SCENARIO_SEEDS } from '../src/domain/scenarios.js';
+import { seedScenarios } from '../src/domain/seedScenarios.js';
+import { QuotaGuard } from '../src/services/quotaGuard.js';
+import {
+  FileBackedTiloraStore,
+  InMemoryTiloraStore,
+  PrismaTiloraStore,
+  type ChatTurnRecord,
+  type TiloraStore,
+} from '../src/store/tiloraStore.js';
+
+/**
+ * Every store must behave the same: tests run on memory, production on PostgreSQL.
+ * The PostgreSQL part needs an empty, migrated database in `TEST_DATABASE_URL` (CI provides one).
+ */
+const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? '';
+const run = Math.random().toString(36).slice(2, 8);
+const DAY = '2026-12-25';
+
+interface Opened {
+  store: TiloraStore;
+  /** A second store on the same data, as after a restart. */
+  reopen: () => TiloraStore;
+  close: () => Promise<void>;
+}
+
+function openFile(): Opened {
+  const dir = mkdtempSync(join(tmpdir(), 'tilora-contract-'));
+  const path = join(dir, 'store.json');
+  return {
+    store: new FileBackedTiloraStore(path),
+    reopen: () => new FileBackedTiloraStore(path),
+    close: async () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+function openMemory(): Opened {
+  const store = new InMemoryTiloraStore();
+  return { store, reopen: () => store, close: async () => undefined };
+}
+
+async function openPostgres(): Promise<Opened> {
+  const prisma = new PrismaClient({ datasourceUrl: TEST_DATABASE_URL });
+  await prisma.$connect();
+  await seedScenarios(prisma);
+  return {
+    store: new PrismaTiloraStore(prisma),
+    reopen: () => new PrismaTiloraStore(prisma),
+    close: () => prisma.$disconnect(),
+  };
+}
+
+const turn = (heardText: string): ChatTurnRecord => ({
+  id: 't1',
+  createdAt: new Date().toISOString(),
+  heardText,
+  intendedEnglish: heardText,
+  betterVariant: '',
+  upgradeReasonUz: '',
+  aiReply: 'Why?',
+  turnStatus: 'continue_chat',
+  retryTarget: '',
+  intelligibilityPct: 80,
+  cefr: 'B1',
+});
+
+describe.each([
+  { name: 'memory', open: async () => openMemory(), skip: false },
+  { name: 'development file', open: async () => openFile(), skip: false },
+  { name: 'PostgreSQL', open: openPostgres, skip: !TEST_DATABASE_URL },
+])('$name store', ({ open, skip }) => {
+  describe.skipIf(skip)('keeps the contract', () => {
+    let opened: Opened;
+    let store: TiloraStore;
+    const accounts: string[] = [];
+    let counter = 0;
+
+    beforeAll(async () => {
+      opened = await open();
+      store = opened.store;
+    });
+    afterAll(async () => {
+      for (const id of accounts) await store.deleteUser(id);
+      await opened.close();
+    });
+
+    const createAccount = async (over: { email?: string | null; isPro?: boolean } = {}) => {
+      counter += 1;
+      const username = `contract_${run}_${counter}`;
+      const user = await store.createLocalAccount({
+        username,
+        email: `${username}@mail.example`,
+        displayName: 'Dilnoza',
+        password: 'first-password',
+        ...over,
+      });
+      accounts.push(user.id);
+      return user;
+    };
+    const telegramId = () =>
+      BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000));
+
+    it('creates a Telegram learner once and never overwrites their choices', async () => {
+      const id = telegramId();
+      const first = await store.upsertTelegramUser({
+        telegramId: id,
+        uiLang: 'ru',
+        displayName: 'Ali',
+      });
+      accounts.push(first.id);
+      await store.updateUserProfile(first.id, { uiLang: 'en', targetAccent: 'UK' });
+      const again = await store.upsertTelegramUser({
+        telegramId: id,
+        uiLang: 'ru',
+        displayName: 'Other',
+      });
+      expect(again).toMatchObject({
+        id: first.id,
+        displayName: 'Ali',
+        uiLang: 'en',
+        targetAccent: 'UK',
+        hasPassword: false,
+        sessionVersion: 0,
+        isPro: false,
+      });
+    });
+
+    it('signs in by username or email and refuses taken ones', async () => {
+      const user = await createAccount();
+      const name = user.username ?? '';
+      expect((await store.authenticateLocalAccount(name, 'first-password'))?.id).toBe(user.id);
+      expect(
+        (await store.authenticateLocalAccount(`${name}@MAIL.example`, 'first-password'))?.id,
+      ).toBe(user.id);
+      expect(await store.authenticateLocalAccount(name, 'wrong')).toBeNull();
+      expect((await store.findUserByEmail(`${name}@Mail.Example`))?.id).toBe(user.id);
+      await expect(
+        store.createLocalAccount({ username: name, displayName: 'X', password: 'abcdef' }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+    });
+
+    it('changes a password once per session version', async () => {
+      const user = await createAccount();
+      const results = await Promise.all([
+        store.setPassword(user.id, 'second-password', 0),
+        store.setPassword(user.id, 'third-password', 0),
+      ]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      expect((await store.getAuthState(user.id))?.sessionVersion).toBe(1);
+      expect(await store.authenticateLocalAccount(user.username ?? '', 'first-password')).toBeNull();
+      expect(await opened.reopen().getAuthState(user.id)).toMatchObject({ sessionVersion: 1 });
+    });
+
+    it('moves an email and keeps it unique', async () => {
+      const [a, b] = [await createAccount({ email: null }), await createAccount()];
+      await expect(store.setEmail(a.id, b.email ?? '')).rejects.toMatchObject({ statusCode: 409 });
+      const next = `moved_${run}@mail.example`;
+      expect((await store.setEmail(a.id, next.toUpperCase()))?.email).toBe(next);
+      expect((await store.setEmail(a.id, next))?.email).toBe(next);
+      expect((await store.findUserByEmail(next))?.id).toBe(a.id);
+    });
+
+    it('counts a daily quota correctly when requests arrive together', async () => {
+      const user = await createAccount();
+      await Promise.all(
+        Array.from({ length: 20 }, () =>
+          store.incrementDailyUsage(user.id, DAY, 'voiceSecUsed', 3),
+        ),
+      );
+      expect((await store.getDailyQuota(user.id, DAY)).voiceSecUsed).toBe(60);
+      expect((await store.getDailyQuota(user.id, '2026-12-26')).voiceSecUsed).toBe(0);
+    });
+
+    it('saves conversations, words, sounds and memory', async () => {
+      const user = await createAccount();
+      const other = await createAccount();
+      const thread = await store.upsertChatThread({
+        userId: user.id,
+        title: 'Talk',
+        turnsJson: [turn('I live in Tashkent')],
+        historyJson: [{ role: 'user', text: 'I live in Tashkent' }],
+      });
+      await store.upsertChatThread({ id: thread.id, userId: user.id, upgradesCount: 2 });
+      const saved = await opened.reopen().getChatThread(user.id, thread.id);
+      expect(saved).toMatchObject({ title: 'Talk', upgradesCount: 2 });
+      expect(saved?.turnsJson[0].heardText).toBe('I live in Tashkent');
+      expect(await store.getChatThread(other.id, thread.id)).toBeNull();
+      expect(await store.deleteChatThread(other.id, thread.id)).toBe(false);
+
+      const word = await store.upsertVocabWord({
+        userId: user.id,
+        assignedDate: DAY,
+        word: 'figure out',
+        meaningLocalized: 'tushunib olmoq',
+        examplesJson: [{ english: 'I figured it out.', localized: 'Men tushundim.' }],
+      });
+      const [used] = await store.incrementVocabUsageInChat(user.id, [word.id]);
+      expect(used.usageCountInChat).toBe(1);
+      expect((await store.listVocabWords(user.id, DAY)).map((w) => w.word)).toEqual(['figure out']);
+
+      await store.upsertPhonemeStat(user.id, 3, 60);
+      await store.upsertPhonemeStat(user.id, 3, 80);
+      expect(await store.listPhonemeStats(user.id)).toMatchObject([
+        { ruleId: 3, attempts: 2, avgScore: 70, lastScore: 80 },
+      ]);
+
+      await store.upsertLearnerMemoryProfile({
+        userId: user.id,
+        personaSummary: 'Dasturchi',
+        knownFacts: ['Toshkentda yashaydi'],
+        strengths: [],
+        weaknesses: ['/θ/'],
+        recurringInterests: [],
+        recommendedFocus: [],
+        coachDirective: '',
+        summaryLocalized: '',
+        analyzedTurnsCount: 1,
+      });
+      expect(await opened.reopen().getLearnerMemoryProfile(user.id)).toMatchObject({
+        personaSummary: 'Dasturchi',
+        knownFacts: ['Toshkentda yashaydi'],
+        weaknesses: ['/θ/'],
+      });
+    });
+
+    it('turns the Pro plan on and off', async () => {
+      const user = await createAccount({ isPro: true });
+      expect((await store.getUserById(user.id))?.isPro).toBe(true);
+      await store.setUserPro?.(user.id, false);
+      expect((await store.getUserById(user.id))?.isPro).toBe(false);
+    });
+
+    it('offers every scenario with its texts', async () => {
+      const slugs = (await store.listScenarios()).map((s) => s.slug);
+      expect(new Set(slugs)).toEqual(new Set(SCENARIO_SEEDS.map((s) => s.slug)));
+      const scenario = await store.getScenarioBySlug('dispatch-rate-negotiation');
+      expect(scenario?.titleJson.uz_latn).toBeTruthy();
+    });
+
+    it('removes everything that belonged to a deleted account, and nothing else', async () => {
+      const [gone, stays] = [await createAccount({ isPro: true }), await createAccount()];
+      for (const { id } of [gone, stays]) {
+        await store.upsertChatThread({ userId: id, title: 'Talk' });
+        await store.upsertVocabWord({
+          userId: id,
+          assignedDate: DAY,
+          word: 'reliable',
+          meaningLocalized: 'ishonchli',
+        });
+        await store.upsertPhonemeStat(id, 1, 50);
+        await store.incrementDailyUsage(id, DAY, 'textTurnsUsed', 1);
+        await store.addWaitlistEntry({ userId: id, desiredPlan: 'UZ_MONTHLY' });
+        await store.createConversationSession({
+          userId: id,
+          mode: 'FREE_TALK',
+          llmProvider: 'test',
+          accentProvider: 'test',
+          activeSpeechSec: 5,
+        });
+      }
+      const waiting = await store.getWaitlistCount();
+      expect(await store.deleteUser(gone.id)).toBe(true);
+      expect(await store.deleteUser(gone.id)).toBe(false);
+
+      const after = opened.reopen();
+      expect(await after.getUserById(gone.id)).toBeNull();
+      expect(await after.getAuthState(gone.id)).toBeNull();
+      expect(await after.listChatThreads(gone.id)).toEqual([]);
+      expect(await after.listVocabWords(gone.id)).toEqual([]);
+      expect(await after.listPhonemeStats(gone.id)).toEqual([]);
+      expect((await after.getDailyQuota(gone.id, DAY)).textTurnsUsed).toBe(0);
+      expect(await after.getWaitlistCount()).toBe(waiting - 1);
+      expect(await after.listChatThreads(stays.id)).toHaveLength(1);
+      expect(await after.listVocabWords(stays.id)).toHaveLength(1);
+      expect((await after.getUserById(stays.id))?.id).toBe(stays.id);
+    });
+
+    it('remembers the language chosen in the Telegram bot', async () => {
+      const from = { id: Number(telegramId() % 1_000_000_000_000n), first_name: 'Ali', language_code: 'en' };
+      const deps = { store, quotaGuard: new QuotaGuard(store, null) };
+      const say = async (text: string) => {
+        const actions = await handleTelegramUpdate(
+          { update_id: 1, message: { message_id: 1, chat: { id: from.id, type: 'private' }, from, text } },
+          deps,
+        );
+        return String(actions[0].payload.text);
+      };
+      expect(await say('/start')).toContain('Welcome');
+      await handleTelegramUpdate(
+        { update_id: 2, callback_query: { id: 'c1', from, data: 'lang:ru' } },
+        deps,
+      );
+      expect(await say('/start')).toContain('Здравствуйте');
+
+      const user = await opened.reopen().upsertTelegramUser({
+        telegramId: BigInt(from.id),
+        uiLang: 'en',
+      });
+      accounts.push(user.id);
+      expect(user).toMatchObject({ uiLang: 'ru', displayName: 'Ali' });
+    });
+  });
+});

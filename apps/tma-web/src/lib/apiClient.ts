@@ -28,6 +28,7 @@ interface TelegramWebApp {
   expand?: () => void;
   setHeaderColor?: (color: string) => void;
   disableVerticalSwipes?: () => void;
+  close?: () => void;
   HapticFeedback?: {
     impactOccurred?: (style: 'light' | 'medium' | 'heavy') => void;
     notificationOccurred?: (type: 'error' | 'success' | 'warning') => void;
@@ -97,6 +98,16 @@ export function triggerHaptic(type: 'success' | 'warning' | 'light' = 'light'): 
   }
 }
 
+let sessionEndedListener: (() => void) | null = null;
+
+/** Calls `listener` once when the API stops accepting the saved session (e.g. changed password). */
+export function onSessionEnded(listener: () => void): () => void {
+  sessionEndedListener = listener;
+  return () => {
+    if (sessionEndedListener === listener) sessionEndedListener = null;
+  };
+}
+
 async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -121,6 +132,11 @@ async function apiRequest<T>(
       errBody = (await res.json()) as { error?: string; message?: string };
     } catch {
       // Non-JSON response
+    }
+    // Several requests may fail together; only the first still finds the token saved
+    if (res.status === 401 && token && token === readSavedAuthToken()) {
+      saveAuthToken(null);
+      sessionEndedListener?.();
     }
     throw new ApiError(
       res.status,
@@ -176,6 +192,67 @@ export async function loginAccount(
   );
   saveAuthToken(res.token);
   return res;
+}
+
+export interface SessionResponse {
+  token: string;
+  user: UserProfile;
+  quota: DailyQuota;
+}
+
+/** Asks for a reset letter. Succeeds whether or not the address belongs to an account. */
+export async function requestPasswordReset(email: string): Promise<void> {
+  await apiRequest('/api/v1/auth/password/forgot', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function resetPassword(
+  resetToken: string,
+  password: string,
+): Promise<SessionResponse> {
+  const res = await apiRequest<SessionResponse>('/api/v1/auth/password/reset', {
+    method: 'POST',
+    body: JSON.stringify({ token: resetToken, password }),
+  });
+  saveAuthToken(res.token);
+  return res;
+}
+
+/** Ends every other session; the returned one continues on this device. */
+export async function changePassword(
+  token: string,
+  currentPassword: string,
+  newPassword: string,
+): Promise<SessionResponse> {
+  const res = await apiRequest<SessionResponse>(
+    '/api/v1/account/password',
+    { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) },
+    token,
+  );
+  saveAuthToken(res.token);
+  return res;
+}
+
+export async function changeEmail(
+  token: string,
+  email: string,
+  password: string,
+): Promise<{ user: UserProfile; quota: DailyQuota }> {
+  return apiRequest(
+    '/api/v1/account/email',
+    { method: 'POST', body: JSON.stringify({ email, password }) },
+    token,
+  );
+}
+
+export async function deleteAccount(token: string, password?: string): Promise<void> {
+  await apiRequest(
+    '/api/v1/account',
+    { method: 'DELETE', body: JSON.stringify({ password }) },
+    token,
+  );
 }
 
 export async function updateAccountProfile(

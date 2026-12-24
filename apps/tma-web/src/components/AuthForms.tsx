@@ -1,6 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
-import { loginAccount, registerAccount } from '../lib/apiClient.ts';
+import {
+  loginAccount,
+  registerAccount,
+  requestPasswordReset,
+  resetPassword,
+} from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
 import type { DailyQuota, UiLang, UserProfile } from '../types.ts';
 
@@ -11,7 +16,7 @@ export interface AuthSession {
 }
 
 /** Runs one submit at a time and keeps its error next to the button. */
-function useSubmit(t: TranslationPack) {
+export function useSubmit(t: TranslationPack) {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const submit = async (e: FormEvent, work: () => Promise<void>) => {
@@ -23,10 +28,11 @@ function useSubmit(t: TranslationPack) {
       await work();
     } catch (err) {
       setErrorMsg(errorText(err, t));
+    } finally {
       setLoading(false);
     }
   };
-  return { loading, errorMsg, submit };
+  return { loading, errorMsg, submit, clearError: () => setErrorMsg(null) };
 }
 
 export function LoginForm(props: {
@@ -169,6 +175,97 @@ export function RegisterForm(props: {
       <button type="submit" className="btn primary" disabled={loading}>
         {loading && <span className="spinner" />}
         {t.createAccount}
+      </button>
+    </form>
+  );
+}
+
+export function ForgotPasswordForm({ uiLang }: { uiLang: UiLang }) {
+  const t = TRANSLATIONS[uiLang];
+  const { loading, errorMsg, submit } = useSubmit(t);
+  const [email, setEmail] = useState('');
+  const [sent, setSent] = useState(false);
+
+  if (sent) {
+    return (
+      <p className="note good" role="status">
+        {t.forgotSent}
+      </p>
+    );
+  }
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) =>
+        void submit(e, async () => {
+          await requestPasswordReset(email.trim());
+          setSent(true);
+        })
+      }
+    >
+      <p className="muted">{t.forgotIntro}</p>
+      <label className="field">
+        Email
+        <input
+          type="email"
+          autoComplete="email"
+          required
+          maxLength={120}
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+      </label>
+      {errorMsg && (
+        <p className="note bad" role="alert">
+          {errorMsg}
+        </p>
+      )}
+      <button type="submit" className="btn primary" disabled={loading}>
+        {loading && <span className="spinner" />}
+        {t.forgotSend}
+      </button>
+    </form>
+  );
+}
+
+export function ResetPasswordForm(props: {
+  uiLang: UiLang;
+  resetToken: string;
+  onAuthenticated: (session: AuthSession) => void;
+}) {
+  const t = TRANSLATIONS[props.uiLang];
+  const { loading, errorMsg, submit } = useSubmit(t);
+  const [password, setPassword] = useState('');
+
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) =>
+        void submit(e, async () =>
+          props.onAuthenticated(await resetPassword(props.resetToken, password)),
+        )
+      }
+    >
+      <h2>{t.resetTitle}</h2>
+      <label className="field">
+        {t.passwordNewLabel}
+        <input
+          type="password"
+          autoComplete="new-password"
+          required
+          minLength={6}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      </label>
+      {errorMsg && (
+        <p className="note bad" role="alert">
+          {errorMsg}
+        </p>
+      )}
+      <button type="submit" className="btn primary" disabled={loading}>
+        {loading && <span className="spinner" />}
+        {t.resetSave}
       </button>
     </form>
   );

@@ -1,6 +1,6 @@
 import { env } from '../config/env.js';
 import { QuotaGuard } from '../services/quotaGuard.js';
-import { InMemoryTiloraStore } from '../store/tiloraStore.js';
+import { openStore } from '../store/openStore.js';
 import { startTelegramPolling } from './telegramBot.js';
 
 const controller = new AbortController();
@@ -11,7 +11,7 @@ async function main(): Promise<void> {
   if (!env.TELEGRAM_BOT_TOKEN.trim()) {
     throw new Error('TELEGRAM_BOT_TOKEN kiritilmagan');
   }
-  const store = new InMemoryTiloraStore();
+  const { store, close } = await openStore();
   const quotaGuard = new QuotaGuard(store, null);
   await startTelegramPolling({
     botToken: env.TELEGRAM_BOT_TOKEN,
@@ -22,6 +22,7 @@ async function main(): Promise<void> {
     allowDevPro: env.APP_ENV === 'development',
     signal: controller.signal,
   });
+  await close();
 }
 
 main().catch((err) => {

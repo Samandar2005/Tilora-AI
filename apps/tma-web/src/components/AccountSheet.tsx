@@ -12,6 +12,7 @@ import type {
 } from '../types.ts';
 import { LoginForm, RegisterForm, type AuthSession } from './AuthForms.tsx';
 import { Icon } from './Icon.tsx';
+import { SecuritySection } from './SecuritySection.tsx';
 import { LevelScale } from './TodayView.tsx';
 import { Avatar, Segmented, Sheet } from './ui.tsx';
 
@@ -38,6 +39,8 @@ export function AccountSheet(props: {
   onMemoryUpdated: (memory: LearnerMemoryProfile | null) => void;
   onOpenWaitlist: () => void;
   onLogout: () => void;
+  onSessionReplaced: (session: AuthSession) => void;
+  onDeleted: () => void;
   onToggleDevTier: () => void;
 }) {
   const t = TRANSLATIONS[props.uiLang];
@@ -313,6 +316,15 @@ export function AccountSheet(props: {
             ]}
           />
         </div>
+
+        <SecuritySection
+          token={props.token}
+          user={user}
+          uiLang={props.uiLang}
+          onSessionReplaced={props.onSessionReplaced}
+          onProfileUpdated={props.onProfileUpdated}
+          onDeleted={props.onDeleted}
+        />
 
         <div className="stack" style={{ gap: 4 }}>
           {!user.isPro && (

@@ -3,21 +3,15 @@ Tilora AI — Whisper-Large-v3-Turbo PEFT LoRA Fine-Tuning for Uzbek-Accented En
 ===================================================================================
 Trains Whisper with LoRA adapters on opt-in anonymized `manifest.jsonl` clips
 so STT preserves verbatim Uzbek-accented English and Uzlish code-switching.
+Labels are the words as they were said (see `spoken_labels.py`), never the expected sentence.
 """
 
 import argparse
-import json
 from pathlib import Path
 
+from spoken_labels import load_labelled_clips, require_clips, verbatim_label
 
-def load_manifest(manifest_path: Path) -> list[dict]:
-    records = []
-    with manifest_path.open("r", encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
-            if line:
-                records.append(json.loads(line))
-    return records
+BASE_MODEL = "openai/whisper-large-v3-turbo"
 
 
 def train_whisper_lora(
@@ -26,7 +20,15 @@ def train_whisper_lora(
     epochs: int,
     batch_size: int,
     commercial_only: bool = False,
+    base_model: str = BASE_MODEL,
 ) -> None:
+    clips, skipped = load_labelled_clips(manifest_path, verbatim_label, commercial_only)
+    require_clips(
+        clips,
+        skipped,
+        "Whisper needs clips with a verbatim transcript: recordings of learners who opted in.",
+    )
+
     import torch
     from datasets import Audio, Dataset
     from peft import LoraConfig, get_peft_model
@@ -37,27 +39,11 @@ def train_whisper_lora(
         WhisperProcessor,
     )
 
-    base_dir = manifest_path.parent
-    raw_rows = load_manifest(manifest_path)
-    if commercial_only:
-        raw_rows = [r for r in raw_rows if not str(r.get("license", "")).lower().startswith("cc-by-nc")]
-    if not raw_rows:
-        raise RuntimeError(f"No samples found in {manifest_path}")
-
-    dataset_rows = [
-        {
-            "audio": str((base_dir / row["audioPath"]).resolve()),
-            "text": (row.get("expectedText") or row.get("heardTranscript", ""))[:400],
-        }
-        for row in raw_rows
-        if (base_dir / row["audioPath"]).exists()
-    ]
-
+    dataset_rows = [{"audio": str(audio), "text": text} for audio, text in clips]
     ds = Dataset.from_list(dataset_rows).cast_column("audio", Audio(sampling_rate=16000))
-    model_id = "openai/whisper-large-v3-turbo"
-    processor = WhisperProcessor.from_pretrained(model_id, language="english", task="transcribe")
+    processor = WhisperProcessor.from_pretrained(base_model, language="english", task="transcribe")
     model = WhisperForConditionalGeneration.from_pretrained(
-        model_id,
+        base_model,
         torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
     )
 
@@ -119,8 +105,16 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--commercial-only", action="store_true")
+    parser.add_argument("--base-model", default=BASE_MODEL)
     opts = parser.parse_args()
-    train_whisper_lora(opts.manifest, opts.output, opts.epochs, opts.batch_size, opts.commercial_only)
+    train_whisper_lora(
+        opts.manifest,
+        opts.output,
+        opts.epochs,
+        opts.batch_size,
+        opts.commercial_only,
+        opts.base_model,
+    )
 
 
 if __name__ == "__main__":

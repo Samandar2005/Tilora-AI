@@ -28,6 +28,8 @@ import urllib.parse
 import urllib.request
 import wave
 
+from spoken_labels import spoken_phones
+
 HF_ROWS_URL = "https://datasets-server.huggingface.co/rows"
 USER_AGENT = "TiloraAI-DatasetBootstrap/1.0"
 
@@ -416,7 +418,8 @@ def fetch_speechocean762(
         try:
             data = fetch_json_with_retry(url, timeout=45)
         except Exception as err:
-            print(f"[warn] Skipping Speech Accent Archive slice {offset}..{offset + length}: {err}")
+            print(f"[warn] Skipping SpeechOcean762 rows {offset}..{offset + page_size}: {err}")
+            offset += page_size
             continue
         rows = data.get("rows", [])
         if not rows:
@@ -442,6 +445,9 @@ def fetch_speechocean762(
             file_name = f"{sample_id}.wav"
             clean_text = " ".join(str(row.get("text", "")).lower().split())
             expected_cap = clean_text[:1].upper() + clean_text[1:]
+            has_mistake = bool(phoneme_errors) or any(
+                w.get("mispronunciations") for w in row.get("words") or []
+            )
 
             dur_s = 0.0
             if not dry_run:
@@ -451,6 +457,9 @@ def fetch_speechocean762(
 
             entries.append(
                 {
+                    # What was said, for training; absent when the annotators could not name a sound
+                    "spokenPhones": spoken_phones(row.get("words") or []),
+                    "verbatimTranscript": "" if has_mistake else expected_cap,
                     "sampleId": sample_id,
                     "audioPath": f"audio/{file_name}",
                     "expectedText": expected_cap,

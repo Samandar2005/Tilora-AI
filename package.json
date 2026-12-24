@@ -19,5 +19,11 @@
     "training:export-sft": "tsx training/export_gemini_sft.ts",
     "training:fetch-datasets": "python training/fetch_public_datasets.py",
     "typecheck": "npm --workspace @tilora/api run typecheck && npm --workspace @tilora/tma-web run typecheck"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "deepmerge-ts": "^8.0.0",
+      "effect": "^3.22.1"
+    }
   }
 }

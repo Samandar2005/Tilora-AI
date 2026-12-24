@@ -218,6 +218,11 @@ svg {
   padding: 0 10px;
 }
 
+.btn.danger {
+  background: var(--weak);
+  color: var(--surface);
+}
+
 .btn.small {
   min-height: 44px;
   padding: 0 13px;
@@ -1680,6 +1685,10 @@ svg {
   min-height: 100dvh;
   padding: 24px;
   text-align: center;
+}
+
+.security-item form {
+  padding: 4px 16px 18px;
 }
 
 .gate {

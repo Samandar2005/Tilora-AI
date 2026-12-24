@@ -2,8 +2,15 @@ import { useState } from 'react';
 import { LANG_LABELS, TRANSLATIONS } from '../i18n/translations.ts';
 import type { UiLang } from '../types.ts';
 import { AbrWave } from './AbrWave.tsx';
-import { LoginForm, RegisterForm, type AuthSession } from './AuthForms.tsx';
+import {
+  ForgotPasswordForm,
+  LoginForm,
+  RegisterForm,
+  ResetPasswordForm,
+  type AuthSession,
+} from './AuthForms.tsx';
 import { BrandMark } from './BrandMark.tsx';
+import { Icon } from './Icon.tsx';
 import { Segmented } from './ui.tsx';
 
 /**
@@ -12,10 +19,13 @@ import { Segmented } from './ui.tsx';
 export function AuthGate(props: {
   uiLang: UiLang;
   onChangeUiLang: (lang: UiLang) => void;
+  /** From the link in a password reset letter. */
+  resetToken?: string | null;
+  onLeaveReset?: () => void;
   onAuthenticated: (session: AuthSession) => void;
 }) {
   const t = TRANSLATIONS[props.uiLang];
-  const [view, setView] = useState<'login' | 'register'>('login');
+  const [view, setView] = useState<'login' | 'register' | 'forgot'>('login');
 
   return (
     <main className="gate">
@@ -31,24 +41,58 @@ export function AuthGate(props: {
           </div>
         </div>
 
-        <Segmented
-          label={t.accountTitle}
-          value={view}
-          onChange={setView}
-          options={[
-            { value: 'login', label: t.accountTabLogin },
-            { value: 'register', label: t.accountTabRegister },
-          ]}
-        />
-
-        {view === 'login' ? (
-          <LoginForm uiLang={props.uiLang} onAuthenticated={props.onAuthenticated} />
+        {props.resetToken ? (
+          <>
+            <ResetPasswordForm
+              uiLang={props.uiLang}
+              resetToken={props.resetToken}
+              onAuthenticated={props.onAuthenticated}
+            />
+            <button
+              type="button"
+              className="btn plain"
+              onClick={() => {
+                props.onLeaveReset?.();
+                setView('forgot');
+              }}
+            >
+              {t.resetNewLink}
+            </button>
+          </>
+        ) : view === 'forgot' ? (
+          <>
+            <ForgotPasswordForm uiLang={props.uiLang} />
+            <button type="button" className="btn plain" onClick={() => setView('login')}>
+              <Icon name="back" />
+              {t.accountTabLogin}
+            </button>
+          </>
         ) : (
-          <RegisterForm
-            uiLang={props.uiLang}
-            offerDevPro={import.meta.env.DEV}
-            onAuthenticated={props.onAuthenticated}
-          />
+          <>
+            <Segmented
+              label={t.accountTitle}
+              value={view}
+              onChange={setView}
+              options={[
+                { value: 'login', label: t.accountTabLogin },
+                { value: 'register', label: t.accountTabRegister },
+              ]}
+            />
+            {view === 'login' ? (
+              <>
+                <LoginForm uiLang={props.uiLang} onAuthenticated={props.onAuthenticated} />
+                <button type="button" className="btn plain" onClick={() => setView('forgot')}>
+                  {t.forgotPassword}
+                </button>
+              </>
+            ) : (
+              <RegisterForm
+                uiLang={props.uiLang}
+                offerDevPro={import.meta.env.DEV}
+                onAuthenticated={props.onAuthenticated}
+              />
+            )}
+          </>
         )}
 
         <label className="field">

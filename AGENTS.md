@@ -47,10 +47,12 @@
 ---
 
 ## 4. Kataloglar va Asosiy Fayllar Xaritasi
-* `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `UserVocabWord`, `UserMemoryProfile`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`, `202612070003_vocab_and_memory`, `202612180001_daily_streak`, `202612250001_daily_usage_metrics`)
+* `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `UserVocabWord`, `UserMemoryProfile`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`, `202612070003_vocab_and_memory`, `202612180001_daily_streak`, `202612250001_daily_usage_metrics`, `202612250002_session_version`)
 * `apps/api/src/config/env.ts` — Zod env validatsiyasi va rol bo'yicha bitta Gemini kalit tanlash
 * `apps/api/src/config/startupGuard.ts` — Ochiq dev sirlar, qisqa sir, webhook sirisiz bot yoki production build ichida `APP_ENV=development` bo'lsa serverni ishga tushirmaydi
 * `apps/api/src/auth/passwordAuth.ts` & `telegramAuth.ts` — `scrypt` parol xeshlash + Telegram `initData` HMAC-SHA256 + 30 kunlik HS256 JWT
+* `apps/api/src/auth/passwordReset.ts` & `services/mailer.ts` — Bazaga yozilmaydigan, bir martalik parol tiklash havolasi (parol xeshiga bog'langan imzo, 30 daqiqa) va SMTP orqali xat (`SMTP_URL`, `MAIL_FROM`)
+* `apps/api/src/store/openStore.ts` — API va alohida bot uchun umumiy baza ulanishi (Postgres yoki lokal fayl)
 * `apps/api/src/domain/cefrProgress.ts` & `vocabEngine.ts` — Suhbatlar asosida dinamik CEFR (`A1`..`C2`), kuniga 10 ta so'z va har so'zga 10 tadan gap tuzuvchi + chatda ishlatilishini aniqlovchi dvigatel
 * `apps/api/src/domain/learnerText.ts` — Matn uchun nutq soniyasi bahosi va gap o'quvchining o'ziniki ekanini (CEFR uchun yaroqliligini) aniqlash
 * `apps/api/src/integrations/learnerMemoryAi.ts` — Chatlar, fonetik xatolar va lug'at asosida foydalanuvchi xotirasini (`UserMemoryProfile`, PII-tozalangan) tahlil qilib, keyingi barcha chatlarga uzatuvchi alohida AI agent
@@ -75,8 +77,8 @@
 * `apps/voice-gateway/` — Go WebSocket RAM-only audio shlyuzi va Redis kvota guard
 * `apps/tma-web/` — React 19 + Vite 6 Web & Telegram Mini App. 5 bo'lim: `TodayView` (bugungi reja), `TalkView` (jonli suhbat), `WordsView` (lug'at va kartochkali takrorlash), `SoundsView` (talaffuz testi + 12 tovush), `ScenesView` (roleplay va imtihon). Umumiy qismlar: `components/ui.tsx` (Sheet, Segmented, ListenButton, Avatar), `VoiceDock.tsx` (mikrofon/yozish paneli), `Feedback.tsx`, `AbrWave.tsx` + `lib/abr.ts` (abr naqshli ovoz to'lqini), `Icon.tsx`. 1000 px dan kengda chap yon panel, torda pastki navigatsiya
 * `apps/mobile/` — Flutter 3.47.7 mobil ilovasi (Android/iOS, Variant B Jonli Ovozli Yordamchi `LiveCoachView`, SM-2 lug'at, oflayn mashqlar, Opus 16kbps/VAD/Auto-Resume)
-* `training/` — 4-qatlamli O'zbek Aksent AI O'qitish quvuri (`fetch_public_datasets.py`, `train_whisper_lora.py`, `train_phoneme_gop.py`, `export_gemini_sft.ts`, `test_training_pipeline.py`, `requirements.txt`, `README.md`)
-* `infra/docker-compose.oracle.yml` — Oracle VM uchun yagona Docker Compose steki
+* `training/` — 4-qatlamli O'zbek Aksent AI O'qitish quvuri (`spoken_labels.py` — yorliq faqat aslida aytilganidan olinadi, `fetch_public_datasets.py`, `train_whisper_lora.py`, `train_phoneme_gop.py`, `export_gemini_sft.ts`, `test_training_pipeline.py`, `requirements.txt`, `README.md`)
+* `infra/docker-compose.oracle.yml` & `infra/caddy/Caddyfile` — Oracle VM uchun Docker Compose steki; tashqariga faqat Caddy (80/443, avtomatik HTTPS, `API_DOMAIN`) ochiq, `/api/v1/internal/*` yopiq
 * `.github/workflows/ci.yml` & `deploy.yml` — CI/CD pipeline'lar
 
 ---
@@ -88,7 +90,9 @@ npm run typecheck
 npm run build
 npm test
 npm run stress:50
-python -m py_compile apps/kokoro-tts/app.py training/fetch_public_datasets.py training/train_whisper_lora.py training/train_phoneme_gop.py training/test_training_pipeline.py
+# PrismaTiloraStore testlari faqat migratsiya qilingan bo'sh Postgres bilan ishlaydi (CI'da avtomatik):
+# TEST_DATABASE_URL=postgresql://... npm --workspace @tilora/api test
+python -m py_compile apps/kokoro-tts/app.py training/fetch_public_datasets.py training/train_whisper_lora.py training/train_phoneme_gop.py training/spoken_labels.py training/test_training_pipeline.py
 python -m unittest discover -s training -p "test_*.py" -v
 npm run training:fetch-datasets
 npm run training:export-sft
@@ -177,4 +181,12 @@ cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
   * Xatolar `lib/errorText.ts` orqali foydalanuvchi tilida chiqadi, yuborilmagan matn yo'qolmaydi. Yozma navbat (`typed`) talaffuz bahosini ko'rsatmaydi va o'rtacha tushunarlilikka kirmaydi. Lug'atda iboralar oralig'i saqlanadi (`figure out`). AI xotira ro'yxatlarida ichki kodlar o'rniga tovush nomlari foydalanuvchi tilida.
   * Eski `LiveVoiceCoach`, `VocabularyLab`, `AccentXRay`, `PhoneticsLibrary`, `RoleplayArena`, `AccountModal`, `ProWaitlistModal`, `ViralStoryCard`, `NavIcons` o'chirildi.
   * Tekshiruvlar: API `143/143`, TMA `28/28`, `stress:50` `50/50`; brauzerda barcha ekranlar 360/390/1280/1440 px, 4 til, kunduzgi/tungi mavzu, klaviatura, kontrast va server o'chgan holatda sinaldi (soxta AI server bilan).
+* **[Yakunlandi] 20-Bosqich (Auditdan Qolgan Server, Web, Infra va O'qitish Muammolari):**
+  * Akkaunt: parolni email orqali tiklash (`/auth/password/forgot|reset`), almashtirish (`/account/password`), email qo'shish (`/account/email`) va akkauntni barcha ma'lumoti bilan o'chirish (`DELETE /account`). Parol o'zgarsa yoki akkaunt o'chirilsa, eski tokenlar darhol bekor bo'ladi (`User.sessionVersion`, tokenda `sv`, Go shlyuzda ham). `requireAuth` har so'rovda akkaunt holatini tekshiradi. SMTP sozlanmagan serverda tiklash `503` qaytaradi.
+  * Telegram bot: tanlangan til hisobga saqlanadi (Mini App ham shuni oladi). `bot:poll` endi alohida xotira emas, API bilan bir xil bazani ishlatadi.
+  * Tarmoq: Caddy HTTPS proksi, API va shlyuz portlari faqat `127.0.0.1` da, `TRUST_PROXY_HOPS=1` compose ichida (`DEPLOY_TRUST_PROXY_HOPS`). Server uchun `API_DOMAIN` majburiy.
+  * Paketlar: `zod` 4, `vitest` 5, Prisma ichki paketlariga `overrides`; `npm audit` 0 zaiflik.
+  * O'qitish: Whisper va fonema modeli kutilgan matn emas, aslida aytilganini o'rganadi; fonema modeli harflar o'rniga IPA tovushlarida o'qitiladi. Ikkala skript kichik modellar bilan haqiqiy yozuvlarda ishga tushirib tekshirildi.
+  * CI: haqiqiy Postgres 16 da migratsiyalar, sxema mosligi va `storeContract.test.ts`; Compose va Caddyfile tekshiruvi.
+  * Tekshiruvlar: API `186/186` (10 tasi Postgres 16 da), TMA `33/33`, Go va Python testlari, `stress:50` `50/50`; tiklash, parol almashtirish va o'chirish brauzerda sinaldi.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

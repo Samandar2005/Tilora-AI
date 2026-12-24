@@ -21,6 +21,8 @@ export interface TiloraTokenClaims {
   tgId?: string;
   isPro: boolean;
   uiLang: UiLang;
+  /** `User.sessionVersion` when the token was issued; tokens from before this field count as 0. */
+  sv?: number;
   iat: number;
   exp: number;
 }

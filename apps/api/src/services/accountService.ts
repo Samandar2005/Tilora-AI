@@ -43,6 +43,7 @@ export interface PublicUserPayload {
   sessionsCount: number;
   avgIntelligibility: number;
   isPro: boolean;
+  hasPassword: boolean;
   progress: UserProgressSnapshot;
 }
 
@@ -87,6 +88,7 @@ export function serializePublicUser(
     sessionsCount: user.sessionsCount,
     avgIntelligibility: Math.round(user.avgIntelligibility * 10) / 10,
     isPro: user.isPro,
+    hasPassword: user.hasPassword,
     progress,
   };
 }
@@ -106,6 +108,7 @@ export async function buildAuthSessionResponse(
       tgId: user.telegramId !== null ? user.telegramId.toString() : undefined,
       isPro: user.isPro,
       uiLang: user.uiLang,
+      sv: user.sessionVersion,
     },
     env.JWT_SECRET,
     86_400 * 30, // 30-day persistent login session

@@ -6,6 +6,15 @@ export function errorText(err: unknown, t: TranslationPack): string {
   if (err instanceof TypeError) return t.connectionError; // how fetch reports a lost connection
   if (!(err instanceof ApiError)) return t.error;
   if (err.code === 'HTTP_ERROR') return t.connectionError; // a proxy answered instead of the API
+  const known: Record<string, string> = {
+    INVALID_CREDENTIALS: t.errCredentials,
+    INVALID_PASSWORD: t.errPassword,
+    TOO_MANY_ATTEMPTS: t.errTooMany,
+    RESET_LINK_INVALID: t.errResetLink,
+    MAIL_NOT_CONFIGURED: t.errMailOff,
+  };
+  if (known[err.code]) return known[err.code];
+  if (err.status === 409) return t.errTaken;
   if (err.status >= 500 || err.code === 'VALIDATION_ERROR') return t.error;
-  return err.message; // written by the API for the learner, such as "wrong password"
+  return err.message; // written by the API for the learner
 }

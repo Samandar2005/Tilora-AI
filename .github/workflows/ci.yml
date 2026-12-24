@@ -30,6 +30,23 @@ jobs:
     name: Typecheck, Build, Tests & Stress (API + TMA)
     runs-on: ubuntu-latest
     needs: secret-guard
+    services:
+      # Same version as production (infra/docker-compose.oracle.yml)
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tilora
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: tilora_test
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U tilora"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://tilora:ci-only@localhost:5432/tilora_test?schema=public
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -52,11 +69,35 @@ jobs:
       - name: Build @tilora/api
         run: npm run build
 
+      - name: Migrate the test database and compare it with the schema
+        working-directory: apps/api
+        run: |
+          DATABASE_URL="$TEST_DATABASE_URL" npx prisma migrate deploy --schema=prisma/schema.prisma
+          npx prisma migrate diff --from-url "$TEST_DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+
       - name: Run unit & integration tests (Vitest)
         run: npm test
 
       - name: Run 50-session 429 stress verification
         run: npm run stress:50
+
+  deploy-config-ci:
+    name: Validate Docker Compose & HTTPS Proxy Config
+    runs-on: ubuntu-latest
+    needs: secret-guard
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose and Caddyfile
+        env:
+          API_DOMAIN: api.example.test
+          POSTGRES_PASSWORD: ci-only
+        run: |
+          cp .env.example .env
+          docker compose -f infra/docker-compose.oracle.yml config --quiet
+          docker run --rm -e API_DOMAIN -v "$PWD/infra/caddy:/etc/caddy:ro" caddy:2-alpine \
+            caddy validate --config /etc/caddy/Caddyfile
 
   kokoro-and-gateway-ci:
     name: Validate Kokoro TTS (Python) & Voice Gateway (Go)
@@ -68,7 +109,7 @@ jobs:
 
       - name: Validate Kokoro TTS & training Python syntax + unit tests
         run: |
-          python3 -m py_compile apps/kokoro-tts/app.py training/fetch_public_datasets.py training/train_whisper_lora.py training/train_phoneme_gop.py training/test_training_pipeline.py
+          python3 -m py_compile apps/kokoro-tts/app.py training/fetch_public_datasets.py training/train_whisper_lora.py training/train_phoneme_gop.py training/spoken_labels.py training/test_training_pipeline.py
           python3 -m unittest discover -s training -p "test_*.py" -v
 
       - name: Setup Go & build Voice Gateway

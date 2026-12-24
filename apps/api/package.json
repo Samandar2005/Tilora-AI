@@ -25,13 +25,15 @@
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
     "ioredis": "^5.6.0",
-    "zod": "^3.24.2"
+    "nodemailer": "^11.1.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",
-    "prisma": "^6.6.0",
+    "@types/nodemailer": "^8.0.2",
+    "prisma": "^6.19.3",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",
-    "vitest": "^3.0.8"
+    "vitest": "^5.1.2"
   }
 }

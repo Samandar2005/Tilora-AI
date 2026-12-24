@@ -40,6 +40,8 @@ export interface UserProfile {
   sessionsCount: number;
   avgIntelligibility: number;
   isPro: boolean;
+  /** False for accounts that only sign in through Telegram. */
+  hasPassword: boolean;
   progress: UserProgressSnapshot;
 }
 

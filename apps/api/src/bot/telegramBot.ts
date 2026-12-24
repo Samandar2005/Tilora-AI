@@ -137,6 +137,7 @@ export async function handleTelegramUpdate(
     const user = await deps.store.upsertTelegramUser({
       telegramId: tgId,
       uiLang: inferLang(cq.from.language_code),
+      displayName: cq.from.first_name,
     });
 
     actions.push({
@@ -147,6 +148,8 @@ export async function handleTelegramUpdate(
     if (data.startsWith('lang:')) {
       const nextLang = data.slice(5) as UiLang;
       if (['uz_latn', 'uz_cyrl', 'ru', 'en'].includes(nextLang)) {
+        // Saved on the account, so later bot replies and the Mini App use it too
+        await deps.store.updateUserProfile(user.id, { uiLang: nextLang });
         actions.push({
           method: 'sendMessage',
           payload: {
@@ -212,6 +215,7 @@ export async function handleTelegramUpdate(
   const user = await deps.store.upsertTelegramUser({
     telegramId: tgId,
     uiLang: lang,
+    displayName: msg.from.first_name,
   });
   const text = msg.text.trim();
 

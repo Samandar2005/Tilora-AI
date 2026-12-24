@@ -27,6 +27,7 @@
 │   └── kokoro-tts/     # Self-hosted Kokoro-82M ONNX TTS (FastAPI)
 ├── training/           # Whisper LoRA, wav2vec2 Phoneme GOP & Gemini SFT eksport quvuri
 ├── infra/
+│   ├── caddy/Caddyfile            # HTTPS proksi (sertifikat avtomatik)
 │   └── docker-compose.oracle.yml
 └── .github/workflows/
 ```
@@ -63,10 +64,11 @@
    npm run training:fetch-datasets
    npm run training:export-sft
    ```
-6. Docker Compose orqali barcha servislarni ko'tarish. Avval `.env` da `JWT_SECRET`, `INTERNAL_GATEWAY_SECRET` va `POSTGRES_PASSWORD` ga alohida yangi qiymat kiriting (`openssl rand -hex 32`); ularsiz yoki `.env.example` dagi dev qiymatlar bilan servislar ishga tushmaydi:
+6. Docker Compose orqali barcha servislarni ko'tarish. Avval `.env` da `JWT_SECRET`, `INTERNAL_GATEWAY_SECRET` va `POSTGRES_PASSWORD` ga alohida yangi qiymat kiriting (`openssl rand -hex 32`); ularsiz yoki `.env.example` dagi dev qiymatlar bilan servislar ishga tushmaydi. `API_DOMAIN` ga API domenini yozing: uning DNS `A` yozuvi serverga qaragan, 80 va 443 portlar ochiq bo'lsin. HTTPS sertifikatini Caddy o'zi oladi, boshqa portlar tashqariga ochilmaydi:
    ```bash
    docker compose --env-file .env -f infra/docker-compose.oracle.yml up -d --build
    ```
+   Parolni email orqali tiklash uchun `SMTP_URL` va `MAIL_FROM` ni ham kiriting (istalgan SMTP xizmati). Ularsiz tiklash o'chiq turadi.
 7. Serverda Telegram botni ulash. `.env` da `TELEGRAM_WEBHOOK_SECRET` majburiy (`openssl rand -hex 32`), xuddi shu qiymatni Telegram'ga ham bering:
    ```bash
    curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \

@@ -39,6 +39,15 @@ export interface UserRecord {
   sessionsCount: number;
   avgIntelligibility: number;
   isPro: boolean;
+  /** Signs in with a username or email; accounts that only use Telegram have no password. */
+  hasPassword: boolean;
+  sessionVersion: number;
+}
+
+/** What deciding on a session or a password needs to know about an account. */
+export interface AccountAuthState {
+  passwordHash: string | null;
+  sessionVersion: number;
 }
 
 export interface ChatTurnRecord {
@@ -260,6 +269,17 @@ export interface TiloraStore extends QuotaPersistenceAdapter {
   ensureSeededProAccount(params: SeedProAccountParams): Promise<UserRecord>;
   updateUserProfile(userId: string, patch: UserProfilePatch): Promise<UserRecord | null>;
   getUserById(userId: string): Promise<UserRecord | null>;
+  findUserByEmail(email: string): Promise<UserRecord | null>;
+  /** `null` when the account does not exist (any more). */
+  getAuthState(userId: string): Promise<AccountAuthState | null>;
+  /**
+   * Sets a password and ends every earlier session. Returns `null` when `sessionVersion` is no
+   * longer current, so the same reset link cannot be used twice at the same moment.
+   */
+  setPassword(userId: string, password: string, sessionVersion: number): Promise<UserRecord | null>;
+  setEmail(userId: string, email: string): Promise<UserRecord | null>;
+  /** Deletes the account with everything that belongs to it. */
+  deleteUser(userId: string): Promise<boolean>;
   setUserPro?(userId: string, isPro: boolean): Promise<void> | void;
   listScenarios(mode?: SessionMode): Promise<ScenarioRecord[]>;
   getScenarioBySlug(slug: string): Promise<ScenarioRecord | null>;
@@ -299,6 +319,8 @@ function conflictError(message: string): Error & { statusCode: number } {
   return err;
 }
 
+const EMAIL_TAKEN = 'Bu email boshqa akkauntga ulangan.';
+
 /**
  * PostgreSQL-backed store via Prisma Client.
  */
@@ -324,6 +346,8 @@ export class PrismaTiloraStore implements TiloraStore {
       totalXp: number;
       sessionsCount: number;
       avgIntelligibility: number;
+      passwordHash: string | null;
+      sessionVersion: number;
     },
     isPro: boolean,
   ): UserRecord {
@@ -346,6 +370,8 @@ export class PrismaTiloraStore implements TiloraStore {
       sessionsCount: user.sessionsCount,
       avgIntelligibility: user.avgIntelligibility,
       isPro,
+      hasPassword: user.passwordHash !== null,
+      sessionVersion: user.sessionVersion,
     };
   }
 
@@ -618,6 +644,53 @@ export class PrismaTiloraStore implements TiloraStore {
     if (!user) return null;
     const isPro = await this.hasActiveSubscription(user.id);
     return this.mapUser(user, isPro);
+  }
+
+  public async findUserByEmail(email: string): Promise<UserRecord | null> {
+    const user = await this.prisma.user.findUnique({ where: { email: normalizeEmail(email) } });
+    return user ? this.mapUser(user, await this.hasActiveSubscription(user.id)) : null;
+  }
+
+  public async getAuthState(userId: string): Promise<AccountAuthState | null> {
+    return this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { passwordHash: true, sessionVersion: true },
+    });
+  }
+
+  public async setPassword(
+    userId: string,
+    password: string,
+    sessionVersion: number,
+  ): Promise<UserRecord | null> {
+    const { count } = await this.prisma.user.updateMany({
+      where: { id: userId, sessionVersion },
+      data: { passwordHash: await hashPassword(password), sessionVersion: { increment: 1 } },
+    });
+    return count > 0 ? this.getUserById(userId) : null;
+  }
+
+  public async setEmail(userId: string, email: string): Promise<UserRecord | null> {
+    const normalized = normalizeEmail(email);
+    const owner = await this.prisma.user.findUnique({
+      where: { email: normalized },
+      select: { id: true },
+    });
+    if (owner && owner.id !== userId) throw conflictError(EMAIL_TAKEN);
+    try {
+      await this.prisma.user.updateMany({ where: { id: userId }, data: { email: normalized } });
+    } catch (err) {
+      // Someone else took it between the check and the update
+      if ((err as { code?: string }).code === 'P2002') throw conflictError(EMAIL_TAKEN);
+      throw err;
+    }
+    return this.getUserById(userId);
+  }
+
+  public async deleteUser(userId: string): Promise<boolean> {
+    // Every table that refers to a user is declared with ON DELETE CASCADE
+    const { count } = await this.prisma.user.deleteMany({ where: { id: userId } });
+    return count > 0;
   }
 
   public async setUserPro(userId: string, isPro: boolean): Promise<void> {
@@ -1044,6 +1117,8 @@ export class InMemoryTiloraStore implements TiloraStore {
       sessionsCount: 0,
       avgIntelligibility: 0,
       isPro: false,
+      hasPassword: false,
+      sessionVersion: 0,
     };
     this.users.set(user.id, user);
     this.usersByTg.set(params.telegramId, user.id);
@@ -1082,6 +1157,8 @@ export class InMemoryTiloraStore implements TiloraStore {
       sessionsCount: 0,
       avgIntelligibility: 0,
       isPro: Boolean(params.isPro),
+      hasPassword: true,
+      sessionVersion: 0,
     };
 
     this.users.set(user.id, user);
@@ -1122,6 +1199,7 @@ export class InMemoryTiloraStore implements TiloraStore {
         existing.isPro = true;
         if (!this.passwordHashes.has(existing.id)) {
           this.passwordHashes.set(existing.id, await hashPassword(params.password));
+          existing.hasPassword = true;
         }
         this.onMutated();
         return { ...existing };
@@ -1149,6 +1227,8 @@ export class InMemoryTiloraStore implements TiloraStore {
       sessionsCount: 0,
       avgIntelligibility: 0,
       isPro: true,
+      hasPassword: true,
+      sessionVersion: 0,
     };
 
     this.users.set(user.id, user);
@@ -1188,6 +1268,77 @@ export class InMemoryTiloraStore implements TiloraStore {
   public async getUserById(userId: string): Promise<UserRecord | null> {
     const u = this.users.get(userId);
     return u ? { ...u } : null;
+  }
+
+  public async findUserByEmail(email: string): Promise<UserRecord | null> {
+    const userId = this.usersByEmail.get(normalizeEmail(email));
+    return userId ? this.getUserById(userId) : null;
+  }
+
+  public async getAuthState(userId: string): Promise<AccountAuthState | null> {
+    const u = this.users.get(userId);
+    if (!u) return null;
+    return {
+      passwordHash: this.passwordHashes.get(userId) ?? null,
+      sessionVersion: u.sessionVersion,
+    };
+  }
+
+  public async setPassword(
+    userId: string,
+    password: string,
+    sessionVersion: number,
+  ): Promise<UserRecord | null> {
+    const passwordHash = await hashPassword(password); // before the check: no await after it
+    const u = this.users.get(userId);
+    if (!u || u.sessionVersion !== sessionVersion) return null;
+    this.passwordHashes.set(userId, passwordHash);
+    u.hasPassword = true;
+    u.sessionVersion += 1;
+    this.onMutated();
+    return { ...u };
+  }
+
+  public async setEmail(userId: string, email: string): Promise<UserRecord | null> {
+    const u = this.users.get(userId);
+    if (!u) return null;
+    const normalized = normalizeEmail(email);
+    const owner = this.usersByEmail.get(normalized);
+    if (owner && owner !== userId) throw conflictError(EMAIL_TAKEN);
+    if (u.email) this.usersByEmail.delete(u.email);
+    u.email = normalized;
+    this.usersByEmail.set(normalized, userId);
+    this.onMutated();
+    return { ...u };
+  }
+
+  public async deleteUser(userId: string): Promise<boolean> {
+    const u = this.users.get(userId);
+    if (!u) return false;
+    this.users.delete(userId);
+    if (u.telegramId !== null) this.usersByTg.delete(u.telegramId);
+    if (u.username && this.usersByUsername.get(u.username) === userId) {
+      this.usersByUsername.delete(u.username);
+    }
+    if (u.email) this.usersByEmail.delete(u.email);
+    this.passwordHashes.delete(userId);
+    this.phonemeStats.delete(userId);
+    this.memoryProfiles.delete(userId);
+    this.waitlist.delete(userId);
+    for (const [id, thread] of this.chatThreads) {
+      if (thread.userId === userId) this.chatThreads.delete(id);
+    }
+    for (const [id, word] of this.vocabWords) {
+      if (word.userId === userId) this.vocabWords.delete(id);
+    }
+    for (const key of this.quotas.keys()) {
+      if (key.startsWith(`${userId}:`)) this.quotas.delete(key);
+    }
+    for (let i = this.sessions.length - 1; i >= 0; i -= 1) {
+      if (this.sessions[i].userId === userId) this.sessions.splice(i, 1);
+    }
+    this.onMutated();
+    return true;
   }
 
   public setUserPro(userId: string, isPro: boolean): void {
@@ -1536,6 +1687,7 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
     try {
       const raw = readFileSync(this.filePath, 'utf8');
       const data = JSON.parse(raw) as PersistedSnapshot;
+      const withPassword = new Set((data.passwordHashes ?? []).map(([uid]) => uid));
       for (const u of data.users ?? []) {
         const user: UserRecord = {
           ...u,
@@ -1550,6 +1702,8 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
           lastActiveDate: u.lastActiveDate ?? null,
           sessionsCount: u.sessionsCount ?? 0,
           avgIntelligibility: u.avgIntelligibility ?? 0,
+          hasPassword: withPassword.has(u.id),
+          sessionVersion: u.sessionVersion ?? 0,
         };
         this.users.set(user.id, user);
         if (user.telegramId !== null) this.usersByTg.set(user.telegramId, user.id);

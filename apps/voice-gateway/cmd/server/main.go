@@ -36,6 +36,8 @@ type TokenClaims struct {
 	IsPro  bool   `json:"isPro"`
 	UILang string `json:"uiLang"`
 	Exp    int64  `json:"exp"`
+	// Passed on to the API, which knows whether the session has been ended since
+	SessionVersion int `json:"sv"`
 }
 
 type ControlMessage struct {
@@ -347,6 +349,7 @@ func newGatewayMux(cfg GatewayConfig, rdb *redis.Client) *http.ServeMux {
 
 					reqBody, _ := json.Marshal(map[string]any{
 						"userId":          claims.Sub,
+						"sessionVersion":  claims.SessionVersion,
 						"scenarioSlug":    scenarioSlug,
 						"audioBase64":     base64.StdEncoding.EncodeToString(audioBuf.Bytes()),
 						"mimeType":        mimeType,
@@ -377,6 +380,11 @@ func newGatewayMux(cfg GatewayConfig, rdb *redis.Client) *http.ServeMux {
 					if resp.StatusCode == http.StatusTooManyRequests {
 						_ = conn.WriteJSON(map[string]string{"type": "error", "error": "QUOTA_EXCEEDED"})
 						continue
+					}
+					if resp.StatusCode == http.StatusUnauthorized {
+						// Password changed or account deleted: the token stays validly signed until it expires
+						_ = conn.WriteJSON(map[string]string{"type": "error", "error": "SESSION_ENDED"})
+						return
 					}
 					if resp.StatusCode >= 400 {
 						_ = conn.WriteJSON(map[string]any{
