@@ -1,12 +1,15 @@
 enum UiLang {
-  uzLatn('uz_latn', 'O‘z (Lot)'),
-  uzCyrl('uz_cyrl', 'Ўз (Кир)'),
-  ru('ru', 'Рус'),
-  en('en', 'Eng');
+  uzLatn('uz_latn', 'O‘zbekcha'),
+  uzCyrl('uz_cyrl', 'Ўзбекча'),
+  ru('ru', 'Русский'),
+  en('en', 'English');
 
   const UiLang(this.code, this.label);
   final String code;
   final String label;
+
+  static UiLang? fromCode(Object? code) =>
+      values.where((lang) => lang.code == code).firstOrNull;
 }
 
 enum AccentTarget {
@@ -15,6 +18,9 @@ enum AccentTarget {
 
   const AccentTarget(this.code);
   final String code;
+
+  static AccentTarget? fromCode(Object? code) =>
+      values.where((accent) => accent.code == code).firstOrNull;
 }
 
 class PhoneticRule {
@@ -24,7 +30,7 @@ class PhoneticRule {
     required this.titles,
     required this.tips,
     required this.examples,
-    required this.commonMistakeUz,
+    required this.commonMistakes,
   });
 
   final int id;
@@ -32,5 +38,5 @@ class PhoneticRule {
   final Map<UiLang, String> titles;
   final Map<UiLang, String> tips;
   final List<String> examples;
-  final String commonMistakeUz;
+  final Map<UiLang, String> commonMistakes;
 }

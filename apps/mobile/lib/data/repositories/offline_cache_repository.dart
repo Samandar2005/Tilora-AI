@@ -1,17 +1,30 @@
+import 'dart:convert';
+
 import '../../domain/models/phonetic_rule.dart';
 import '../../domain/models/practice_drills.dart';
 import '../../domain/models/sm2_card.dart';
 import '../../domain/use_cases/sm2_scheduler.dart';
+import '../local_store.dart';
 
-/// Single source of truth for offline-cached drills, Top-12 rules, and SM-2 cards
-/// so learners on rural 3G/4G networks can always practice offline.
+/// The practice that works without internet: pronunciation rules, exam tasks and word cards,
+/// together with the learner's review progress, which is saved on the phone.
 class OfflineCacheRepository {
-  OfflineCacheRepository({Sm2Scheduler? scheduler})
-      : _scheduler = scheduler ?? const Sm2Scheduler(),
-        _cards = _initialCards();
+  OfflineCacheRepository({this._store, this._scheduler = const Sm2Scheduler()}) {
+    _progress = _readProgress();
+    _cards = [
+      for (final card in _initialCards()) card.withProgress(_progress[card.id]),
+    ];
+  }
 
+  static const String progressKey = 'tilora.card_progress.v1';
+
+  final LocalStore? _store;
   final Sm2Scheduler _scheduler;
-  final List<Sm2Card> _cards;
+  late final List<Sm2Card> _cards;
+
+  /// Saved progress by card id. Entries of cards this version does not have are kept,
+  /// so nothing is lost if such a card comes back in an update.
+  late final Map<String, Object?> _progress;
 
   List<PhoneticRule> getTop12Rules() => _top12Rules;
 
@@ -21,14 +34,24 @@ class OfflineCacheRepository {
 
   List<Sm2Card> getDueCards({DateTime? now}) => _scheduler.dueCards(_cards, now: now);
 
-  Sm2Card gradeCard(String cardId, Sm2Quality quality, {DateTime? now}) {
+  Future<void> gradeCard(String cardId, Sm2Quality quality, {DateTime? now}) async {
     final idx = _cards.indexWhere((c) => c.id == cardId);
     if (idx < 0) {
       throw ArgumentError('Card not found: $cardId');
     }
     final updated = _scheduler.review(_cards[idx], quality, now: now);
     _cards[idx] = updated;
-    return updated;
+    _progress[cardId] = updated.progressToJson();
+    await _store?.write(progressKey, jsonEncode(_progress));
+  }
+
+  Map<String, Object?> _readProgress() {
+    try {
+      final json = jsonDecode(_store?.read(progressKey) ?? '{}');
+      return json is Map<String, Object?> ? json : {};
+    } on FormatException {
+      return {};
+    }
   }
 
   static List<Sm2Card> _initialCards() {
@@ -38,7 +61,12 @@ class OfflineCacheRepository {
         id: 'card_1',
         word: 'think',
         ipa: '/θɪŋk/',
-        uzMeaning: 'o‘ylamoq (til tishlar orasida yumshoq /θ/)',
+        meanings: const {
+          UiLang.uzLatn: 'o‘ylamoq (til tishlar orasida, yumshoq /θ/)',
+          UiLang.uzCyrl: 'ўйламоқ (тил тишлар орасида, юмшоқ /θ/)',
+          UiLang.ru: 'думать (язык между зубами, мягкий /θ/)',
+          UiLang.en: 'to use your mind (tongue between the teeth, soft /θ/)',
+        },
         ruleId: 1,
         exampleSentence: 'I think this method works well.',
         nextReviewAt: now,
@@ -47,7 +75,12 @@ class OfflineCacheRepository {
         id: 'card_2',
         word: 'weather',
         ipa: '/ˈweðər/',
-        uzMeaning: 'ob-havo (/w/ lablar doira + jarangli /ð/)',
+        meanings: const {
+          UiLang.uzLatn: 'ob-havo (/w/ da lablar doira, /ð/ jarangli)',
+          UiLang.uzCyrl: 'об-ҳаво (/w/ да лаблар доира, /ð/ жарангли)',
+          UiLang.ru: 'погода (для /w/ округлите губы, /ð/ звонкий)',
+          UiLang.en: 'sun, rain, wind and so on (round lips for /w/, voiced /ð/)',
+        },
         ruleId: 2,
         exampleSentence: 'The weather in Tashkent is sunny today.',
         nextReviewAt: now,
@@ -56,7 +89,12 @@ class OfflineCacheRepository {
         id: 'card_3',
         word: 'developer',
         ipa: '/dɪˈveləpər/',
-        uzMeaning: 'dasturchi (urg‘u 2-bo‘g‘inda: de-VE-lo-per)',
+        meanings: const {
+          UiLang.uzLatn: 'dasturchi (urg‘u 2-bo‘g‘inda: de-VE-lo-per)',
+          UiLang.uzCyrl: 'дастурчи (урғу 2-бўғинда: de-VE-lo-per)',
+          UiLang.ru: 'разработчик (ударение на 2-м слоге: de-VE-lo-per)',
+          UiLang.en: 'a person who writes software (stress the 2nd syllable: de-VE-lo-per)',
+        },
         ruleId: 11,
         exampleSentence: 'Our backend developer improved latency.',
         nextReviewAt: now,
@@ -65,7 +103,12 @@ class OfflineCacheRepository {
         id: 'card_4',
         word: 'comfortable',
         ipa: '/ˈkʌmftərbəl/',
-        uzMeaning: 'qulay (urg‘u 1-bo‘g‘inda: COMF-ta-bl)',
+        meanings: const {
+          UiLang.uzLatn: 'qulay (urg‘u 1-bo‘g‘inda: COMF-ta-bl)',
+          UiLang.uzCyrl: 'қулай (урғу 1-бўғинда: COMF-ta-bl)',
+          UiLang.ru: 'удобный (ударение на 1-м слоге: COMF-ta-bl)',
+          UiLang.en: 'pleasant to use or sit in (stress the 1st syllable: COMF-ta-bl)',
+        },
         ruleId: 11,
         exampleSentence: 'Please make yourself comfortable.',
         nextReviewAt: now,
@@ -74,7 +117,12 @@ class OfflineCacheRepository {
         id: 'card_5',
         word: 'freight',
         ipa: '/freɪt/',
-        uzMeaning: 'yuk tashish (/f/ tish-lab + yumshoq /r/)',
+        meanings: const {
+          UiLang.uzLatn: 'yuk, yuk tashish (/f/ da tish labga tegadi, /r/ yumshoq)',
+          UiLang.uzCyrl: 'юк, юк ташиш (/f/ да тиш лабга тегади, /r/ юмшоқ)',
+          UiLang.ru: 'груз, перевозка (для /f/ зубы касаются губы, /r/ мягкий)',
+          UiLang.en: 'goods carried by truck, ship or train (teeth on the lip for /f/, soft /r/)',
+        },
         ruleId: 5,
         exampleSentence: 'We need a better freight rate for Atlanta.',
         nextReviewAt: now,
@@ -99,7 +147,12 @@ class OfflineCacheRepository {
         UiLang.en: 'Place tongue tip lightly between front teeth and blow soft air.',
       },
       examples: ['think', 'three', 'month'],
-      commonMistakeUz: '«s» / «t» (sink, tri)',
+      commonMistakes: {
+        UiLang.uzLatn: '«s» yoki «t» (sink, tri)',
+        UiLang.uzCyrl: '«с» ёки «т» (синк, три)',
+        UiLang.ru: '«с» или «т» (синк, три)',
+        UiLang.en: '“s” or “t” (sink, tree)',
+      },
     ),
     PhoneticRule(
       id: 2,
@@ -117,7 +170,12 @@ class OfflineCacheRepository {
         UiLang.en: 'Keep tongue between teeth and vibrate vocal cords.',
       },
       examples: ['this', 'weather', 'mother'],
-      commonMistakeUz: '«z» / «d» (zis, mazer)',
+      commonMistakes: {
+        UiLang.uzLatn: '«z» yoki «d» (zis, mazer)',
+        UiLang.uzCyrl: '«з» ёки «д» (зис, мазер)',
+        UiLang.ru: '«з» или «д» (зис, мазер)',
+        UiLang.en: '“z” or “d” (zis, mazer)',
+      },
     ),
     PhoneticRule(
       id: 3,
@@ -135,7 +193,12 @@ class OfflineCacheRepository {
         UiLang.en: 'Round lips for /w/; touch upper teeth to lower lip for /v/.',
       },
       examples: ['water', 'work', 'very', 'driver'],
-      commonMistakeUz: 'Ikkalasini «v» deyish',
+      commonMistakes: {
+        UiLang.uzLatn: 'ikkalasini «v» deyish',
+        UiLang.uzCyrl: 'иккаласини «в» дейиш',
+        UiLang.ru: 'оба звука как «в»',
+        UiLang.en: 'saying “v” for both',
+      },
     ),
     PhoneticRule(
       id: 4,
@@ -153,7 +216,12 @@ class OfflineCacheRepository {
         UiLang.en: 'Breathe out gently without scraping your throat.',
       },
       examples: ['house', 'help', 'hotel'],
-      commonMistakeUz: 'Qattiq «x» (xaus)',
+      commonMistakes: {
+        UiLang.uzLatn: 'qattiq «x» (xaus)',
+        UiLang.uzCyrl: 'қаттиқ «х» (хаус)',
+        UiLang.ru: 'твёрдое «х» (хаус)',
+        UiLang.en: 'a harsh, throaty “kh”',
+      },
     ),
     PhoneticRule(
       id: 5,
@@ -171,7 +239,12 @@ class OfflineCacheRepository {
         UiLang.en: 'Never close both lips for /f/; touch top teeth to bottom lip.',
       },
       examples: ['phone', 'coffee', 'office'],
-      commonMistakeUz: '«f» o‘rniga «p»',
+      commonMistakes: {
+        UiLang.uzLatn: '«f» o‘rniga «p»',
+        UiLang.uzCyrl: '«ф» ўрнига «п»',
+        UiLang.ru: '«п» вместо «ф»',
+        UiLang.en: '“p” instead of “f”',
+      },
     ),
     PhoneticRule(
       id: 6,
@@ -189,7 +262,12 @@ class OfflineCacheRepository {
         UiLang.en: 'Do not tap the roof of your mouth; curl tongue back slightly.',
       },
       examples: ['red', 'truck', 'broker'],
-      commonMistakeUz: 'Qattiq titroq «r»',
+      commonMistakes: {
+        UiLang.uzLatn: 'qattiq titroq «r»',
+        UiLang.uzCyrl: 'қаттиқ титроқ «р»',
+        UiLang.ru: 'раскатистое «р»',
+        UiLang.en: 'a rolled “r”',
+      },
     ),
     PhoneticRule(
       id: 7,
@@ -207,7 +285,12 @@ class OfflineCacheRepository {
         UiLang.en: 'Keep final /d, g, b, z/ voiced rather than snapping to /t, k, p/.',
       },
       examples: ['bad', 'bag', 'load'],
-      commonMistakeUz: 'bat, bak, loat',
+      commonMistakes: {
+        UiLang.uzLatn: 'bat, bak, loat',
+        UiLang.uzCyrl: 'бат, бак, лоут',
+        UiLang.ru: 'бэт, бэк, лоут',
+        UiLang.en: 'bat, back, loat',
+      },
     ),
     PhoneticRule(
       id: 8,
@@ -225,7 +308,12 @@ class OfflineCacheRepository {
         UiLang.en: 'Let /ŋ/ flow through the nose with no hard /g/ release.',
       },
       examples: ['going', 'speaking', 'morning'],
-      commonMistakeUz: 'Oxirida «g/k» qo‘shish',
+      commonMistakes: {
+        UiLang.uzLatn: 'oxirida «g» yoki «k» qo‘shish',
+        UiLang.uzCyrl: 'охирида «г» ёки «к» қўшиш',
+        UiLang.ru: 'лишнее «г» или «к» в конце',
+        UiLang.en: 'adding “g” or “k” at the end',
+      },
     ),
     PhoneticRule(
       id: 9,
@@ -243,7 +331,12 @@ class OfflineCacheRepository {
         UiLang.en: 'Drop your jaw wider for /æ/ vs /e/.',
       },
       examples: ['bad/bed', 'man/men', 'salary'],
-      commonMistakeUz: 'Ikkisini «e» deyish',
+      commonMistakes: {
+        UiLang.uzLatn: 'ikkalasini «e» deyish',
+        UiLang.uzCyrl: 'иккаласини «э» дейиш',
+        UiLang.ru: 'оба звука как «э»',
+        UiLang.en: 'saying “e” for both',
+      },
     ),
     PhoneticRule(
       id: 10,
@@ -261,7 +354,12 @@ class OfflineCacheRepository {
         UiLang.en: 'Relax for short /ɪ/; stretch slightly for long /i:/.',
       },
       examples: ['ship/sheep', 'live/leave'],
-      commonMistakeUz: 'Qisqa va cho‘ziqni adashtirish',
+      commonMistakes: {
+        UiLang.uzLatn: 'qisqa va cho‘ziqni adashtirish',
+        UiLang.uzCyrl: 'қисқа ва чўзиқни адаштириш',
+        UiLang.ru: 'путать краткий и долгий звук',
+        UiLang.en: 'mixing up the short and the long one',
+      },
     ),
     PhoneticRule(
       id: 11,
@@ -279,7 +377,12 @@ class OfflineCacheRepository {
         UiLang.en: 'Stress the target syllable: de-VE-lo-per, COMF-ta-ble.',
       },
       examples: ['developer', 'comfortable'],
-      commonMistakeUz: 'deveLOPER, comforTABLE',
+      commonMistakes: {
+        UiLang.uzLatn: 'deveLOPER, comforTABLE',
+        UiLang.uzCyrl: 'deveLOPER, comforTABLE',
+        UiLang.ru: 'deveLOPER, comforTABLE',
+        UiLang.en: 'deveLOPER, comforTABLE',
+      },
     ),
     PhoneticRule(
       id: 12,
@@ -297,7 +400,12 @@ class OfflineCacheRepository {
         UiLang.en: 'Reduce unstressed vowels to /ə/ and link words smoothly.',
       },
       examples: ['a cup of tea', 'want to'],
-      commonMistakeUz: 'Dona-dona harflab o‘qish',
+      commonMistakes: {
+        UiLang.uzLatn: 'dona-dona harflab o‘qish',
+        UiLang.uzCyrl: 'дона-дона ҳарфлаб ўқиш',
+        UiLang.ru: 'читать по отдельным словам',
+        UiLang.en: 'reading word by word',
+      },
     ),
   ];
 
@@ -305,46 +413,72 @@ class OfflineCacheRepository {
     OfflineDrill(
       id: 'dtm_picture_1',
       type: DrillType.dtmPicture,
-      title: 'DTM B2/C1 Part 1: Picture Comparison',
+      title: 'DTM B2/C1, Part 1',
       promptText:
           'Compare working in a busy city office versus working remotely from home in your hometown.',
-      bulletPoints: [
+      taskPoints: [
         'Describe both environments clearly',
         'Mention 2 advantages and 1 challenge of remote work',
-        'Keep final /d, g, b, z/ voiced and avoid stress on the last syllable',
       ],
+      tips: {
+        UiLang.uzLatn: ['So‘z oxiridagi /d, g, b, z/ jarangli qolsin, urg‘uni oxirgi bo‘g‘inga surmang.'],
+        UiLang.uzCyrl: ['Сўз охиридаги /d, g, b, z/ жарангли қолсин, урғуни охирги бўғинга сурманг.'],
+        UiLang.ru: ['Звонкие /d, g, b, z/ в конце слова не оглушайте, ударение не сдвигайте на последний слог.'],
+        UiLang.en: ['Keep final /d, g, b, z/ voiced and don’t move the stress to the last syllable.'],
+      },
       prepSeconds: 30,
       speakSeconds: 60,
-      targetRuleIds: [7, 11, 12],
     ),
     OfflineDrill(
       id: 'ielts_cue_1',
       type: DrillType.ieltsCueCard,
-      title: 'IELTS Part 2 Cue Card: Useful Mobile App',
+      title: 'IELTS Speaking, Part 2',
       promptText: 'Describe a mobile application that helps you learn or work faster.',
-      bulletPoints: [
+      taskPoints: [
         'What the app is and where you found it',
         'How often you use it and what features help you',
         'Why you would recommend it to others',
       ],
+      tips: {
+        UiLang.uzLatn: ['Shoshilmang: har bir savolga 2–3 gap yetarli.'],
+        UiLang.uzCyrl: ['Шошилманг: ҳар бир саволга 2–3 гап етарли.'],
+        UiLang.ru: ['Не спешите: на каждый вопрос хватит 2–3 предложений.'],
+        UiLang.en: ['Take your time: 2–3 sentences for each question are enough.'],
+      },
       prepSeconds: 60,
       speakSeconds: 120,
-      targetRuleIds: [1, 3, 5, 8],
     ),
     OfflineDrill(
       id: 'shadow_dispatch_1',
       type: DrillType.shadowing,
-      title: 'Shadowing: US Dispatch & Phonetic Flow',
+      title: 'US Dispatch',
       promptText:
           'I think this weather makes work hard, so the driver will confirm the freight rate over the phone.',
-      bulletPoints: [
-        'Link "think this" without adding /s/ or /z/',
-        'Round lips cleanly on "weather" and "work" (/w/)',
-        'Keep English /r/ curled back without tapping',
-      ],
+      taskPoints: [],
+      tips: {
+        UiLang.uzLatn: [
+          '«think this» ni /s/ yoki /z/ qo‘shmasdan ulab ayting.',
+          '«weather» va «work» so‘zlarida /w/ uchun lablarni doira qiling.',
+          'Inglizcha /r/ da til uchi tanglayga tegmasin.',
+        ],
+        UiLang.uzCyrl: [
+          '«think this» ни /s/ ёки /z/ қўшмасдан улаб айтинг.',
+          '«weather» ва «work» сўзларида /w/ учун лабларни доира қилинг.',
+          'Инглизча /r/ да тил учи танглайга тегмасин.',
+        ],
+        UiLang.ru: [
+          'Свяжите «think this» без лишних /s/ и /z/.',
+          'Округлите губы для /w/ в словах «weather» и «work».',
+          'В английском /r/ кончик языка не касается нёба.',
+        ],
+        UiLang.en: [
+          'Link “think this” without adding /s/ or /z/.',
+          'Round your lips for /w/ in “weather” and “work”.',
+          'Keep the tip of your tongue off the roof of your mouth for /r/.',
+        ],
+      },
       prepSeconds: 10,
       speakSeconds: 30,
-      targetRuleIds: [1, 2, 3, 5, 6],
     ),
   ];
 }

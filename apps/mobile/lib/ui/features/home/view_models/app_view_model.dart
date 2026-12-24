@@ -1,132 +1,134 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+
+import '../../../../config/api_address.dart';
+import '../../../../data/app_settings.dart';
+import '../../../../data/local_store.dart';
 import '../../../../data/repositories/offline_cache_repository.dart';
-import '../../../../data/services/audio_pipeline_service.dart';
 import '../../../../data/services/tilora_api_service.dart';
+import '../../../../data/services/token_store.dart';
+import '../../../../data/services/voice_player.dart';
+import '../../../../data/services/voice_recorder.dart';
 import '../../../../domain/models/phonetic_rule.dart';
 import '../../../../domain/models/practice_drills.dart';
 import '../../../../domain/models/sm2_card.dart';
+import '../../auth/view_models/session_view_model.dart';
+import '../../coach/view_models/coach_view_model.dart';
+import '../../drills/view_models/broker_chat_view_model.dart';
 
-/// Root application ViewModel managing 4-alphabet localization, US/UK accent,
-/// offline drills, SM-2 review queue, live API connectivity, and 3G/4G Opus pipeline.
+/// Root view model: the selected tab, the offline practice, and how the session, the settings
+/// and the conversations depend on each other.
 class AppViewModel extends ChangeNotifier {
   AppViewModel({
-    required this.cacheRepo,
-    required this.audioPipeline,
-    TiloraApiService? apiService,
-  }) : apiService = apiService ?? TiloraApiService();
+    required LocalStore store,
+    required this._api,
+    required TokenStore tokens,
+    required VoiceRecorder recorder,
+    required VoicePlayer player,
+  })  : settings = AppSettings(store),
+        _practice = OfflineCacheRepository(store: store),
+        session = SessionViewModel(api: _api, tokens: tokens) {
+    coach = CoachViewModel(api: _api, recorder: recorder, player: player, settings: settings);
+    brokerChat = BrokerChatViewModel(api: _api, settings: settings);
+    session.addListener(_onSessionChanged);
+    settings.addListener(notifyListeners);
+  }
 
-  final OfflineCacheRepository cacheRepo;
-  final AudioPipelineService audioPipeline;
-  final TiloraApiService apiService;
+  static const int talkTab = 0;
 
-  UiLang _uiLang = UiLang.uzLatn;
-  AccentTarget _targetAccent = AccentTarget.us;
-  int _selectedTab = 0;
+  final TiloraApiService _api;
+  final OfflineCacheRepository _practice;
+  final AppSettings settings;
+  final SessionViewModel session;
+  late final CoachViewModel coach;
+  late final BrokerChatViewModel brokerChat;
 
-  bool _checkingApi = false;
-  ApiHealthStatus? _apiHealth;
-  String? _apiError;
-  bool _sendingChat = false;
-  String? _lastAiReply;
-  bool _optInDataset = false;
-  LiveVoiceCoachResult? _liveCoachResult;
+  int _selectedTab = talkTab;
+  bool _wasSignedIn = false;
+  bool _savingSettings = false;
 
-  UiLang get uiLang => _uiLang;
-  AccentTarget get targetAccent => _targetAccent;
   int get selectedTab => _selectedTab;
-  bool get checkingApi => _checkingApi;
-  ApiHealthStatus? get apiHealth => _apiHealth;
-  String? get apiError => _apiError;
-  bool get sendingChat => _sendingChat;
-  String? get lastAiReply => _lastAiReply;
-  bool get optInDataset => _optInDataset;
-  LiveVoiceCoachResult? get liveCoachResult => _liveCoachResult;
+  UiLang get uiLang => settings.uiLang;
+  AccentTarget get targetAccent => settings.accent;
 
-  List<PhoneticRule> get rules => cacheRepo.getTop12Rules();
-  List<OfflineDrill> get drills => cacheRepo.getOfflineDrills();
-  List<Sm2Card> get dueCards => cacheRepo.getDueCards();
-  List<Sm2Card> get allCards => cacheRepo.getAllCards();
+  List<PhoneticRule> get rules => _practice.getTop12Rules();
+  List<OfflineDrill> get drills => _practice.getOfflineDrills();
+  List<Sm2Card> get dueCards => _practice.getDueCards();
+  List<Sm2Card> get allCards => _practice.getAllCards();
 
   void setUiLang(UiLang lang) {
-    if (_uiLang == lang) return;
-    _uiLang = lang;
-    notifyListeners();
+    settings.choose(uiLang: lang);
+    unawaited(_saveSettings());
   }
 
   void setAccentTarget(AccentTarget accent) {
-    if (_targetAccent == accent) return;
-    _targetAccent = accent;
-    notifyListeners();
+    settings.choose(accent: accent);
+    unawaited(_saveSettings());
   }
 
   void setTab(int index) {
     if (_selectedTab == index) return;
+    if (_selectedTab == talkTab) unawaited(coach.leave());
     _selectedTab = index;
     notifyListeners();
   }
 
-  void gradeSm2Card(String cardId, Sm2Quality quality) {
-    cacheRepo.gradeCard(cardId, quality);
+  void gradeCard(String cardId, Sm2Quality quality) {
+    unawaited(_practice.gradeCard(cardId, quality));
     notifyListeners();
   }
 
-  void simulate3gReconnect() {
-    audioPipeline.nextReconnectDelay();
-    notifyListeners();
+  /// The server this build talks to, or `null`. Only debug builds can change it.
+  String? get serverAddress => _api.baseUrl;
+
+  void changeServer(String address) {
+    if (!kDebugMode) return;
+    _api.baseUrl = ApiAddress.normalize(address, httpsOnly: false);
+    unawaited(session.restore());
   }
 
-  void toggleRnNoise(bool enabled) {
-    audioPipeline.rnNoiseEnabled = enabled;
-    notifyListeners();
-  }
-
-  void setOptInDataset(bool enabled) {
-    _optInDataset = enabled;
-    notifyListeners();
-  }
-
-  void setLiveCoachResult(LiveVoiceCoachResult res) {
-    _liveCoachResult = res;
-    notifyListeners();
-  }
-
-  void updateApiBaseUrl(String nextUrl) {
-    apiService.baseUrl = nextUrl.trim();
-    notifyListeners();
-  }
-
-  Future<void> checkApiConnection() async {
-    _checkingApi = true;
-    _apiError = null;
-    notifyListeners();
-    try {
-      _apiHealth = await apiService.checkHealth();
-    } catch (err) {
-      _apiHealth = null;
-      _apiError = err.toString();
-    } finally {
-      _checkingApi = false;
-      notifyListeners();
+  void _onSessionChanged() {
+    final signedIn = session.status == SessionStatus.signedIn;
+    if (signedIn && !_wasSignedIn) {
+      if (settings.unsaved) {
+        unawaited(_saveSettings());
+      } else if (session.user case final user?) {
+        settings.adopt(user);
+      }
     }
+    if (session.status == SessionStatus.signedOut) {
+      unawaited(coach.forgetLearner());
+      brokerChat.clear();
+      if (session.endedByServer) setTab(talkTab); // where the sign-in form is
+    }
+    _wasSignedIn = signedIn;
+    notifyListeners();
   }
 
-  Future<void> askLiveCoach(String utterance) async {
-    if (utterance.trim().isEmpty) return;
-    _sendingChat = true;
-    _apiError = null;
-    notifyListeners();
-    try {
-      _lastAiReply = await apiService.sendRoleplayTurn(
-        scenarioSlug: 'dispatch-rate-negotiation',
-        userUtterance: utterance.trim(),
-        accentCode: _targetAccent.code,
-        uiLangCode: _uiLang.code,
-      );
-    } catch (err) {
-      _apiError = err.toString();
-    } finally {
-      _sendingChat = false;
-      notifyListeners();
+  /// Copies the learner's choices to their profile. Without a connection they stay marked as
+  /// unsaved and are sent after the next start.
+  Future<void> _saveSettings() async {
+    if (_savingSettings) return;
+    _savingSettings = true;
+    while (settings.unsaved && session.status == SessionStatus.signedIn) {
+      final (uiLang, accent) = (settings.uiLang, settings.accent);
+      try {
+        await _api.updateProfile(uiLang: uiLang, accent: accent);
+      } on ApiException {
+        break;
+      }
+      if (settings.uiLang == uiLang && settings.accent == accent) settings.markSaved(saved: true);
     }
+    _savingSettings = false;
+  }
+
+  @override
+  void dispose() {
+    session.dispose();
+    coach.dispose();
+    brokerChat.dispose();
+    settings.dispose();
+    super.dispose();
   }
 }

@@ -22,7 +22,7 @@
 ├── apps/
 │   ├── api/            # Node.js (Fastify + TypeScript + Prisma + Bot + AI Integrations)
 │   ├── tma-web/        # React + Vite Telegram Mini App (Cloudflare Pages)
-│   ├── mobile/         # Flutter 3.47+ Mobil Ilova (Android/iOS, Oflayn SM-2, Opus 16kbps)
+│   ├── mobile/         # Flutter 3.47+ Mobil Ilova (Android/iOS; reliz va imzo: apps/mobile/README.md)
 │   ├── voice-gateway/  # Go WebSocket Audio Splitter & Redis Quota Guard
 │   └── kokoro-tts/     # Self-hosted Kokoro-82M ONNX TTS (FastAPI)
 ├── training/           # Whisper LoRA, wav2vec2 Phoneme GOP & Gemini SFT eksport quvuri

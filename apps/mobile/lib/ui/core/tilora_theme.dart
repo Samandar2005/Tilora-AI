@@ -5,6 +5,8 @@ class TiloraTheme {
   static const Color emeraldTeal = Color(0xFF0D7377);
   static const Color pureWhite = Color(0xFFFFFFFF);
   static const Color iceBg = Color(0xFFF2F6FA);
+  static const Color mutedText = Color(0xFF5A6B82);
+  static const Color danger = Color(0xFFC5221F);
 
   static ThemeData build() {
     final scheme = ColorScheme.fromSeed(

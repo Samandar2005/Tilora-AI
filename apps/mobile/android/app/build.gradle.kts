@@ -1,8 +1,20 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// The upload key is described in android/key.properties, which is never committed (see README.md).
+val signingFile = rootProject.file("key.properties")
+val signing = Properties().apply {
+    if (signingFile.exists()) signingFile.inputStream().use { load(it) }
+}
+val missingSigning =
+    listOf("storeFile", "storePassword", "keyAlias", "keyPassword").filter {
+        signing.getProperty(it).isNullOrBlank()
+    }
 
 android {
     namespace = "uz.tilora.tilora_mobile"
@@ -15,7 +27,6 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "uz.tilora.tilora_mobile"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -29,12 +40,37 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (missingSigning.isEmpty()) {
+            create("release") {
+                storeFile = rootProject.file(signing.getProperty("storeFile"))
+                storePassword = signing.getProperty("storePassword")
+                keyAlias = signing.getProperty("keyAlias")
+                keyPassword = signing.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
+    }
+}
+
+// Without this a release build would quietly produce an unsigned app that no store accepts.
+gradle.taskGraph.whenReady {
+    val buildsRelease = allTasks.any { it.project == project && it.name == "preReleaseBuild" }
+    if (buildsRelease && missingSigning.isNotEmpty()) {
+        throw GradleException(
+            "Release builds must be signed with the Tilora upload key.\n" +
+                "Create ${signingFile.path} with these lines (missing now: ${missingSigning.joinToString()}):\n" +
+                "  storeFile=C:/path/to/upload-keystore.jks\n" +
+                "  storePassword=...\n" +
+                "  keyAlias=upload\n" +
+                "  keyPassword=...\n" +
+                "How to create the key: apps/mobile/README.md. Never commit either file.",
+        )
     }
 }
 

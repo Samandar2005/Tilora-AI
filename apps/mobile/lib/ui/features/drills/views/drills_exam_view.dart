@@ -1,10 +1,16 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../../../../domain/models/practice_drills.dart';
 import '../../../../l10n/app_strings.dart';
+import '../../../core/submit_form.dart';
 import '../../../core/tilora_theme.dart';
+import '../../auth/view_models/session_view_model.dart';
 import '../../home/view_models/app_view_model.dart';
+import '../view_models/broker_chat_view_model.dart';
 
+/// Exam tasks with a timer, and a written role-play with a freight broker.
 class DrillsExamView extends StatefulWidget {
   const DrillsExamView({super.key, required this.viewModel});
 
@@ -18,14 +24,10 @@ class _DrillsExamViewState extends State<DrillsExamView> {
   String? _activeDrillId;
   int _remainingSec = 0;
   Timer? _timer;
-  final TextEditingController _chatCtrl = TextEditingController(
-    text: 'Can you do \$2,400 for this Dallas to Atlanta load?',
-  );
 
   @override
   void dispose() {
     _timer?.cancel();
-    _chatCtrl.dispose();
     super.dispose();
   }
 
@@ -35,92 +37,37 @@ class _DrillsExamViewState extends State<DrillsExamView> {
       _activeDrillId = drill.id;
       _remainingSec = drill.prepSeconds + drill.speakSeconds;
     });
-    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted) {
-        t.cancel();
-        return;
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_remainingSec > 1) {
+        setState(() => _remainingSec -= 1);
+      } else {
+        _stopCountdown();
       }
-      setState(() {
-        if (_remainingSec > 0) {
-          _remainingSec -= 1;
-        } else {
-          t.cancel();
-          _activeDrillId = null;
-        }
-      });
     });
   }
 
   void _stopCountdown() {
     _timer?.cancel();
-    setState(() {
-      _activeDrillId = null;
-      _remainingSec = 0;
-    });
+    setState(() => _activeDrillId = null);
+  }
+
+  String _timerLabel(AppStrings s, OfflineDrill drill) {
+    if (_activeDrillId != drill.id) return s(Tr.timerStart);
+    final preparing = _remainingSec - drill.speakSeconds;
+    return preparing > 0
+        ? s(Tr.timerPrepare, {'sec': preparing})
+        : s(Tr.timerSpeak, {'sec': _remainingSec});
   }
 
   @override
   Widget build(BuildContext context) {
     final vm = widget.viewModel;
-    final s = AppStrings.of(vm.uiLang);
-    final drills = vm.drills;
+    final s = AppStrings(vm.uiLang);
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Live AI Suhbat (US Dispatch Demo)',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: TiloraTheme.deepIndigo,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _chatCtrl,
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                    hintText: 'Inglizcha javobingizni yozing...',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                FilledButton(
-                  onPressed: vm.sendingChat ? null : () => vm.askLiveCoach(_chatCtrl.text),
-                  style: FilledButton.styleFrom(backgroundColor: TiloraTheme.deepIndigo),
-                  child: Text(vm.sendingChat ? 'AI javob yozmoqda...' : 'AI Murabbiyga Yuborish'),
-                ),
-                if (vm.lastAiReply != null) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF4F8FC),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(vm.lastAiReply!),
-                  ),
-                ],
-                if (vm.apiError != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    vm.apiError!,
-                    style: const TextStyle(color: Color(0xFFC5221F), fontSize: 12),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        for (final drill in drills)
+        for (final drill in vm.drills)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Card(
@@ -129,58 +76,159 @@ class _DrillsExamViewState extends State<DrillsExamView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Chip(
-                          label: Text(drill.type.name.toUpperCase()),
-                          backgroundColor: const Color(0xFFE9F2F5),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        const Spacer(),
-                        Text(
-                          'Prep ${drill.prepSeconds}s • Speak ${drill.speakSeconds}s',
-                          style: const TextStyle(fontSize: 12, color: Color(0xFF5A6B82)),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
                     Text(
-                      drill.title,
+                      s(switch (drill.type) {
+                        DrillType.dtmPicture => Tr.drillPicture,
+                        DrillType.ieltsCueCard => Tr.drillCueCard,
+                        DrillType.shadowing => Tr.drillShadowing,
+                      }),
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
                         color: TiloraTheme.deepIndigo,
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    Text(
+                      '${drill.title}. ${s(Tr.drillTimes, {
+                            'prep': drill.prepSeconds,
+                            'speak': drill.speakSeconds,
+                          })}',
+                      style: const TextStyle(fontSize: 13, color: TiloraTheme.mutedText),
+                    ),
+                    const SizedBox(height: 10),
                     Text(drill.promptText),
-                    const SizedBox(height: 8),
-                    for (final point in drill.bulletPoints)
+                    for (final point in drill.taskPoints)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text('• $point'),
+                      ),
+                    const SizedBox(height: 10),
+                    for (final tip in drill.tips[vm.uiLang] ?? const <String>[])
                       Padding(
                         padding: const EdgeInsets.only(bottom: 4),
-                        child: Text('• $point', style: const TextStyle(fontSize: 13)),
+                        child: Text(tip, style: const TextStyle(color: TiloraTheme.emeraldTeal)),
                       ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 8),
                     FilledButton(
                       onPressed: () =>
                           _activeDrillId == drill.id ? _stopCountdown() : _startCountdown(drill),
                       style: FilledButton.styleFrom(
                         backgroundColor: _activeDrillId == drill.id
-                            ? const Color(0xFFC5221F)
+                            ? TiloraTheme.danger
                             : TiloraTheme.emeraldTeal,
                       ),
-                      child: Text(
-                        _activeDrillId == drill.id
-                            ? '${s.stopTimer} (${_remainingSec}s)'
-                            : s.startTimer,
-                      ),
+                      child: Text(_timerLabel(s, drill)),
                     ),
                   ],
                 ),
               ),
             ),
           ),
+        if (vm.session.status == SessionStatus.signedIn) _BrokerChat(chat: vm.brokerChat, s: s),
       ],
+    );
+  }
+}
+
+class _BrokerChat extends StatefulWidget {
+  const _BrokerChat({required this.chat, required this.s});
+
+  final BrokerChatViewModel chat;
+  final AppStrings s;
+
+  @override
+  State<_BrokerChat> createState() => _BrokerChatState();
+}
+
+class _BrokerChatState extends State<_BrokerChat> {
+  final TextEditingController _message = TextEditingController();
+
+  @override
+  void dispose() {
+    _message.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final text = _message.text;
+    if (text.trim().isEmpty || widget.chat.sending) return;
+    _message.clear();
+    final answered = await widget.chat.send(text);
+    if (!answered && mounted && _message.text.isEmpty) _message.text = text;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.s;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: ListenableBuilder(
+          listenable: widget.chat,
+          builder: (context, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                s(Tr.brokerTitle),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: TiloraTheme.deepIndigo,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(s(Tr.brokerHint), style: const TextStyle(color: TiloraTheme.mutedText)),
+              const SizedBox(height: 10),
+              for (final line in widget.chat.lines)
+                Align(
+                  alignment: line.fromLearner ? Alignment.centerRight : Alignment.centerLeft,
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: line.fromLearner ? const Color(0xFFE1EFF0) : TiloraTheme.iceBg,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(line.text),
+                  ),
+                ),
+              if (widget.chat.problem case final problem?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: ProblemText(s(problem)),
+                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _message,
+                      maxLength: 1000,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _send(),
+                      decoration: InputDecoration(
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                        counterText: '',
+                        hintText: s(Tr.typeHint),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: widget.chat.sending ? null : _send,
+                    tooltip: s(Tr.send),
+                    icon: widget.chat.sending
+                        ? const SizedBox.square(
+                            dimension: 22,
+                            child: CircularProgressIndicator(strokeWidth: 2.5),
+                          )
+                        : const Icon(Icons.send),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

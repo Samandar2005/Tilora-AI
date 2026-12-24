@@ -36,7 +36,7 @@
 * **Monorepo:** npm workspaces (`apps/api`, `apps/tma-web`) + Flutter (`apps/mobile`) + Go (`apps/voice-gateway`) + Python (`apps/kokoro-tts`, `training/`) + `infra/`.
 * **Backend API (`apps/api`):** Node.js 22/24, TypeScript, Fastify v5, Prisma v6 (PostgreSQL), ioredis, `@google/genai` v3.7.0, Zod, Vitest.
 * **Telegram Mini App (`apps/tma-web`):** React 19, Vite 6, TypeScript, 4-alifbo i18n, WebAudio 16kHz PCM WAV & continuous VAD hands-free yozuvchi, dual-voice ijro, HTML5 1080×1920 Canvas Stories generatori.
-* **Flutter Mobile (`apps/mobile`):** Flutter 3.47.7 / Dart 3.13.5 MVVM arxitekturasi, Real-Time Dual-Voice Live Coach, SM-2 takrorlash algoritmi, oflayn DTM/IELTS/Shadowing kesh, Opus 16kbps/VAD/RNNoise/Auto-Resume audio yadrosi va 4 alifbo.
+* **Flutter Mobile (`apps/mobile`):** Flutter 3.47.7 / Dart 3.13.5 MVVM arxitekturasi; mikrofondan xotirada 16kHz PCM yozish (`record`), serverdan kelgan ovozni ijro etish (`audioplayers`), token Keychain/Keystore'da (`flutter_secure_storage`), oflayn qoidalar, imtihon topshiriqlari va so'z takrorlash (`shared_preferences`), 4 alifbo.
 * **Faol LLM/Audio Modellar (`.env.example` & `env.ts`):**
   * Google AI Studio (bitta kalit ichida model zanjiri): `gemini-4-hydrogen` / `gemini-3.5-flash-lite` / `gemma-4-31b-it` | STT: `gemini-3.5-transcribe` | TTS: `gemini-3.8-flash-lite-tts`
   * 1-Qator (Speaking): `Groq` (`openai/gpt-oss-120b` -> `llama-3.3-70b-versatile`, Whisper `whisper-large-v3-turbo`) -> `Cerebras` (`gpt-oss-120b` -> `qwen-3.8-27b`, 5 RPM guard) -> `SambaNova`
@@ -76,7 +76,7 @@
 * `apps/kokoro-tts/` — Self-hosted ONNX + Edge Neural (`uz-UZ-MadinaNeural`, `en-US-AriaNeural`, `en-GB-SoniaNeural`, `ru-RU-SvetlanaNeural`) ayol AI TTS servisi (`npm run dev:tts`, `:8001`)
 * `apps/voice-gateway/` — Go WebSocket RAM-only audio shlyuzi va Redis kvota guard
 * `apps/tma-web/` — React 19 + Vite 6 Web & Telegram Mini App. 5 bo'lim: `TodayView` (bugungi reja), `TalkView` (jonli suhbat), `WordsView` (lug'at va kartochkali takrorlash), `SoundsView` (talaffuz testi + 12 tovush), `ScenesView` (roleplay va imtihon). Umumiy qismlar: `components/ui.tsx` (Sheet, Segmented, ListenButton, Avatar), `VoiceDock.tsx` (mikrofon/yozish paneli), `Feedback.tsx`, `AbrWave.tsx` + `lib/abr.ts` (abr naqshli ovoz to'lqini), `Icon.tsx`. 1000 px dan kengda chap yon panel, torda pastki navigatsiya
-* `apps/mobile/` — Flutter 3.47.7 mobil ilovasi (Android/iOS, Variant B Jonli Ovozli Yordamchi `LiveCoachView`, SM-2 lug'at, oflayn mashqlar, Opus 16kbps/VAD/Auto-Resume)
+* `apps/mobile/` — Flutter mobil ilovasi: `lib/config/api_address.dart` (reliz faqat `https://`, `--dart-define=API_BASE_URL`), `lib/domain/use_cases/speech_capture.dart` (ovozni sezish, WAV xotirada), `lib/ui/features/coach` (jonli suhbat), `lib/ui/features/auth` (kirish, sessiya), `lib/l10n/app_strings.dart` (barcha matnlar 4 tilda). Reliz imzosi `android/key.properties` dan
 * `training/` — 4-qatlamli O'zbek Aksent AI O'qitish quvuri (`spoken_labels.py` — yorliq faqat aslida aytilganidan olinadi, `fetch_public_datasets.py`, `train_whisper_lora.py`, `train_phoneme_gop.py`, `export_gemini_sft.ts`, `test_training_pipeline.py`, `requirements.txt`, `README.md`)
 * `infra/docker-compose.oracle.yml` & `infra/caddy/Caddyfile` — Oracle VM uchun Docker Compose steki; tashqariga faqat Caddy (80/443, avtomatik HTTPS, `API_DOMAIN`) ochiq, `/api/v1/internal/*` yopiq
 * `.github/workflows/ci.yml` & `deploy.yml` — CI/CD pipeline'lar
@@ -96,7 +96,9 @@ python -m py_compile apps/kokoro-tts/app.py training/fetch_public_datasets.py tr
 python -m unittest discover -s training -p "test_*.py" -v
 npm run training:fetch-datasets
 npm run training:export-sft
-cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
+cd apps/mobile && flutter analyze && flutter test
+# Reliz: avval android/key.properties (apps/mobile/README.md), usiz build ataylab to'xtaydi
+flutter build appbundle --release --dart-define=API_BASE_URL=https://<API_DOMENI>
 ```
 
 ---
@@ -189,4 +191,10 @@ cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
   * O'qitish: Whisper va fonema modeli kutilgan matn emas, aslida aytilganini o'rganadi; fonema modeli harflar o'rniga IPA tovushlarida o'qitiladi. Ikkala skript kichik modellar bilan haqiqiy yozuvlarda ishga tushirib tekshirildi.
   * CI: haqiqiy Postgres 16 da migratsiyalar, sxema mosligi va `storeContract.test.ts`; Compose va Caddyfile tekshiruvi.
   * Tekshiruvlar: API `186/186` (10 tasi Postgres 16 da), TMA `33/33`, Go va Python testlari, `stress:50` `50/50`; tiklash, parol almashtirish va o'chirish brauzerda sinaldi.
+* **[Yakunlandi — qurilmada sinash qoldi] 21-Bosqich (Mobil Ilova Haqiqatan Ishlaydi):**
+  * Audit aniqlagan holat: 4/5 va 6-bosqichlarda "yakunlandi" deyilgan mobil ovoz aslida ishlamas edi (mikrofon tugmasi soxta holatni almashtirardi, xolos). Opus, RNNoise va Auto-Resume ham yo'q edi, bu da'volar olib tashlandi.
+  * Ovoz: 16kHz PCM faqat xotirada yoziladi, 900 ms jimlik / qayta bosish / 60 s da to'xtaydi, nutqsiz yozuv yuborilmaydi, yuborilgach ustidan yoziladi. Suhbat `threadId` bilan davom etadi, yozib javob berish ham bor.
+  * Akkaunt: kirish, ro'yxatdan o'tish, parolni tiklash so'rovi, email qo'shish, parol almashtirish, chiqish, akkauntni o'chirish. Demo kirish faqat debug build'da. Server o'chiq bo'lsa sessiya saqlanadi, oflayn mashqlar ishlaydi.
+  * Takrorlash natijalari, til va aksent telefonda saqlanadi. Reliz debug kalit bilan imzolanmaydi va ochiq HTTP'ga ulanmaydi.
+  * Tekshiruvlar: `flutter analyze` 0, `flutter test` `88/88`; ilova klienti haqiqiy API kodi bilan, web build esa brauzerda sinaldi. **Haqiqiy telefon va iOS'da hali sinalmagan** (mikrofon ruxsati, ovoz sezgirligi, Bluetooth).
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+
 import '../../../../domain/models/sm2_card.dart';
 import '../../../../l10n/app_strings.dart';
 import '../../../core/tilora_theme.dart';
 import '../../home/view_models/app_view_model.dart';
 
+/// Reviewing the word cards that are due today.
 class VocabularySm2View extends StatefulWidget {
   const VocabularySm2View({super.key, required this.viewModel});
 
@@ -18,7 +20,8 @@ class _VocabularySm2ViewState extends State<VocabularySm2View> {
 
   @override
   Widget build(BuildContext context) {
-    final s = AppStrings.of(widget.viewModel.uiLang);
+    final uiLang = widget.viewModel.uiLang;
+    final s = AppStrings(uiLang);
     final due = widget.viewModel.dueCards;
 
     if (due.isEmpty) {
@@ -34,7 +37,7 @@ class _VocabularySm2ViewState extends State<VocabularySm2View> {
                   const Icon(Icons.check_circle, size: 52, color: TiloraTheme.emeraldTeal),
                   const SizedBox(height: 12),
                   Text(
-                    s.allDoneToday,
+                    s(Tr.reviewDone),
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       fontSize: 16,
@@ -51,92 +54,96 @@ class _VocabularySm2ViewState extends State<VocabularySm2View> {
     }
 
     final card = due.first;
-    return Padding(
+    return ListView(
       padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'SM-2 Queue: ${due.length} / ${widget.viewModel.allCards.length}',
-            style: const TextStyle(
-              fontWeight: FontWeight.w700,
-              color: TiloraTheme.deepIndigo,
-            ),
+      children: [
+        Text(
+          s(Tr.reviewCount, {'left': due.length, 'total': widget.viewModel.allCards.length}),
+          style: const TextStyle(
+            fontWeight: FontWeight.w700,
+            color: TiloraTheme.deepIndigo,
           ),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                children: [
-                  Chip(label: Text('Rule #${card.ruleId}')),
-                  const SizedBox(height: 12),
-                  Text(
-                    card.word,
-                    style: const TextStyle(
-                      fontSize: 30,
-                      fontWeight: FontWeight.w900,
-                      color: TiloraTheme.deepIndigo,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    card.ipa,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      color: TiloraTheme.emeraldTeal,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  if (_revealed) ...[
-                    Text(
-                      card.uzMeaning,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      '"${card.exampleSentence}"',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontStyle: FontStyle.italic,
-                        color: Color(0xFF5A6B82),
-                      ),
-                    ),
-                  ] else
-                    OutlinedButton(
-                      onPressed: () => setState(() => _revealed = true),
-                      child: Text(s.showAnswer),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (_revealed)
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
               children: [
-                for (final q in Sm2Quality.values)
-                  FilledButton(
-                    onPressed: () {
-                      widget.viewModel.gradeSm2Card(card.id, q);
-                      setState(() => _revealed = false);
-                    },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: q == Sm2Quality.again
-                          ? const Color(0xFFC5221F)
-                          : TiloraTheme.deepIndigo,
+                Chip(label: Text(s(Tr.ruleNumber, {'n': card.ruleId}))),
+                const SizedBox(height: 12),
+                Text(
+                  card.word,
+                  style: const TextStyle(
+                    fontSize: 30,
+                    fontWeight: FontWeight.w900,
+                    color: TiloraTheme.deepIndigo,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  card.ipa,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    color: TiloraTheme.emeraldTeal,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                if (_revealed) ...[
+                  Text(
+                    card.meanings[uiLang] ?? '',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    card.exampleSentence,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontStyle: FontStyle.italic,
+                      color: TiloraTheme.mutedText,
                     ),
-                    child: Text(q.name.toUpperCase()),
+                  ),
+                ] else
+                  OutlinedButton(
+                    onPressed: () => setState(() => _revealed = true),
+                    child: Text(s(Tr.showAnswer)),
                   ),
               ],
             ),
-        ],
-      ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        if (_revealed)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              for (final quality in Sm2Quality.values)
+                FilledButton(
+                  onPressed: () {
+                    widget.viewModel.gradeCard(card.id, quality);
+                    setState(() => _revealed = false);
+                  },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: quality == Sm2Quality.again
+                        ? TiloraTheme.danger
+                        : TiloraTheme.deepIndigo,
+                  ),
+                  child: Text(
+                    s(switch (quality) {
+                      Sm2Quality.again => Tr.gradeAgain,
+                      Sm2Quality.hard => Tr.gradeHard,
+                      Sm2Quality.good => Tr.gradeGood,
+                      Sm2Quality.easy => Tr.gradeEasy,
+                    }),
+                  ),
+                ),
+            ],
+          ),
+      ],
     );
   }
 }

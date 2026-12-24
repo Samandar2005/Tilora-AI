@@ -1,9 +1,15 @@
 import 'package:flutter/material.dart';
+
 import '../../../../domain/models/phonetic_rule.dart';
 import '../../../../l10n/app_strings.dart';
+import '../../../core/submit_form.dart';
 import '../../../core/tilora_theme.dart';
+import '../../auth/view_models/session_view_model.dart';
+import '../../auth/views/sign_in_view.dart';
 import '../../home/view_models/app_view_model.dart';
+import 'conversation_view.dart';
 
+/// The conversation, or what has to happen before it can start.
 class LiveCoachView extends StatelessWidget {
   const LiveCoachView({super.key, required this.viewModel});
 
@@ -11,139 +17,88 @@ class LiveCoachView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = AppStrings.of(viewModel.uiLang);
-    final traffic10Min = viewModel.audioPipeline.estimateTrafficMb(600);
-    final res = viewModel.liveCoachResult;
+    final s = AppStrings(viewModel.uiLang);
+    return switch (viewModel.session.status) {
+      SessionStatus.restoring => const Center(child: CircularProgressIndicator()),
+      SessionStatus.signedOut => SignInView(viewModel: viewModel),
+      SessionStatus.signedIn => ConversationView(viewModel: viewModel),
+      SessionStatus.notConfigured => _Notice(
+          title: s(Tr.noServerTitle),
+          body: '${s(Tr.noServerBody)}\n\nAPI_BASE_URL', // the build setting that is missing
+          hint: s(Tr.offlineHint),
+        ),
+      SessionStatus.unreachable => _Notice(
+          title: s(Tr.offlineTitle),
+          body: s(Tr.errorConnection),
+          hint: s(Tr.offlineHint),
+          action: FilledButton(
+            onPressed: viewModel.session.restore,
+            child: Text(s(Tr.retry)),
+          ),
+        ),
+    };
+  }
+}
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
+class _Notice extends StatelessWidget {
+  const _Notice({required this.title, required this.body, required this.hint, this.action});
+
+  final String title;
+  final String body;
+  final String hint;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Card(
           child: Padding(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(20),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        s.liveCoachTitle,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: TiloraTheme.deepIndigo,
-                        ),
-                      ),
-                    ),
-                    SegmentedButton<AccentTarget>(
-                      segments: const [
-                        ButtonSegment(value: AccentTarget.us, label: Text('US')),
-                        ButtonSegment(value: AccentTarget.uk, label: Text('UK')),
-                      ],
-                      selected: {viewModel.targetAccent},
-                      onSelectionChanged: (sel) => viewModel.setAccentTarget(sel.first),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
                 Text(
-                  s.liveCoachSubtitle,
-                  style: const TextStyle(fontSize: 13, color: Color(0xFF5A6B82)),
-                ),
-                const SizedBox(height: 20),
-                Center(
-                  child: InkWell(
-                    onTap: () => viewModel.simulate3gReconnect(),
-                    borderRadius: BorderRadius.circular(60),
-                    child: Container(
-                      width: 112,
-                      height: 112,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(
-                          colors: [TiloraTheme.deepIndigo, TiloraTheme.emeraldTeal],
-                        ),
-                      ),
-                      child: const Icon(Icons.mic, size: 46, color: TiloraTheme.pureWhite),
-                    ),
+                  title,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: TiloraTheme.deepIndigo,
                   ),
                 ),
-                const SizedBox(height: 12),
-                Text(
-                  'Opus 16 kbps + VAD + Dual-Voice TTS • ~${traffic10Min.toStringAsFixed(2)} MB / 10 daq',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 12, color: TiloraTheme.emeraldTeal, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 12),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(s.optInDatasetLabel, style: const TextStyle(fontSize: 13)),
-                  value: viewModel.optInDataset,
-                  onChanged: viewModel.setOptInDataset,
-                ),
+                const SizedBox(height: 10),
+                ProblemText(body),
+                const SizedBox(height: 10),
+                Text(hint, style: const TextStyle(color: TiloraTheme.mutedText)),
+                if (action case final action?) ...[const SizedBox(height: 16), action],
               ],
             ),
           ),
         ),
-        if (res != null) ...[
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${res.intelligibilityPct}% • ${res.estimatedCefr}',
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
-                      color: TiloraTheme.deepIndigo,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text('Heard: "${res.heardTranscript}"'),
-                  const SizedBox(height: 6),
-                  Text(res.spokenFeedbackUz),
-                  if (res.betterNativeVariant.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      '✨ Better: ${res.betterNativeVariant}',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: TiloraTheme.emeraldTeal,
-                      ),
-                    ),
-                  ],
-                  if (res.retryTarget.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      '🎯 Repeat: ${res.retryTarget}',
-                      style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF9E6200)),
-                    ),
-                  ],
-                  if (res.aiPartnerReply.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      '💬 Partner: ${res.aiPartnerReply}',
-                      style: const TextStyle(fontWeight: FontWeight.w600, color: TiloraTheme.deepIndigo),
-                    ),
-                  ],
-                  const SizedBox(height: 6),
-                  Text(
-                    'Native (${viewModel.targetAccent.code}): ${res.nativeDemoPhrase}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: TiloraTheme.emeraldTeal,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
+      ),
+    );
+  }
+}
+
+/// American or British English.
+class AccentPicker extends StatelessWidget {
+  const AccentPicker({super.key, required this.viewModel});
+
+  final AppViewModel viewModel;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings(viewModel.uiLang);
+    return SegmentedButton<AccentTarget>(
+      showSelectedIcon: false,
+      segments: [
+        ButtonSegment(value: AccentTarget.us, label: const Text('US'), tooltip: s(Tr.accentUs)),
+        ButtonSegment(value: AccentTarget.uk, label: const Text('UK'), tooltip: s(Tr.accentUk)),
       ],
+      selected: {viewModel.targetAccent},
+      onSelectionChanged: (selected) => viewModel.setAccentTarget(selected.first),
     );
   }
 }
