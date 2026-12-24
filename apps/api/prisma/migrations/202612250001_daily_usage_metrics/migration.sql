@@ -1,0 +1,7 @@
+-- Meter AI work that voice seconds do not cover, and cap refunds of failed AI calls
+ALTER TABLE "DailyQuota"
+  ADD COLUMN IF NOT EXISTS "textTurnsUsed" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "ttsRequestsUsed" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "vocabAiUsed" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "memoryAnalysesUsed" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS "refundsUsed" INTEGER NOT NULL DEFAULT 0;

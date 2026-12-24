@@ -8,7 +8,12 @@ import {
   computeCooldownDurationMs,
   llmProviderCooldown,
 } from './providerCooldown.js';
-import { isFallbackEligibleError, ProviderNotConfiguredError, ProviderUnavailableError } from './zeroBudgetRouter.js';
+import {
+  isFallbackEligibleError,
+  ProviderNotConfiguredError,
+  ProviderUnavailableError,
+  withDeadline,
+} from './zeroBudgetRouter.js';
 
 export type SttProviderName =
   | 'deepgram-nova'
@@ -24,6 +29,16 @@ export interface SttResult {
   transcript: string;
   latencyMs: number;
   sessionUuid: string;
+}
+
+/** The clip was processed but holds no speech, so there is nothing to answer or grade. */
+export class NoSpeechError extends Error {
+  public readonly statusCode = 422;
+
+  constructor() {
+    super("Ovoz eshitilmadi. Mikrofonga yaqinroq gapirib, qayta urinib ko'ring.");
+    this.name = 'NoSpeechError';
+  }
 }
 
 async function transcribeWithDeepgram(
@@ -328,36 +343,39 @@ export async function transcribeWithFallback(params: {
   audioBuffer: Buffer;
   mimeType: string;
   timeoutMs?: number;
+  /** Wall-clock limit for the whole chain, not for one provider. */
+  totalBudgetMs?: number;
   sessionUuid?: string;
 }): Promise<SttResult> {
   const sessionUuid = params.sessionUuid ?? createAnonymousSessionUuid();
-  const timeoutMs = params.timeoutMs ?? 15_000;
+  const maxStepMs = params.timeoutMs ?? 15_000;
+  const totalBudgetMs = params.totalBudgetMs ?? 30_000;
   const start = performance.now();
 
-  const chain: Array<{ name: SttProviderName; fn: () => Promise<string> }> = [
+  const chain: Array<{ name: SttProviderName; fn: (timeoutMs: number) => Promise<string> }> = [
     {
       name: 'deepgram-nova',
-      fn: () => transcribeWithDeepgram(params.audioBuffer, params.mimeType, timeoutMs),
+      fn: (timeoutMs) => transcribeWithDeepgram(params.audioBuffer, params.mimeType, timeoutMs),
     },
     {
       name: 'groq-whisper',
-      fn: () => transcribeWithGroqWhisper(params.audioBuffer, params.mimeType, timeoutMs),
+      fn: (timeoutMs) => transcribeWithGroqWhisper(params.audioBuffer, params.mimeType, timeoutMs),
     },
     {
       name: 'cloudflare-whisper',
-      fn: () => transcribeWithCloudflareWhisper(params.audioBuffer, timeoutMs),
+      fn: (timeoutMs) => transcribeWithCloudflareWhisper(params.audioBuffer, timeoutMs),
     },
     {
       name: 'azure-f0',
-      fn: () => transcribeWithAzureF0(params.audioBuffer, params.mimeType, timeoutMs),
+      fn: (timeoutMs) => transcribeWithAzureF0(params.audioBuffer, params.mimeType, timeoutMs),
     },
     {
       name: 'gemini-transcribe',
-      fn: () => transcribeWithGemini(params.audioBuffer, params.mimeType, timeoutMs),
+      fn: (timeoutMs) => transcribeWithGemini(params.audioBuffer, params.mimeType, timeoutMs),
     },
     {
       name: 'fireworks-whisper',
-      fn: () =>
+      fn: (timeoutMs) =>
         transcribeWithOpenAiWhisperEndpoint({
           providerName: 'fireworks-whisper',
           endpoint: 'https://api.fireworks.ai/inference/v1/audio/transcriptions',
@@ -370,7 +388,7 @@ export async function transcribeWithFallback(params: {
     },
     {
       name: 'baseten-whisper',
-      fn: () =>
+      fn: (timeoutMs) =>
         transcribeWithOpenAiWhisperEndpoint({
           providerName: 'baseten-whisper',
           endpoint: env.BASETEN_STT_URL.trim(),
@@ -383,7 +401,10 @@ export async function transcribeWithFallback(params: {
     },
   ];
 
+  let lastError: unknown;
   for (const provider of chain) {
+    const remainingMs = totalBudgetMs - (performance.now() - start);
+    if (remainingMs <= 500) break;
     if (provider.name === 'baseten-whisper' && !env.BASETEN_STT_URL.trim()) {
       continue;
     }
@@ -391,7 +412,12 @@ export async function transcribeWithFallback(params: {
       continue;
     }
     try {
-      const transcript = await provider.fn();
+      const transcript = await withDeadline(
+        provider.fn(Math.min(maxStepMs, remainingMs)),
+        remainingMs,
+        provider.name,
+      );
+      audioProviderCooldown.clearTransientFailures(`stt:${provider.name}`);
       return {
         provider: provider.name,
         transcript,
@@ -402,23 +428,22 @@ export async function transcribeWithFallback(params: {
       if (err instanceof ProviderNotConfiguredError) {
         continue;
       }
-      const { eligible, code, category, shouldCooldown } = isFallbackEligibleError(err);
-      if (eligible) {
-        if (shouldCooldown && category) {
-          audioProviderCooldown.markCooldown(
-            `stt:${provider.name}`,
-            computeCooldownDurationMs(category),
-            `HTTP ${code}`,
-            Date.now(),
-            category,
-          );
-        }
-        console.warn(`[STTRouter] ${provider.name} band (${code}), zaxiraga o'tilmoqda...`);
-        continue;
+      const { code, category, shouldCooldown } = isFallbackEligibleError(err);
+      lastError = err;
+      if (shouldCooldown && category) {
+        audioProviderCooldown.markCooldown(
+          `stt:${provider.name}`,
+          computeCooldownDurationMs(category),
+          `HTTP ${code}`,
+          Date.now(),
+          category,
+        );
+      } else if (typeof code !== 'number') {
+        audioProviderCooldown.recordTransientFailure(`stt:${provider.name}`, code);
       }
-      throw err;
+      console.warn(`[STTRouter] ${provider.name} band (${code}), zaxiraga o'tilmoqda...`);
     }
   }
 
-  throw new Error('Hech qaysi STT provayder javob bermadi.');
+  throw new Error('Hech qaysi STT provayder javob bermadi.', { cause: lastError });
 }

@@ -8,12 +8,15 @@ import {
   verifyTiloraToken,
   type TiloraTokenClaims,
 } from './auth/telegramAuth.js';
+import { MAX_AUDIO_TURN_SEC, measureAudioSeconds } from './audio/ramTranscoder.js';
 import {
   dispatchTelegramActions,
   handleTelegramUpdate,
   type TelegramUpdate,
 } from './bot/telegramBot.js';
 import { env, getActiveGeminiKey } from './config/env.js';
+import { parseCefrEstimate, type CefrLevel } from './domain/cefrProgress.js';
+import { estimateSpeechSecFromText, isOwnLanguageSample } from './domain/learnerText.js';
 import {
   POC_DIAGNOSTIC_SENTENCES,
   UZBEK_L1_RULES,
@@ -41,7 +44,7 @@ import {
   type DualVoiceTurnResult,
 } from './integrations/liveVoiceCoach.js';
 import { selectLlmBufferPolicy, selectProAudioTier } from './integrations/smartCostRouter.js';
-import { transcribeWithFallback } from './integrations/sttRouter.js';
+import { NoSpeechError, transcribeWithFallback } from './integrations/sttRouter.js';
 import { synthesizeWithFallback } from './integrations/ttsRouter.js';
 import {
   generateWithFallback,
@@ -60,6 +63,7 @@ import { buildB2BStudentsCsv, type StudentSpeakingRow } from './services/b2bTeac
 import {
   getTashkentDateKey,
   QuotaExceededError,
+  type DailyQuotaState,
   type QuotaGuard,
 } from './services/quotaGuard.js';
 import type { TiloraStore, UserVocabWordRecord } from './store/tiloraStore.js';
@@ -75,6 +79,7 @@ export interface ServerDeps {
   synthesizeFn?: typeof synthesizeWithFallback;
   generateLlmFn?: typeof generateWithFallback;
   analyzeMemoryFn?: typeof analyzeAndUpdateLearnerMemory;
+  measureAudioFn?: typeof measureAudioSeconds;
 }
 
 declare module 'fastify' {
@@ -171,6 +176,18 @@ const UpsertThreadBody = z.object({
     .default([]),
 });
 
+/** CEFR rating the AI gave a roleplay/exam message, if the message is enough to rate at all. */
+function readRoleplayCefr(llmJson: string, learnerText: string): CefrLevel | undefined {
+  if (!isOwnLanguageSample(learnerText)) return undefined;
+  try {
+    return parseCefrEstimate(
+      (parseJsonClean(llmJson) as { estimated_cefr?: unknown } | null)?.estimated_cefr,
+    );
+  } catch {
+    return undefined;
+  }
+}
+
 function extractBearer(req: FastifyRequest): string | null {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) return null;
@@ -198,6 +215,41 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   const ttsFn = deps.synthesizeFn ?? synthesizeWithFallback;
   const llmFn = deps.generateLlmFn ?? generateWithFallback;
   const memoryFn = deps.analyzeMemoryFn ?? analyzeAndUpdateLearnerMemory;
+
+  const measureFn = deps.measureAudioFn ?? measureAudioSeconds;
+
+  /** Seconds to charge for an upload. Never trusts the client's own number when audio is readable. */
+  const measureTurnAudio = async (audio: Buffer, mimeType: string, claimedSec: number) => {
+    const seconds = await measureFn(audio, mimeType, claimedSec);
+    if (seconds > MAX_AUDIO_TURN_SEC) {
+      const err = new Error(
+        `Audio juda uzun (eng ko'pi ${MAX_AUDIO_TURN_SEC} soniya). Qisqaroq gapirib ko'ring.`,
+      ) as Error & { statusCode?: number };
+      err.statusCode = 413;
+      throw err;
+    }
+    return seconds;
+  };
+
+  /** Runs AI work that was already charged, and gives the charge back when it fails. */
+  const refundOnFailure = async <T>(
+    userId: string,
+    charge: {
+      quota: DailyQuotaState;
+      metric: 'accentTestsUsed' | 'voiceSecUsed' | 'textTurnsUsed';
+      amount: number;
+    },
+    work: () => Promise<T>,
+  ): Promise<T> => {
+    try {
+      return await work();
+    } catch (err) {
+      await deps.quotaGuard
+        .refund(userId, charge.quota.dateKey, charge.metric, charge.amount)
+        .catch(() => undefined);
+      throw err;
+    }
+  };
 
   const scheduleMemoryRefresh = (userId: string) => {
     if (deps.analyzeMemoryFn) {
@@ -278,6 +330,14 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       err.statusCode = 401;
       throw err;
     }
+  };
+
+  const consumeForUser = async (
+    claims: TiloraTokenClaims,
+    metric: 'ttsRequestsUsed' | 'vocabAiUsed' | 'memoryAnalysesUsed',
+  ): Promise<DailyQuotaState> => {
+    const user = await deps.store.getUserById(claims.sub);
+    return deps.quotaGuard.consume(claims.sub, user?.isPro ?? claims.isPro, metric);
   };
 
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
@@ -602,9 +662,6 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const user = await deps.store.getUserById(claims.sub);
     const isPro = user?.isPro ?? claims.isPro;
 
-    // Consume quota before invoking paid/free-tier AI APIs
-    const quota = await deps.quotaGuard.consumeAccentTest(claims.sub, isPro);
-
     let audioBuffer: Buffer | null = null;
     let mimeType = 'audio/wav';
     let expectedText = POC_DIAGNOSTIC_SENTENCES[0].text;
@@ -655,19 +712,30 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     }
 
     const sessionUuid = createAnonymousSessionUuid();
+    const audio = audioBuffer;
+    let quota: DailyQuotaState;
+    let speechSec: number;
     let result: AccentAnalysisResult;
     try {
-      result = await analyzeFn({
-        audioBuffer,
-        mimeType,
-        expectedTextOrPrompt: expectedText,
-        targetAccent,
-        uiLang,
-        sessionUuid,
-      });
+      speechSec = await measureTurnAudio(audio, mimeType, 0);
+      // Consume quota before invoking paid/free-tier AI APIs
+      quota = await deps.quotaGuard.consumeAccentTest(claims.sub, isPro);
+      result = await refundOnFailure(
+        claims.sub,
+        { quota, metric: 'accentTestsUsed', amount: 1 },
+        () =>
+          analyzeFn({
+            audioBuffer: audio,
+            mimeType,
+            expectedTextOrPrompt: expectedText,
+            targetAccent,
+            uiLang,
+            sessionUuid,
+          }),
+      );
     } finally {
       // Explicit RAM buffer zeroing right after processing (Section 4.3)
-      audioBuffer.fill(0);
+      audio.fill(0);
     }
 
     // Update user phoneme mastery & store lightweight JSON summary
@@ -683,16 +751,16 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       scenarioSlug: 'accent-xray-60s',
       llmProvider: result.coachProvider ?? 'gemini-native-audio',
       accentProvider: result.accentProvider,
-      activeSpeechSec: 20,
+      activeSpeechSec: speechSec,
       overallScore: result.intelligibility_pct,
       examBandScore: result.estimated_cefr,
       feedbackJson: result,
     });
 
+    // Reading a given sentence aloud shows pronunciation, not a CEFR level
     const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
-      estimatedCefr: result.estimated_cefr,
       intelligibilityPct: result.intelligibility_pct,
-      activeSpeechSec: 20,
+      activeSpeechSec: speechSec,
     });
 
     return { result, quota, userProgress };
@@ -722,11 +790,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       throw err;
     }
 
-    const quota = await deps.quotaGuard.consumeVoiceSeconds(
-      claims.sub,
-      isPro,
-      body.activeSpeechSec,
-    );
+    const speechSec = Math.max(body.activeSpeechSec, estimateSpeechSecFromText(body.userUtterance));
+    const quota = await deps.quotaGuard.consumeVoiceSeconds(claims.sub, isPro, speechSec);
 
     const targetAccent = body.targetAccent ?? user?.targetAccent ?? 'US';
     const uiLang = body.uiLang ?? user?.uiLang ?? claims.uiLang;
@@ -758,12 +823,17 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       isPro,
     });
 
-    const llmRes = await llmFn(promptPair.userPrompt, 'en_roleplay', {
-      systemInstruction: promptPair.systemInstruction,
-      jsonMode: true,
-      sessionUuid,
-      preferTier: selectLlmBufferPolicy({ isPro, workload: isExam ? 'exam' : 'roleplay' }),
-    });
+    const llmRes = await refundOnFailure(
+      claims.sub,
+      { quota, metric: 'voiceSecUsed', amount: speechSec },
+      () =>
+        llmFn(promptPair.userPrompt, 'en_roleplay', {
+          systemInstruction: promptPair.systemInstruction,
+          jsonMode: true,
+          sessionUuid,
+          preferTier: selectLlmBufferPolicy({ isPro, workload: isExam ? 'exam' : 'roleplay' }),
+        }),
+    );
 
     await deps.store.createConversationSession({
       userId: claims.sub,
@@ -771,15 +841,14 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       scenarioSlug: scenario.slug,
       llmProvider: llmRes.provider,
       accentProvider: routingDecision.tier,
-      activeSpeechSec: body.activeSpeechSec,
+      activeSpeechSec: speechSec,
       feedbackJson: llmRes.data,
     });
 
     const usedWords = await recordChatVocabUsage(claims.sub, body.userUtterance, allWords);
     const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
-      estimatedCefr: scenario.cefrTarget,
-      intelligibilityPct: 76,
-      activeSpeechSec: body.activeSpeechSec,
+      estimatedCefr: readRoleplayCefr(llmRes.data, body.userUtterance),
+      activeSpeechSec: speechSec,
       turnStatus: 'continue_chat',
       vocabBonusCount: usedWords.length,
     });
@@ -860,50 +929,52 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       throw err;
     }
 
-    let quota;
-    try {
-      quota = await deps.quotaGuard.consumeVoiceSeconds(claims.sub, isPro, activeSpeechSec);
-    } catch (e) {
-      audioBuffer.fill(0);
-      throw e;
-    }
+    const audio = audioBuffer;
+    const { quota, transcript, sttProvider, llmRes, allWords } = await (async () => {
+      activeSpeechSec = await measureTurnAudio(audio, mimeType, activeSpeechSec);
+      const charged = await deps.quotaGuard.consumeVoiceSeconds(claims.sub, isPro, activeSpeechSec);
+      const charge = { quota: charged, metric: 'voiceSecUsed', amount: activeSpeechSec } as const;
 
-    const sessionUuid = createAnonymousSessionUuid();
-    let transcript = '';
-    let sttProvider = 'none';
-    try {
-      const stt = await sttFn({ audioBuffer, mimeType, sessionUuid });
-      transcript = stt.transcript;
-      sttProvider = stt.provider;
-    } finally {
-      audioBuffer.fill(0);
-    }
+      return refundOnFailure(claims.sub, charge, async () => {
+        const sessionUuid = createAnonymousSessionUuid();
+        const stt = await sttFn({ audioBuffer: audio, mimeType, sessionUuid });
+        audio.fill(0);
+        if (!stt.transcript.trim()) throw new NoSpeechError();
 
-    const { memory, allWords, targetVocab } = await loadChatPersonalization(claims.sub);
-    const isExam = scenario.mode === 'IELTS' || scenario.mode === 'DTM_CEFR';
-    const promptPair = isExam
-      ? buildExamExaminerPrompt({
-          examType: scenario.mode === 'IELTS' ? 'IELTS' : 'DTM_CEFR',
-          part: examPart,
-          uiLang,
-          transcript: transcript || 'Hello, I am ready to begin.',
-        })
-      : buildRoleplayPrompt({
-          targetAccent,
-          cefrLevel: user?.cefrLevel ?? scenario.cefrTarget,
-          scenarioTitle: scenario.titleJson.en ?? scenario.slug,
-          scenarioTasks: scenario.missionTasks,
-          userUtterance: transcript || 'Hello!',
-          learnerMemorySummary: memory?.personaSummary,
-          targetVocabWords: targetVocab.map((w) => w.word),
+        const personalization = await loadChatPersonalization(claims.sub);
+        const isExam = scenario.mode === 'IELTS' || scenario.mode === 'DTM_CEFR';
+        const promptPair = isExam
+          ? buildExamExaminerPrompt({
+              examType: scenario.mode === 'IELTS' ? 'IELTS' : 'DTM_CEFR',
+              part: examPart,
+              uiLang,
+              transcript: stt.transcript,
+            })
+          : buildRoleplayPrompt({
+              targetAccent,
+              cefrLevel: user?.cefrLevel ?? scenario.cefrTarget,
+              scenarioTitle: scenario.titleJson.en ?? scenario.slug,
+              scenarioTasks: scenario.missionTasks,
+              userUtterance: stt.transcript,
+              learnerMemorySummary: personalization.memory?.personaSummary,
+              targetVocabWords: personalization.targetVocab.map((w) => w.word),
+            });
+
+        const llm = await llmFn(promptPair.userPrompt, 'en_roleplay', {
+          systemInstruction: promptPair.systemInstruction,
+          jsonMode: true,
+          sessionUuid,
+          preferTier: selectLlmBufferPolicy({ isPro, workload: isExam ? 'exam' : 'roleplay' }),
         });
-
-    const llmRes = await llmFn(promptPair.userPrompt, 'en_roleplay', {
-      systemInstruction: promptPair.systemInstruction,
-      jsonMode: true,
-      sessionUuid,
-      preferTier: selectLlmBufferPolicy({ isPro, workload: isExam ? 'exam' : 'roleplay' }),
-    });
+        return {
+          quota: charged,
+          transcript: stt.transcript,
+          sttProvider: stt.provider,
+          llmRes: llm,
+          allWords: personalization.allWords,
+        };
+      });
+    })().finally(() => audio.fill(0));
 
     await deps.store.createConversationSession({
       userId: claims.sub,
@@ -917,8 +988,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
     const usedWords = await recordChatVocabUsage(claims.sub, transcript, allWords);
     const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
-      estimatedCefr: scenario.cefrTarget,
-      intelligibilityPct: transcript ? 78 : 70,
+      estimatedCefr: readRoleplayCefr(llmRes.data, transcript),
       activeSpeechSec,
       turnStatus: 'continue_chat',
       vocabBonusCount: usedWords.length,
@@ -1048,57 +1118,65 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       throw err;
     }
 
-    if (threadId && history.length === 0) {
-      const existingThread = await deps.store.getChatThread(claims.sub, threadId);
-      if (existingThread) {
-        history = existingThread.historyJson.slice(-6);
-        if (!conversationContext) {
-          conversationContext = existingThread.customContext
-            ? `${existingThread.contextPreset}: ${existingThread.customContext}`
-            : existingThread.contextPreset;
-        }
+    const existingThread = threadId ? await deps.store.getChatThread(claims.sub, threadId) : null;
+    if (existingThread && history.length === 0) {
+      history = existingThread.historyJson.slice(-6);
+      if (!conversationContext) {
+        conversationContext = existingThread.customContext
+          ? `${existingThread.contextPreset}: ${existingThread.customContext}`
+          : existingThread.contextPreset;
       }
     }
 
-    let quota;
+    let quota: DailyQuotaState;
     try {
-      quota = hasAudio
-        ? await deps.quotaGuard.consumeVoiceSeconds(claims.sub, isPro, Math.max(1, activeSpeechSec))
-        : await deps.quotaGuard.getQuotaState(claims.sub, isPro);
+      if (hasAudio && audioBuffer) {
+        activeSpeechSec = await measureTurnAudio(audioBuffer, mimeType, activeSpeechSec);
+        quota = await deps.quotaGuard.consumeVoiceSeconds(claims.sub, isPro, activeSpeechSec);
+      } else {
+        // Typed turns stay outside the voice-seconds budget but still cost AI calls
+        activeSpeechSec = 0;
+        quota = await deps.quotaGuard.consume(claims.sub, isPro, 'textTurnsUsed');
+      }
     } catch (e) {
       audioBuffer?.fill(0);
       throw e;
     }
+    const charge = hasAudio
+      ? ({ quota, metric: 'voiceSecUsed', amount: activeSpeechSec } as const)
+      : ({ quota, metric: 'textTurnsUsed', amount: 1 } as const);
 
     const { memory, allWords, targetVocab } = await loadChatPersonalization(claims.sub);
     const sessionUuid = createAnonymousSessionUuid();
     let result: DualVoiceTurnResult;
     try {
-      result = await dualCoachFn({
-        ...(hasAudio && audioBuffer ? { audioBuffer, mimeType } : {}),
-        ...(textInput ? { textInput } : {}),
-        expectedText: expectedText || undefined,
-        conversationContext: conversationContext || undefined,
-        repairTarget: repairTarget || undefined,
-        history,
-        learnerMemory: memory
-          ? {
-              personaSummary: memory.personaSummary,
-              knownFacts: memory.knownFacts,
-              weaknesses: memory.weaknesses,
-              coachDirective: memory.coachDirective,
-            }
-          : null,
-        targetVocab: targetVocab.map((w) => ({
-          word: w.word,
-          meaningLocalized: w.meaningLocalized,
-        })),
-        targetAccent,
-        uiLang,
-        skipTts,
-        sessionUuid,
-        ...(deps.generateLlmFn ? { llmFallbackFn: deps.generateLlmFn } : {}),
-      });
+      result = await refundOnFailure(claims.sub, charge, () =>
+        dualCoachFn({
+          ...(hasAudio && audioBuffer ? { audioBuffer, mimeType } : {}),
+          ...(textInput ? { textInput } : {}),
+          expectedText: expectedText || undefined,
+          conversationContext: conversationContext || undefined,
+          repairTarget: repairTarget || undefined,
+          history,
+          learnerMemory: memory
+            ? {
+                personaSummary: memory.personaSummary,
+                knownFacts: memory.knownFacts,
+                weaknesses: memory.weaknesses,
+                coachDirective: memory.coachDirective,
+              }
+            : null,
+          targetVocab: targetVocab.map((w) => ({
+            word: w.word,
+            meaningLocalized: w.meaningLocalized,
+          })),
+          targetAccent,
+          uiLang,
+          skipTts,
+          sessionUuid,
+          ...(deps.generateLlmFn ? { llmFallbackFn: deps.generateLlmFn } : {}),
+        }),
+      );
 
       if (optInDataset && hasAudio && audioBuffer) {
         const ruleIds = Array.from(
@@ -1129,7 +1207,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       audioBuffer?.fill(0);
     }
 
-    for (const w of result.analysis.words) {
+    // Typed text has no pronunciation to score
+    for (const w of hasAudio ? result.analysis.words : []) {
       if (w.uz_rule_id && w.uz_rule_id >= 1 && w.uz_rule_id <= 12) {
         await deps.store.upsertPhonemeStat(claims.sub, w.uz_rule_id, w.score);
       }
@@ -1153,9 +1232,21 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       allWords,
     );
 
+    // Drill sentences and phrases the app suggested are not the learner's own language
+    const lastTurn = existingThread?.turnsJson.at(-1);
+    const isOwnLanguage =
+      !expectedText &&
+      isOwnLanguageSample(hasAudio ? result.analysis.heard_transcript : textInput, [
+        repairTarget,
+        lastTurn?.betterVariant,
+        lastTurn?.nativeDemoPhrase,
+        ...(lastTurn?.alternativeVariants ?? []).map((v) => v.english),
+        ...(lastTurn?.nextReplyIdeas ?? []).map((idea) => idea.english),
+      ]);
+
     const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
-      estimatedCefr: result.analysis.estimated_cefr,
-      intelligibilityPct: result.analysis.intelligibility_pct,
+      estimatedCefr: isOwnLanguage ? result.analysis.estimated_cefr : undefined,
+      intelligibilityPct: hasAudio ? result.analysis.intelligibility_pct : undefined,
       activeSpeechSec,
       turnStatus: result.analysis.turn_status,
       vocabBonusCount: usedWords.length,
@@ -1197,13 +1288,14 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   // 6d) Progressive Uzbek Coaching Voice Endpoint (non-fatal on 429 so fast two-phase UX never stalls)
   app.post('/api/v1/coach/speak-uz', async (req) => {
-    await requireAuth(req);
+    const claims = await requireAuth(req);
     const body = z
       .object({
         text: z.string().min(1).max(400),
         uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).default('uz_latn'),
       })
       .parse(req.body ?? {});
+    await consumeForUser(claims, 'ttsRequestsUsed');
 
     try {
       const voice = await uzVoiceFn({
@@ -1242,17 +1334,30 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       })
       .parse(req.body);
 
+    const user = await deps.store.getUserById(body.userId);
+    if (!user) {
+      return reply.status(404).send({ error: 'ACCOUNT_NOT_FOUND', message: 'Akkaunt topilmadi.' });
+    }
+
     const sessionUuid = createAnonymousSessionUuid();
     const audioBuf = Buffer.from(body.audioBase64, 'base64');
     let transcript = '';
     let sttProvider = 'none';
+    let speechSec = 0;
 
     try {
-      const stt = await sttFn({
-        audioBuffer: audioBuf,
-        mimeType: body.mimeType,
-        sessionUuid,
-      });
+      // The gateway only pre-checks a cached copy of the quota; the charge is made here
+      speechSec = await measureTurnAudio(audioBuf, body.mimeType, body.activeSpeechSec);
+      const quota = await deps.quotaGuard.consumeVoiceSeconds(user.id, user.isPro, speechSec);
+      const stt = await refundOnFailure(
+        user.id,
+        { quota, metric: 'voiceSecUsed', amount: speechSec },
+        async () => {
+          const res = await sttFn({ audioBuffer: audioBuf, mimeType: body.mimeType, sessionUuid });
+          if (!res.transcript.trim()) throw new NoSpeechError();
+          return res;
+        },
+      );
       transcript = stt.transcript;
       sttProvider = stt.provider;
     } finally {
@@ -1268,14 +1373,14 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       cefrLevel: scenario?.cefrTarget ?? 'B1',
       scenarioTitle: scenario?.titleJson.en ?? 'Everyday Conversation',
       scenarioTasks: scenario?.missionTasks ?? 'Keep the conversation flowing naturally.',
-      userUtterance: transcript || 'Hello!',
+      userUtterance: transcript,
     });
 
     const llmRes = await llmFn(promptPair.userPrompt, 'en_roleplay', {
       systemInstruction: promptPair.systemInstruction,
       jsonMode: true,
       sessionUuid,
-      preferTier: selectLlmBufferPolicy({ isPro: false, workload: 'live_voice' }),
+      preferTier: selectLlmBufferPolicy({ isPro: user.isPro, workload: 'live_voice' }),
     });
 
     let replyText = llmRes.data;
@@ -1299,7 +1404,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       scenarioSlug: scenario?.slug ?? 'free-talk-daily',
       llmProvider: llmRes.provider,
       accentProvider: sttProvider,
-      activeSpeechSec: body.activeSpeechSec,
+      activeSpeechSec: speechSec,
       feedbackJson: { transcript, replyText, hints },
     });
 
@@ -1317,8 +1422,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   // 8) TTS Synthesis Endpoint (with R2 cache support)
   app.post('/api/v1/tts/speak', async (req, reply) => {
-    await requireAuth(req);
+    const claims = await requireAuth(req);
     const body = TtsSpeakBody.parse(req.body);
+    await consumeForUser(claims, 'ttsRequestsUsed');
     const tts = await ttsFn({
       text: body.text,
       targetAccent: body.targetAccent,
@@ -1418,7 +1524,18 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const existing = await deps.store.listVocabWords(claims.sub);
     const todayWords = existing.filter((w) => w.assignedDate === todayKey);
 
-    if (todayWords.length === 0 && user) {
+    const canGenerate =
+      todayWords.length === 0 && user !== null
+        ? await consumeForUser(claims, 'vocabAiUsed').then(
+            () => true,
+            (err: unknown) => {
+              if (err instanceof QuotaExceededError) return false; // still show the saved words
+              throw err;
+            },
+          )
+        : false;
+
+    if (canGenerate && user) {
       const memory = await deps.store.getLearnerMemoryProfile(claims.sub);
       const generated = await generateDailyVocabularyBatch({
         cefrLevel: user.cefrLevel,
@@ -1460,6 +1577,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         count: z.coerce.number().int().min(1).max(15).default(10),
       })
       .parse(req.body ?? {});
+    await consumeForUser(claims, 'vocabAiUsed');
 
     const todayKey = getTashkentDateKey();
     const existing = await deps.store.listVocabWords(claims.sub);
@@ -1504,6 +1622,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     if (word.examplesJson.length >= 10) {
       return { word };
     }
+    await consumeForUser(claims, 'vocabAiUsed');
 
     const user = await deps.store.getUserById(claims.sub);
     const memory = await deps.store.getLearnerMemoryProfile(claims.sub);
@@ -1607,6 +1726,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   app.post('/api/v1/memory/analyze', async (req) => {
     const claims = await requireAuth(req);
+    await consumeForUser(claims, 'memoryAnalysesUsed');
     const memory = await memoryFn(deps.store, claims.sub, { generateFn: llmFn });
     return { memory };
   });

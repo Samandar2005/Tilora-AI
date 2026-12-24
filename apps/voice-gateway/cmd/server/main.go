@@ -144,7 +144,9 @@ func verifyTiloraJWT(token, secret string) (*TokenClaims, error) {
 	return &claims, nil
 }
 
-func checkAndReserveVoiceQuota(ctx context.Context, rdb *redis.Client, userID string, isPro bool, freeLimit int) (bool, int, error) {
+// checkVoiceQuota is a cheap pre-check against the copy the API keeps in Redis. The API measures the
+// audio and charges the quota itself, so this never records usage.
+func checkVoiceQuota(ctx context.Context, rdb *redis.Client, userID string, isPro bool, freeLimit int) (bool, int, error) {
 	if isPro || rdb == nil {
 		return true, 999999, nil
 	}
@@ -158,15 +160,6 @@ func checkAndReserveVoiceQuota(ctx context.Context, rdb *redis.Client, userID st
 		return false, 0, nil
 	}
 	return true, remaining, nil
-}
-
-func recordVoiceSeconds(ctx context.Context, rdb *redis.Client, userID string, sec int) {
-	if rdb == nil || sec <= 0 {
-		return
-	}
-	key := "tilora:quota:" + tashkentDateKey(time.Now()) + ":" + userID
-	rdb.HIncrBy(ctx, key, "voiceSecUsed", int64(sec))
-	rdb.Expire(ctx, key, 48*time.Hour)
 }
 
 var upgrader = websocket.Upgrader{
@@ -220,7 +213,7 @@ func main() {
 			return
 		}
 
-		allowed, remaining, err := checkAndReserveVoiceQuota(r.Context(), rdb, claims.Sub, claims.IsPro, cfg.FreeDailyVoiceSec)
+		allowed, remaining, err := checkVoiceQuota(r.Context(), rdb, claims.Sub, claims.IsPro, cfg.FreeDailyVoiceSec)
 		if err != nil {
 			http.Error(w, "Quota check error", http.StatusInternalServerError)
 			return
@@ -294,7 +287,7 @@ func main() {
 						mimeType = ctrl.MimeType
 					}
 				case "end":
-					allowed, _, qErr := checkAndReserveVoiceQuota(r.Context(), rdb, claims.Sub, claims.IsPro, cfg.FreeDailyVoiceSec)
+					allowed, _, qErr := checkVoiceQuota(r.Context(), rdb, claims.Sub, claims.IsPro, cfg.FreeDailyVoiceSec)
 					if qErr != nil || !allowed {
 						clearAudioBuf()
 						_ = conn.WriteJSON(map[string]string{
@@ -345,6 +338,10 @@ func main() {
 					respBytes, _ := io.ReadAll(resp.Body)
 					resp.Body.Close()
 
+					if resp.StatusCode == http.StatusTooManyRequests {
+						_ = conn.WriteJSON(map[string]string{"type": "error", "error": "QUOTA_EXCEEDED"})
+						continue
+					}
 					if resp.StatusCode >= 400 {
 						_ = conn.WriteJSON(map[string]any{
 							"type":   "error",
@@ -354,7 +351,6 @@ func main() {
 						continue
 					}
 
-					recordVoiceSeconds(r.Context(), rdb, claims.Sub, speechSec)
 					_ = conn.WriteMessage(websocket.TextMessage, respBytes)
 				}
 			}

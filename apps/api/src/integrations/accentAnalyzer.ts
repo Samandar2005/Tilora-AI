@@ -20,7 +20,7 @@ import {
 } from './azureF0.js';
 import { parseJsonClean } from './jsonExtractor.js';
 import { audioProviderCooldown } from './providerCooldown.js';
-import { transcribeWithFallback } from './sttRouter.js';
+import { NoSpeechError, transcribeWithFallback } from './sttRouter.js';
 import { generateWithFallback, isFallbackEligibleError } from './zeroBudgetRouter.js';
 
 export type AccentColor = 'green' | 'yellow' | 'red';
@@ -144,7 +144,7 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
       : params.mimeType.split(';')[0].trim()
   ) as 'audio/wav' | 'audio/mp3' | 'audio/webm' | 'audio/ogg' | 'audio/mp4';
 
-  let rawText: string | undefined;
+  let parsed: z.infer<typeof AccentAnalysisSchema> | undefined;
   let accentProvider = 'gemini-native-audio';
 
   if (key && geminiModels.length > 0) {
@@ -184,7 +184,7 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
           { maxRetries: 0 },
         );
         if (interaction.output_text) {
-          rawText = interaction.output_text;
+          parsed = AccentAnalysisSchema.parse(normalizeJsonOutput(interaction.output_text));
           accentProvider =
             model === env.GEMINI_FLASH_MODEL ? 'gemini-native-audio' : `gemini-native-audio:${model}`;
           break;
@@ -200,20 +200,22 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
           if (code === 401 || code === 403) break;
           continue;
         }
-        throw err;
+        // Malformed output or an unknown failure: try the next model, then the STT + LLM path below
+        console.warn(`[AccentAnalyzer] ${model} yaroqsiz javob berdi (${code}), zaxiraga o'tilmoqda...`);
       }
     }
   }
 
-  if (!rawText) {
+  if (!parsed) {
     const stt = await transcribeWithFallback({
       audioBuffer: params.audioBuffer,
       mimeType: normalizedMime,
       timeoutMs: 12_000,
       sessionUuid,
     });
+    if (!stt.transcript.trim()) throw new NoSpeechError();
     const cleanTranscript = sanitizeTextForFreeAi(stt.transcript, sessionUuid).sanitizedText;
-    const llmPrompt = `${promptText}\n\nVERBATIM SPOKEN ENGLISH TRANSCRIPT (via ${stt.provider}): "${cleanTranscript || sanitizedExpected}"\nCompare this against expected target "${sanitizedExpected}" for Uzbek L1 interference and return ONLY the JSON.`;
+    const llmPrompt = `${promptText}\n\nVERBATIM SPOKEN ENGLISH TRANSCRIPT (via ${stt.provider}): "${cleanTranscript}"\nCompare this against expected target "${sanitizedExpected}" for Uzbek L1 interference and return ONLY the JSON.`;
     const llmRes = await generateWithFallback(llmPrompt, 'long_context_analysis', {
       jsonMode: true,
       sessionUuid,
@@ -227,11 +229,9 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
         }
       },
     });
-    rawText = llmRes.data;
+    parsed = AccentAnalysisSchema.parse(normalizeJsonOutput(llmRes.data));
     accentProvider = `${stt.provider}+${llmRes.provider}`;
   }
-
-  const parsed = AccentAnalysisSchema.parse(normalizeJsonOutput(rawText));
 
   // Enforce deterministic color scale and rule fallback tip enrichment
   const words = parsed.words.map((w) => {

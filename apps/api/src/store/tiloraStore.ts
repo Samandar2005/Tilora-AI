@@ -6,7 +6,13 @@ import { hashPassword, normalizeEmail, normalizeUsername, verifyPassword } from 
 import { cefrLevelToDefaultScore } from '../domain/cefrProgress.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { SCENARIO_SEEDS } from '../domain/scenarios.js';
-import type { QuotaPersistenceAdapter } from '../services/quotaGuard.js';
+import {
+  EMPTY_DAILY_USAGE,
+  QUOTA_METRICS,
+  type DailyUsage,
+  type QuotaMetric,
+  type QuotaPersistenceAdapter,
+} from '../services/quotaGuard.js';
 
 export interface UserRecord {
   id: string;
@@ -794,42 +800,33 @@ export class PrismaTiloraStore implements TiloraStore {
     return res.count > 0;
   }
 
-  public async getDailyQuota(
-    userId: string,
-    dateKey: string,
-  ): Promise<{ accentTestsUsed: number; voiceSecUsed: number }> {
-    const row = await this.prisma.dailyQuota.findUnique({
-      where: { userId_dateKey: { userId, dateKey } },
-    });
-    return {
-      accentTestsUsed: row?.accentTestsUsed ?? 0,
-      voiceSecUsed: row?.voiceSecUsed ?? 0,
-    };
+  private toDailyUsage(row: DailyUsage | null): DailyUsage {
+    const usage = { ...EMPTY_DAILY_USAGE };
+    if (row) for (const metric of QUOTA_METRICS) usage[metric] = row[metric];
+    return usage;
   }
 
-  public async incrementAccentTest(
-    userId: string,
-    dateKey: string,
-  ): Promise<{ accentTestsUsed: number; voiceSecUsed: number }> {
-    const row = await this.prisma.dailyQuota.upsert({
-      where: { userId_dateKey: { userId, dateKey } },
-      create: { userId, dateKey, accentTestsUsed: 1, voiceSecUsed: 0 },
-      update: { accentTestsUsed: { increment: 1 } },
-    });
-    return { accentTestsUsed: row.accentTestsUsed, voiceSecUsed: row.voiceSecUsed };
+  public async getDailyQuota(userId: string, dateKey: string): Promise<DailyUsage> {
+    return this.toDailyUsage(
+      await this.prisma.dailyQuota.findUnique({
+        where: { userId_dateKey: { userId, dateKey } },
+      }),
+    );
   }
 
-  public async incrementVoiceSec(
+  public async incrementDailyUsage(
     userId: string,
     dateKey: string,
-    seconds: number,
-  ): Promise<{ accentTestsUsed: number; voiceSecUsed: number }> {
-    const row = await this.prisma.dailyQuota.upsert({
-      where: { userId_dateKey: { userId, dateKey } },
-      create: { userId, dateKey, accentTestsUsed: 0, voiceSecUsed: seconds },
-      update: { voiceSecUsed: { increment: seconds } },
-    });
-    return { accentTestsUsed: row.accentTestsUsed, voiceSecUsed: row.voiceSecUsed };
+    metric: QuotaMetric,
+    delta: number,
+  ): Promise<DailyUsage> {
+    return this.toDailyUsage(
+      await this.prisma.dailyQuota.upsert({
+        where: { userId_dateKey: { userId, dateKey } },
+        create: { userId, dateKey, [metric]: Math.max(0, delta) },
+        update: { [metric]: { increment: delta } },
+      }),
+    );
   }
 
   public async addWaitlistEntry(params: {
@@ -999,7 +996,7 @@ export class InMemoryTiloraStore implements TiloraStore {
   protected readonly usersByUsername = new Map<string, string>();
   protected readonly usersByEmail = new Map<string, string>();
   protected readonly passwordHashes = new Map<string, string>();
-  protected readonly quotas = new Map<string, { accentTestsUsed: number; voiceSecUsed: number }>();
+  protected readonly quotas = new Map<string, DailyUsage>();
   protected readonly phonemeStats = new Map<string, PhonemeStatRecord[]>();
   protected readonly sessions: Array<ConversationSessionInput & { id: string }> = [];
   protected readonly chatThreads = new Map<string, ChatThreadRecord>();
@@ -1331,36 +1328,22 @@ export class InMemoryTiloraStore implements TiloraStore {
     return true;
   }
 
-  public async getDailyQuota(
-    userId: string,
-    dateKey: string,
-  ): Promise<{ accentTestsUsed: number; voiceSecUsed: number }> {
-    return this.quotas.get(`${userId}:${dateKey}`) ?? { accentTestsUsed: 0, voiceSecUsed: 0 };
+  public async getDailyQuota(userId: string, dateKey: string): Promise<DailyUsage> {
+    return { ...EMPTY_DAILY_USAGE, ...this.quotas.get(`${userId}:${dateKey}`) };
   }
 
-  public async incrementAccentTest(
+  public async incrementDailyUsage(
     userId: string,
     dateKey: string,
-  ): Promise<{ accentTestsUsed: number; voiceSecUsed: number }> {
+    metric: QuotaMetric,
+    delta: number,
+  ): Promise<DailyUsage> {
     const key = `${userId}:${dateKey}`;
-    const cur = this.quotas.get(key) ?? { accentTestsUsed: 0, voiceSecUsed: 0 };
-    const next = { accentTestsUsed: cur.accentTestsUsed + 1, voiceSecUsed: cur.voiceSecUsed };
+    const next = { ...EMPTY_DAILY_USAGE, ...this.quotas.get(key) };
+    next[metric] = Math.max(0, next[metric] + delta);
     this.quotas.set(key, next);
     this.onMutated();
-    return next;
-  }
-
-  public async incrementVoiceSec(
-    userId: string,
-    dateKey: string,
-    seconds: number,
-  ): Promise<{ accentTestsUsed: number; voiceSecUsed: number }> {
-    const key = `${userId}:${dateKey}`;
-    const cur = this.quotas.get(key) ?? { accentTestsUsed: 0, voiceSecUsed: 0 };
-    const next = { accentTestsUsed: cur.accentTestsUsed, voiceSecUsed: cur.voiceSecUsed + seconds };
-    this.quotas.set(key, next);
-    this.onMutated();
-    return next;
+    return { ...next };
   }
 
   public async addWaitlistEntry(params: {
@@ -1521,7 +1504,7 @@ interface PersistedSnapshot {
   version: number;
   users: Array<Omit<UserRecord, 'telegramId'> & { telegramId: string | null }>;
   passwordHashes: Array<[string, string]>;
-  quotas: Array<[string, { accentTestsUsed: number; voiceSecUsed: number }]>;
+  quotas: Array<[string, DailyUsage]>;
   phonemeStats: Array<[string, PhonemeStatRecord[]]>;
   chatThreads: ChatThreadRecord[];
   vocabWords?: UserVocabWordRecord[];

@@ -163,6 +163,7 @@ export interface TranslationPack {
   waitlistSuccess: (count: number, target: number) => string;
   quotaReachedTitle: string;
   quotaReachedBody: string;
+  quotaTextReachedBody: string;
   micPermissionErr: string;
 }
 
@@ -337,6 +338,7 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     waitlistSuccess: (c, t) => `Siz ro‘yxatga qo‘shildingiz! Jami kutayotganlar: ${c}/${t}. Payme/Click ishga tushishi bilan xabar beramiz.`,
     quotaReachedTitle: 'Kunlik bepul limit tugadi',
     quotaReachedBody: 'Bepul tarifda kuniga 1 ta aksent testi va 180 soniya suhbat ajratilgan. Cheksiz kirish uchun Pro ro‘yxatiga yoziling.',
+    quotaTextReachedBody: 'Bugungi bepul matnli suhbatlar tugadi. Ertaga davom eting yoki Pro ro‘yxatiga yoziling.',
     micPermissionErr: 'Mikrofonga ruxsat berilmadi. Telegram sozlamalaridan mikrofon ruxsatini yoqing.',
   },
   uz_cyrl: {
@@ -502,6 +504,7 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     waitlistSuccess: (c, t) => `Сиз рўйхатга қўшилдингиз! Жами кутаётганлар: ${c}/${t}. Payme/Click ишга тушиши билан хабар берамиз.`,
     quotaReachedTitle: 'Кунлик бепул лимит тугади',
     quotaReachedBody: 'Бепул тарифда кунига 1 та акцент тести ва 180 сония суҳбат ажратилган. Чексиз кириш учун Pro рўйхатига ёзилинг.',
+    quotaTextReachedBody: 'Бугунги бепул матнли суҳбатлар тугади. Эртага давом этинг ёки Pro рўйхатига ёзилинг.',
     micPermissionErr: 'Микрофонга рухсат берилмади. Телеграм созламаларидан микрофон рухсатини ёқинг.',
   },
   ru: {
@@ -667,6 +670,7 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     waitlistSuccess: (c, t) => `Вы в списке! Всего заявок: ${c}/${t}. Мы сообщим, как только откроется оплата Payme/Click.`,
     quotaReachedTitle: 'Дневной лимит исчерпан',
     quotaReachedBody: 'На бесплатном тарифе доступно 1 тест акцента и 180 сек диалога в день. Запишитесь в Pro Waitlist.',
+    quotaTextReachedBody: 'Бесплатные текстовые диалоги на сегодня закончились. Продолжите завтра или запишитесь в Pro Waitlist.',
     micPermissionErr: 'Нет доступа к микрофону. Разрешите микрофон в настройках Telegram.',
   },
   en: {
@@ -832,6 +836,7 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     waitlistSuccess: (c, t) => `You are on the list! Waitlist count: ${c}/${t}. We will notify you once Payme/Click opens.`,
     quotaReachedTitle: 'Daily Free Quota Reached',
     quotaReachedBody: 'Free beta includes 1 accent test and 180s speaking per day. Join the Pro waitlist for unlimited practice.',
+    quotaTextReachedBody: 'You have used today’s free text turns. Continue tomorrow or join the Pro waitlist.',
     micPermissionErr: 'Microphone access denied. Please allow microphone permissions in Telegram.',
   },
 };

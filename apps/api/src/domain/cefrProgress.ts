@@ -155,6 +155,13 @@ export function computeNextDailyStreak(
   };
 }
 
+/** Reads the `estimated_cefr` an AI partner or examiner returned; anything unusable is `undefined`. */
+export function parseCefrEstimate(value: unknown): CefrLevel | undefined {
+  if (typeof value !== 'string') return undefined;
+  const upper = value.trim().toUpperCase();
+  return CEFR_BANDS.find((b) => b.level === upper)?.level;
+}
+
 export function normalizeCefrLevel(raw?: string | null): CefrLevel {
   const upper = (raw ?? 'A2').trim().toUpperCase();
   const match = CEFR_BANDS.find((b) => b.level === upper);
@@ -225,9 +232,34 @@ export function describeCefrProgress(params: {
   };
 }
 
+const CEFR_STEP_WEIGHT = 0.2; // the score is roughly an average of the last 5-10 rated turns
+const CEFR_MAX_STEP = 6;
+
 /**
- * Updates a learner's rolling CEFR fluency score, estimated CEFR level,
- * average intelligibility, daily streak, and XP based on a newly completed speaking turn.
+ * Moves the score toward the level this turn was rated at. Clear pronunciation, repairs and new
+ * vocabulary only decide the position *inside* that level, so they can never lift a learner above it.
+ */
+function nextCefrScore(
+  prevScore: number,
+  level: CefrLevel,
+  turn: { clarityPct: number | null; repaired: boolean; vocabBonusCount: number },
+): number {
+  const band = CEFR_BANDS.find((b) => b.level === level) ?? CEFR_BANDS[1];
+  const clarity =
+    turn.clarityPct === null ? 0.5 : Math.max(0, Math.min(1, (turn.clarityPct - 50) / 50));
+  const bonus = (turn.repaired ? 3.5 : 0) + Math.min(4, turn.vocabBonusCount * 1.2);
+  const target = Math.min(
+    band.maxScore,
+    band.minScore + (band.maxScore - band.minScore) * (0.2 + 0.7 * clarity) + bonus,
+  );
+  const step = (target - prevScore) * CEFR_STEP_WEIGHT;
+  return prevScore + Math.max(-CEFR_MAX_STEP, Math.min(CEFR_MAX_STEP, step));
+}
+
+/**
+ * Applies one completed turn: XP and daily streak always; the CEFR score only when the turn carries
+ * a rating of the learner's own language (`estimatedCefr`), and the average clarity only when real
+ * audio was scored (`intelligibilityPct`).
  */
 export function computeNextUserProgress(
   current: {
@@ -254,50 +286,39 @@ export function computeNextUserProgress(
       : cefrLevelToDefaultScore(current.cefrLevel);
 
   const prevCefr = scoreToCefrLevel(prevScore);
-  const turnCefrTarget = turn.estimatedCefr ? cefrLevelToDefaultScore(turn.estimatedCefr) : prevScore;
-  const intell = Math.max(
-    15,
-    Math.min(100, turn.intelligibilityPct ?? Math.max(50, prevScore + 15)),
-  );
+  const clarityPct =
+    turn.intelligibilityPct === undefined
+      ? null
+      : Math.max(0, Math.min(100, turn.intelligibilityPct));
+  const vocabBonusCount = turn.vocabBonusCount ?? 0;
 
-  let samplePerformance = intell * 0.55 + turnCefrTarget * 0.45;
-  if (turn.turnStatus === 'fixed_and_continue') {
-    samplePerformance += 3.5;
-  } else if (turn.turnStatus === 'continue_chat' && intell >= 80) {
-    samplePerformance += 1.5;
-  }
-  if (turn.vocabBonusCount && turn.vocabBonusCount > 0) {
-    samplePerformance += Math.min(4, turn.vocabBonusCount * 1.2);
-  }
-
-  let nextScore = prevScore;
-  const diff = samplePerformance - prevScore;
-  if (diff > 0) {
-    const step = Math.min(8, Math.max(1.2, diff * 0.28));
-    nextScore = Math.min(100, prevScore + step);
-  } else if (diff < -6) {
-    const gentleDrop = Math.min(2, Math.abs(diff) * 0.08);
-    nextScore = Math.max(10, prevScore - gentleDrop);
-  } else if (intell >= 70) {
-    // Active fluent practice still nudges fluency forward slowly within level
-    nextScore = Math.min(100, prevScore + 0.6);
-  }
-
-  nextScore = Math.round(nextScore * 10) / 10;
+  const ratedLevel = parseCefrEstimate(turn.estimatedCefr);
+  const nextScore = ratedLevel
+    ? Math.round(
+        nextCefrScore(prevScore, ratedLevel, {
+          clarityPct,
+          repaired: turn.turnStatus === 'fixed_and_continue',
+          vocabBonusCount,
+        }) * 10,
+      ) / 10
+    : prevScore;
   const levelDelta = Math.round((nextScore - prevScore) * 10) / 10;
 
   const xpEarned =
     10 +
-    Math.round(intell / 10) +
+    Math.round((clarityPct ?? 0) / 10) +
     (turn.turnStatus === 'fixed_and_continue' ? 8 : 0) +
-    Math.min(18, (turn.vocabBonusCount ?? 0) * 6) +
+    Math.min(18, vocabBonusCount * 6) +
     Math.min(12, Math.floor((turn.activeSpeechSec ?? 8) / 5));
 
   const nextSessionsCount = current.sessionsCount + 1;
-  const nextAvgIntell =
-    current.sessionsCount === 0
-      ? intell
-      : (current.avgIntelligibility * current.sessionsCount + intell) / nextSessionsCount;
+  let nextAvgIntell = current.avgIntelligibility;
+  if (clarityPct !== null) {
+    nextAvgIntell =
+      current.sessionsCount === 0 || current.avgIntelligibility <= 0
+        ? clarityPct
+        : (current.avgIntelligibility * current.sessionsCount + clarityPct) / nextSessionsCount;
+  }
 
   const streak = computeNextDailyStreak(
     current.currentStreak ?? 0,

@@ -215,13 +215,26 @@ Output ONLY valid JSON:
   });
 }
 
+const BACKGROUND_ANALYSIS_INTERVAL_MS = 5 * 60_000;
+
 /**
  * Triggers non-blocking background memory synthesis with per-user deduplication
- * so voice/chat latency stays zero-overhead.
+ * so voice/chat latency stays zero-overhead. Runs at most once per interval for each learner:
+ * every turn and vocabulary click asks for a refresh, and each run costs one AI call.
  */
-export function triggerBackgroundMemoryAnalysis(store: TiloraStore, userId: string): void {
+export function triggerBackgroundMemoryAnalysis(
+  store: TiloraStore,
+  userId: string,
+  options: { generateFn?: typeof generateWithFallback } = {},
+): void {
   if (activeMemoryJobs.has(userId)) return;
-  const job = analyzeAndUpdateLearnerMemory(store, userId)
+  const job = store
+    .getLearnerMemoryProfile(userId)
+    .then((existing) => {
+      const lastRunMs = existing?.lastAnalyzedAt ? Date.parse(existing.lastAnalyzedAt) : 0;
+      if (Date.now() - lastRunMs < BACKGROUND_ANALYSIS_INTERVAL_MS) return existing;
+      return analyzeAndUpdateLearnerMemory(store, userId, options);
+    })
     .catch(() => null)
     .finally(() => {
       activeMemoryJobs.delete(userId);

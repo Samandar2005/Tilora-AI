@@ -4,7 +4,12 @@ import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { isAzureF0Configured, synthesizeWithAzureF0 } from './azureF0.js';
 import { audioProviderCooldown } from './providerCooldown.js';
 import { buildR2AudioObjectKey, getCachedAudioFromR2, putCachedAudioToR2 } from './r2Cache.js';
-import { isFallbackEligibleError, ProviderNotConfiguredError, ProviderUnavailableError } from './zeroBudgetRouter.js';
+import {
+  isFallbackEligibleError,
+  ProviderNotConfiguredError,
+  ProviderUnavailableError,
+  withDeadline,
+} from './zeroBudgetRouter.js';
 
 export type TtsProviderName =
   | 'r2-cache'
@@ -270,7 +275,7 @@ export async function synthesizeGeminiTtsAudio(params: {
       lastErr = new ProviderUnavailableError(`Empty audio output from ${model}`, { status: 502 });
     } catch (err) {
       lastErr = err;
-      const { eligible, code } = isFallbackEligibleError(err);
+      const { code } = isFallbackEligibleError(err);
       if (code === 429 || code === 401 || code === 403) {
         audioProviderCooldown.markCooldown(
           `tts:gemini-model:${model}`,
@@ -278,7 +283,7 @@ export async function synthesizeGeminiTtsAudio(params: {
           `HTTP ${code}`,
         );
       }
-      if (!eligible || i === activeModels.length - 1) {
+      if (i === activeModels.length - 1) {
         throw err;
       }
     }
@@ -371,13 +376,16 @@ export async function synthesizeWithFallback(params: {
   targetAccent?: AccentTarget;
   speed?: number;
   timeoutMs?: number;
+  /** Wall-clock limit for the whole chain, not for one provider. */
+  totalBudgetMs?: number;
   cacheStatic?: boolean;
   preferSecondaryGemini?: boolean;
 }): Promise<TtsResult> {
   const targetAccent = params.targetAccent ?? 'US';
   const safeSpeed = clampTtsSpeed(params.speed);
   const speedKey = safeSpeed.toFixed(2);
-  const timeoutMs = params.timeoutMs ?? 20_000;
+  const maxStepMs = params.timeoutMs ?? 20_000;
+  const totalBudgetMs = params.totalBudgetMs ?? 30_000;
   const start = performance.now();
   const ramKey = `${targetAccent}:${speedKey}:${params.text.trim()}`;
   const cachedRam = readRamTtsCache(ramKey);
@@ -416,17 +424,17 @@ export async function synthesizeWithFallback(params: {
   const chain: Array<{
     name: TtsProviderName;
     appliesSpeed: boolean;
-    fn: () => Promise<{ buffer: Buffer; mimeType: string }>;
+    fn: (timeoutMs: number) => Promise<{ buffer: Buffer; mimeType: string }>;
   }> = [
     {
       name: 'kokoro-82m',
       appliesSpeed: true,
-      fn: () => synthesizeWithKokoro(params.text, targetAccent, safeSpeed, timeoutMs),
+      fn: (timeoutMs) => synthesizeWithKokoro(params.text, targetAccent, safeSpeed, timeoutMs),
     },
     {
       name: 'azure-f0',
       appliesSpeed: true,
-      fn: async () => {
+      fn: async (timeoutMs) => {
         if (!isAzureF0Configured()) {
           throw new ProviderNotConfiguredError('azure-f0');
         }
@@ -444,12 +452,12 @@ export async function synthesizeWithFallback(params: {
     {
       name: 'deepgram-aura',
       appliesSpeed: safeSpeed === 1.0,
-      fn: () => synthesizeWithDeepgramAura(params.text, targetAccent, timeoutMs),
+      fn: (timeoutMs) => synthesizeWithDeepgramAura(params.text, targetAccent, timeoutMs),
     },
     {
       name: 'gemini-tts',
       appliesSpeed: true,
-      fn: () =>
+      fn: (timeoutMs) =>
         synthesizeWithGeminiTts(
           params.text,
           targetAccent,
@@ -461,16 +469,24 @@ export async function synthesizeWithFallback(params: {
     {
       name: 'baseten-tts',
       appliesSpeed: true,
-      fn: () => synthesizeWithBasetenTts(params.text, targetAccent, safeSpeed, timeoutMs),
+      fn: (timeoutMs) => synthesizeWithBasetenTts(params.text, targetAccent, safeSpeed, timeoutMs),
     },
   ];
 
+  let lastError: unknown;
   for (const provider of chain) {
+    const remainingMs = totalBudgetMs - (performance.now() - start);
+    if (remainingMs <= 500) break;
     if (audioProviderCooldown.isCoolingDown(`tts:${provider.name}`)) {
       continue;
     }
     try {
-      const { buffer, mimeType } = await provider.fn();
+      const { buffer, mimeType } = await withDeadline(
+        provider.fn(Math.min(maxStepMs, remainingMs)),
+        remainingMs,
+        provider.name,
+      );
+      audioProviderCooldown.clearTransientFailures(`tts:${provider.name}`);
       writeRamTtsCache(ramKey, buffer, mimeType, provider.appliesSpeed);
       if (r2Key && provider.appliesSpeed) {
         void putCachedAudioToR2(r2Key, buffer, mimeType);
@@ -486,17 +502,16 @@ export async function synthesizeWithFallback(params: {
       if (err instanceof ProviderNotConfiguredError) {
         continue;
       }
-      const { eligible, code } = isFallbackEligibleError(err);
-      if (eligible) {
-        if (code === 401 || code === 403) {
-          audioProviderCooldown.markCooldown(`tts:${provider.name}`, 5 * 60_000, `HTTP ${code}`);
-        }
-        console.warn(`[TTSRouter] ${provider.name} band (${code}), zaxiraga o'tilmoqda...`);
-        continue;
+      const { code } = isFallbackEligibleError(err);
+      lastError = err;
+      if (code === 401 || code === 403) {
+        audioProviderCooldown.markCooldown(`tts:${provider.name}`, 5 * 60_000, `HTTP ${code}`);
+      } else if (typeof code !== 'number') {
+        audioProviderCooldown.recordTransientFailure(`tts:${provider.name}`, code);
       }
-      throw err;
+      console.warn(`[TTSRouter] ${provider.name} band (${code}), zaxiraga o'tilmoqda...`);
     }
   }
 
-  throw new Error('TTS provayderlardan hech biri ishlamadi.');
+  throw new Error('TTS provayderlardan hech biri ishlamadi.', { cause: lastError });
 }

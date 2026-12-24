@@ -197,6 +197,11 @@ export class ProviderCooldownMap {
     return false;
   }
 
+  /** Call after a success, so that only *consecutive* failures quarantine a provider. */
+  public clearTransientFailures(provider: string): void {
+    this.transientErrorStreaks.delete(provider);
+  }
+
   /**
    * Sliding 60s local RPM limiter so low-RPM free tiers (e.g., Cerebras 5 RPM)
    * skip gracefully in 0ms instead of stacking HTTP 429 failures.

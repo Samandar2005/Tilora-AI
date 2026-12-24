@@ -81,6 +81,10 @@ const EnvSchema = z.object({
   // Free Tier Daily Quota Limits (Section 2.1 & 4.2, Toshkent UTC+5)
   FREE_DAILY_ACCENT_TESTS: z.coerce.number().int().positive().default(1),
   FREE_DAILY_VOICE_SEC: z.coerce.number().int().positive().default(180),
+  FREE_DAILY_TEXT_TURNS: z.coerce.number().int().positive().default(40),
+  FREE_DAILY_TTS_REQUESTS: z.coerce.number().int().positive().default(300),
+  FREE_DAILY_VOCAB_AI: z.coerce.number().int().positive().default(40),
+  FREE_DAILY_MEMORY_ANALYSES: z.coerce.number().int().positive().default(5),
 
   // --- Row 1 & Row 3: Daily / Weekly Recurring Free Providers ---
   GROQ_API_KEY: z.string().optional().default(''),

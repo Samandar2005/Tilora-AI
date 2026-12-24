@@ -8,6 +8,7 @@ export interface WavMetadata {
   bitsPerSample: number;
   dataBytes: number;
   durationSec: number;
+  isPcm: boolean;
   isAzureReady: boolean;
 }
 
@@ -98,6 +99,7 @@ export function parseWavHeader(buf: Buffer): WavMetadata | null {
 
   const byteRate = sampleRate * channels * (bitsPerSample / 8);
   const durationSec = byteRate > 0 ? dataBytes / byteRate : 0;
+  const isPcm = audioFormat === 1 || audioFormat === 3 || audioFormat === 0xfffe;
   const isAzureReady =
     audioFormat === 1 && sampleRate === 16_000 && channels === 1 && bitsPerSample === 16;
 
@@ -107,6 +109,7 @@ export function parseWavHeader(buf: Buffer): WavMetadata | null {
     bitsPerSample,
     dataBytes,
     durationSec,
+    isPcm,
     isAzureReady,
   };
 }
@@ -231,4 +234,79 @@ export async function transcodeToWavInRam(
     durationSec: meta?.durationSec ?? 0,
     latencyMs: Math.round(performance.now() - start),
   };
+}
+
+/** Longest audio accepted in one request. */
+export const MAX_AUDIO_TURN_SEC = 180;
+
+const MAX_PCM_BYTES_PER_SEC = 48_000 * 2 * 4; // 48 kHz stereo float
+const COMPRESSED_BYTES_PER_SEC = 16_000; // 128 kbps, used only when ffmpeg cannot decode the clip
+
+/**
+ * Decodes a compressed clip and counts its seconds without keeping the PCM in memory.
+ * Stops as soon as the clip is known to be longer than `MAX_AUDIO_TURN_SEC`.
+ */
+async function decodeSecondsWithFfmpeg(input: Buffer, timeoutMs = 5000): Promise<number> {
+  const bytesPerSec = 8000 * 2;
+  return new Promise<number>((resolve, reject) => {
+    const proc = spawn(
+      'ffmpeg',
+      ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'],
+      { stdio: ['pipe', 'pipe', 'ignore'] },
+    );
+    let bytes = 0;
+    const timer = setTimeout(() => {
+      proc.kill('SIGKILL');
+      reject(new Error('ffmpeg duration check timed out'));
+    }, timeoutMs);
+
+    proc.stdout.on('data', (chunk: Buffer) => {
+      bytes += chunk.byteLength;
+      if (bytes > (MAX_AUDIO_TURN_SEC + 1) * bytesPerSec) {
+        proc.kill('SIGKILL');
+        resolve(bytes / bytesPerSec);
+      }
+    });
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0 && bytes > 0) resolve(bytes / bytesPerSec);
+      else reject(new Error(`ffmpeg could not decode the clip (exit ${code})`));
+    });
+    proc.stdin.on('error', () => {
+      // Reported through the process 'error' and 'close' events
+    });
+    proc.stdin.end(input);
+  });
+}
+
+/**
+ * Length of an uploaded clip in whole seconds, measured from the audio itself. The client's own
+ * `claimedSec` can only raise the result, and only when the audio cannot be measured.
+ */
+export async function measureAudioSeconds(
+  audio: Buffer,
+  declaredMime: string,
+  claimedSec = 0,
+  decodeSeconds: (input: Buffer) => Promise<number> = decodeSecondsWithFfmpeg,
+): Promise<number> {
+  const container = detectAudioContainer(audio, declaredMime);
+  if (container === 'wav') {
+    const meta = parseWavHeader(audio);
+    if (meta?.isPcm) {
+      // Use the real payload size: the header's own data length is client-controlled.
+      const byteRate = Math.min(
+        MAX_PCM_BYTES_PER_SEC,
+        meta.sampleRate * meta.channels * (meta.bitsPerSample / 8),
+      );
+      return Math.max(1, Math.ceil((audio.byteLength - 44) / byteRate));
+    }
+  }
+
+  const measured = await decodeSeconds(audio).catch(() => null);
+  const seconds = measured ?? Math.max(claimedSec, audio.byteLength / COMPRESSED_BYTES_PER_SEC);
+  return Math.max(1, Math.ceil(seconds));
 }

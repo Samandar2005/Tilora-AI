@@ -518,7 +518,7 @@ export function LiveVoiceCoach(props: LiveVoiceCoachProps) {
     } catch (err) {
       triggerHaptic('warning');
       if (err instanceof ApiError && err.status === 429) {
-        setErrorMsg(t.quotaReachedBody);
+        setErrorMsg(input.audioBlob ? t.quotaReachedBody : t.quotaTextReachedBody);
         props.onOpenWaitlist();
         activeRef.current = false;
         await vadRef.current?.stop();

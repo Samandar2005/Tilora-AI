@@ -14,7 +14,7 @@ import { isAzureF0Configured } from './azureF0.js';
 import { scoreToColor } from './accentAnalyzer.js';
 import { parseJsonClean } from './jsonExtractor.js';
 import { audioProviderCooldown } from './providerCooldown.js';
-import { transcribeWithFallback } from './sttRouter.js';
+import { NoSpeechError, transcribeWithFallback } from './sttRouter.js';
 import {
   resolveKokoroServiceUrl,
   synthesizeGeminiTtsAudio,
@@ -286,6 +286,7 @@ export async function runDualVoiceCoachTurn(params: {
       timeoutMs: 12_000,
       sessionUuid,
     });
+    if (!stt.transcript.trim()) throw new NoSpeechError();
     return runTextLlmTurn(stt.transcript, stt.provider);
   };
 

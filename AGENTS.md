@@ -47,11 +47,12 @@
 ---
 
 ## 4. Kataloglar va Asosiy Fayllar Xaritasi
-* `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `UserVocabWord`, `UserMemoryProfile`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`, `202612070003_vocab_and_memory`)
+* `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `UserVocabWord`, `UserMemoryProfile`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`, `202612070003_vocab_and_memory`, `202612180001_daily_streak`, `202612250001_daily_usage_metrics`)
 * `apps/api/src/config/env.ts` — Zod env validatsiyasi va rol bo'yicha bitta Gemini kalit tanlash
 * `apps/api/src/config/startupGuard.ts` — Ochiq dev sirlar, qisqa sir yoki production build ichida `APP_ENV=development` bo'lsa serverni ishga tushirmaydi
 * `apps/api/src/auth/passwordAuth.ts` & `telegramAuth.ts` — `scrypt` parol xeshlash + Telegram `initData` HMAC-SHA256 + 30 kunlik HS256 JWT
 * `apps/api/src/domain/cefrProgress.ts` & `vocabEngine.ts` — Suhbatlar asosida dinamik CEFR (`A1`..`C2`), kuniga 10 ta so'z va har so'zga 10 tadan gap tuzuvchi + chatda ishlatilishini aniqlovchi dvigatel
+* `apps/api/src/domain/learnerText.ts` — Matn uchun nutq soniyasi bahosi va gap o'quvchining o'ziniki ekanini (CEFR uchun yaroqliligini) aniqlash
 * `apps/api/src/integrations/learnerMemoryAi.ts` — Chatlar, fonetik xatolar va lug'at asosida foydalanuvchi xotirasini (`UserMemoryProfile`, PII-tozalangan) tahlil qilib, keyingi barcha chatlarga uzatuvchi alohida AI agent
 * `apps/api/src/security/piiFilter.ts` — PII tozalovchi va anonim `sessionUuid`
 * `apps/api/src/domain/phonetics.ts` — Top-12 O'zbek L1 fonetik qoidalar (4 tilda) + 15 ta PoC gap
@@ -152,4 +153,10 @@ cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
   * `startupGuard.ts` va Go `validateSecrets`: `JWT_SECRET` / `INTERNAL_GATEWAY_SECRET` kiritilmagan, ochiq dev qiymatda yoki 32 belgidan qisqa bo'lsa server ishga tushmaydi. Go shlyuzni lokal ishga tushirish uchun `APP_ENV=development` kerak.
   * `infra/docker-compose.oracle.yml` sirlar uchun zaxira qiymatsiz (`:?`), muhit `DEPLOY_APP_ENV` dan olinadi (`.env` dagi `APP_ENV` ta'sir qilmaydi); `deploy.yml` `--env-file .env` uzatadi.
   * Tekshiruvlar: `typecheck`, `vite build`, API `59/59`, TMA `9/9`, Go gateway testlari (CI ga ham qo'shildi) muvaffaqiyatli o'tdi.
+* **[Yakunlandi] 16-Bosqich (Kvota, AI Zaxira Zanjiri va CEFR Hisobi Tuzatildi):**
+  * Kvota (`quotaGuard.ts`): hisob bazada atomik oshiriladi va natijaga qarab baholanadi, parallel so'rovlar limitdan o'ta olmaydi. Redis faqat Go shlyuz uchun nusxa. Audio uzunligini server o'lchaydi (`measureAudioSeconds`, bitta so'rovga ko'pi bilan 180 s), mijoz yuborgan `activeSpeechSec` ga ishonilmaydi. Shlyuz navbatlari ham API ichida hisoblanadi.
+  * Yangi bepul limitlar (`.env`): `FREE_DAILY_TEXT_TURNS=40`, `FREE_DAILY_TTS_REQUESTS=300`, `FREE_DAILY_VOCAB_AI=40`, `FREE_DAILY_MEMORY_ANALYSES=5`. Fon xotira tahlili foydalanuvchiga 5 daqiqada bir marta. AI xato bersa kvota qaytariladi (kuniga ko'pi bilan 5 marta). Migratsiya: `202612250001_daily_usage_metrics`.
+  * AI zanjiri: LLM/STT/TTS routerlari har qanday provayder xatosida (DNS, timeout, HTTP 4xx, JSON o'rniga HTML) keyingisiga o'tadi, butun zanjir uchun umumiy vaqt chegarasi bor. Jim audio uchun `422` qaytadi, bahosi o'ylab topilmaydi.
+  * CEFR (`cefrProgress.ts`): ball faqat o'quvchining o'z gapi baholanganda o'zgaradi va baholangan darajadan oshmaydi; aniqlik, tuzatish va yangi so'zlar faqat daraja ichida ta'sir qiladi. Roleplay ssenariy darajasini emas, AI qaytargan `estimated_cefr` ni oladi. Tayyor gapni o'qish (Aksent Rentgeni, drill), taklif qilingan javobni bosish va 4 xil so'zdan qisqa xabar darajaga ta'sir qilmaydi.
+  * Tekshiruvlar: API `94/94`, TMA `9/9`, Go testlari, `stress:50` `50/50`; migratsiyalar va `PrismaTiloraStore` kvota hisobi Postgres (PGlite) da sinaldi.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

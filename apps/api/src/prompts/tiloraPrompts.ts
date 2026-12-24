@@ -44,7 +44,8 @@ Output ONLY valid JSON:
     "easy": "...",
     "medium": "...",
     "native": "..."
-  }
+  },
+  "estimated_cefr": "A1|A2|B1|B2|C1|C2 shown by the learner's own last message only, whatever the scenario level is; A1 if it is not meaningful English"
 }`;
 
   return {
@@ -71,6 +72,7 @@ RULES: Be neutral, polite, time-disciplined; NO hints during the exam.
 POST-EXAM JSON (in ${uiLabel}):
 {
   "estimated_score": "IELTS 6.5 | DTM 64/75 (B2)",
+  "estimated_cefr": "A1|A2|B1|B2|C1|C2 shown by the learner's own last message only, whatever the scenario level is; A1 if it is not meaningful English",
   "criteria": {"fluency":0,"lexical":0,"grammar":0,"pronunciation":0},
   "strong_points": ["...","..."],
   "top_3_upgrades": [{"you_said":"...","c1_upgrade":"...","reason":"..."}]

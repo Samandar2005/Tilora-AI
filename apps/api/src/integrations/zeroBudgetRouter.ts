@@ -128,6 +128,20 @@ export class ProviderNotConfiguredError extends Error {
   }
 }
 
+const NETWORK_ERROR_NAMES = new Set([
+  'AbortError',
+  'TimeoutError',
+  'APIConnectionError',
+  'APIConnectionTimeoutError',
+]);
+
+/** Matches Node/undici codes such as ENOTFOUND, EAI_AGAIN or UND_ERR_CONNECT_TIMEOUT. */
+const NETWORK_ERROR_CODE_RE = /^(?:E[A-Z0-9]+|EAI_[A-Z]+|UND_ERR_[A-Z_]+)$/;
+
+/**
+ * Classifies a provider failure: which cooldown it deserves and whether it is a known provider-side
+ * problem. Provider chains move on after *any* failure; `eligible` never means "stop the chain".
+ */
 export function isFallbackEligibleError(err: unknown): {
   eligible: boolean;
   code: string | number;
@@ -140,12 +154,12 @@ export function isFallbackEligibleError(err: unknown): {
   const e = err as {
     status?: number;
     statusCode?: number;
-    code?: string;
+    code?: unknown; // DOMException (fetch abort) carries a legacy numeric code here
     name?: string;
     message?: string;
     responseBody?: string;
     response?: { status?: number };
-    cause?: { code?: string };
+    cause?: { code?: unknown };
   };
 
   const httpStatus = e.status ?? e.statusCode ?? e.response?.status;
@@ -177,7 +191,7 @@ export function isFallbackEligibleError(err: unknown): {
         shouldCooldown: true,
       };
     }
-    if (httpStatus === 401 || httpStatus === 403 || httpStatus === 404) {
+    if ([401, 403, 404, 405, 410, 451].includes(httpStatus)) {
       return {
         eligible: true,
         code: httpStatus,
@@ -185,7 +199,7 @@ export function isFallbackEligibleError(err: unknown): {
         shouldCooldown: true,
       };
     }
-    if (httpStatus === 400 || httpStatus === 408 || httpStatus === 413 || httpStatus === 422) {
+    if (httpStatus >= 400 && httpStatus < 500) {
       // Request-level incompatibility or payload limit: fall back without blocking healthy provider
       return {
         eligible: true,
@@ -203,21 +217,33 @@ export function isFallbackEligibleError(err: unknown): {
     }
   }
 
-  const errCode = e.code ?? e.cause?.code ?? e.name;
+  const systemCode = [e.code, e.cause?.code].find((c): c is string => typeof c === 'string');
+  const errCode = systemCode ?? e.name;
   if (
-    errCode === 'ETIMEDOUT' ||
-    errCode === 'ECONNRESET' ||
-    errCode === 'ECONNABORTED' ||
-    errCode === 'ECONNREFUSED' ||
-    errCode === 'AbortError' ||
-    errCode === 'TimeoutError' ||
-    errCode === 'APIConnectionTimeoutError' ||
-    errCode === 'APIConnectionError'
+    (systemCode && NETWORK_ERROR_CODE_RE.test(systemCode)) ||
+    (e.name && NETWORK_ERROR_NAMES.has(e.name)) ||
+    /fetch failed|socket hang up/i.test(e.message ?? '')
   ) {
-    return { eligible: true, code: errCode, shouldCooldown: false };
+    return { eligible: true, code: errCode ?? 'NETWORK', shouldCooldown: false };
   }
 
   return { eligible: false, code: httpStatus ?? errCode ?? 'UNKNOWN' };
+}
+
+/** Rejects when `work` outlives `ms`, so one slow provider cannot use up more than the chain has. */
+export async function withDeadline<T>(work: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new ProviderUnavailableError(`${label} timed out`, { code: 'ETIMEDOUT' })),
+      ms,
+    );
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function parseCsvList(raw: string): string[] {
@@ -357,7 +383,7 @@ async function callGeminiMultiModel(ctx: Parameters<ProviderCallFn>[0]): Promise
       return text;
     } catch (err) {
       lastErr = err;
-      const { eligible, code, category, shouldCooldown } = isFallbackEligibleError(err);
+      const { code, category, shouldCooldown } = isFallbackEligibleError(err);
       if (shouldCooldown && category) {
         ctx.cooldownTracker.markCooldown(
           `llm:gemini-model:${model}`,
@@ -367,7 +393,7 @@ async function callGeminiMultiModel(ctx: Parameters<ProviderCallFn>[0]): Promise
           category,
         );
       }
-      if (!eligible || i === activeModels.length - 1) {
+      if (i === activeModels.length - 1) {
         throw err;
       }
     }
@@ -1144,6 +1170,7 @@ export async function generateWithFallback(
     (options.adapters ? new ProviderCooldownMap('isolated-test') : llmProviderCooldown);
 
   const attempts: RouterAttempt[] = [];
+  let lastError: unknown;
   const totalStart = performance.now();
   const isRealtimeTask =
     task === 'speaking_realtime' || task === 'en_roleplay' || task === 'hints_fast';
@@ -1248,7 +1275,7 @@ export async function generateWithFallback(
         : Math.max(1_500, Math.min(baseTimeout, remainingBudgetMs));
 
     try {
-      const data = await adapter({
+      const call = adapter({
         prompt: sanitizedPrompt,
         systemInstruction: sanitizedSystem,
         jsonMode: options.jsonMode ?? false,
@@ -1259,6 +1286,7 @@ export async function generateWithFallback(
         task,
         cooldownTracker: tracker,
       });
+      const data = await withDeadline(call, remainingBudgetMs, providerName);
 
       if (options.validateOutput && !options.validateOutput(data)) {
         throw new ProviderUnavailableError(
@@ -1290,49 +1318,45 @@ export async function generateWithFallback(
         continue;
       }
 
-      const { eligible, code, category, shouldCooldown } = isFallbackEligibleError(err);
-      if (eligible) {
-        tracker.recordUsage(providerName, { success: false });
+      // A broken provider (bad DNS, HTML instead of JSON, retired model) must never end the chain.
+      const { code, category, shouldCooldown } = isFallbackEligibleError(err);
+      lastError = err;
+      tracker.recordUsage(providerName, { success: false });
 
-        if (shouldCooldown) {
-          let effectiveCategory: CooldownCategory = category ?? desc.cooldownOn429;
-          if (code === 429 && desc.cooldownOn429 === 'weekly_limit') {
-            effectiveCategory = 'weekly_limit';
-          } else if (
-            code === 429 &&
-            desc.billingMode === 'one_time_credit' &&
-            effectiveCategory === 'rpm_burst'
-          ) {
-            effectiveCategory = desc.cooldownOn429;
-          }
-          tracker.markCooldown(
-            providerName,
-            computeCooldownDurationMs(effectiveCategory),
-            `HTTP ${code}`,
-            Date.now(),
-            effectiveCategory,
-          );
-        } else if (code !== 400 && code !== 413 && code !== 422) {
-          tracker.recordTransientFailure(providerName, String(code));
+      if (shouldCooldown) {
+        let effectiveCategory: CooldownCategory = category ?? desc.cooldownOn429;
+        if (code === 429 && desc.cooldownOn429 === 'weekly_limit') {
+          effectiveCategory = 'weekly_limit';
+        } else if (
+          code === 429 &&
+          desc.billingMode === 'one_time_credit' &&
+          effectiveCategory === 'rpm_burst'
+        ) {
+          effectiveCategory = desc.cooldownOn429;
         }
-
-        console.warn(
-          `[ZeroBudgetRouter] ${providerName} band (${code}), zaxiraga o'tilmoqda...`,
+        tracker.markCooldown(
+          providerName,
+          computeCooldownDurationMs(effectiveCategory),
+          `HTTP ${code}`,
+          Date.now(),
+          effectiveCategory,
         );
-        attempts.push({
-          provider: providerName,
-          status: 'fallback_error',
-          errorCode: code,
-          durationMs,
-        });
-        continue;
+      } else if (code !== 400 && code !== 413 && code !== 422) {
+        tracker.recordTransientFailure(providerName, String(code));
       }
 
-      throw err;
+      console.warn(`[ZeroBudgetRouter] ${providerName} band (${code}), zaxiraga o'tilmoqda...`);
+      attempts.push({
+        provider: providerName,
+        status: 'fallback_error',
+        errorCode: code,
+        durationMs,
+      });
     }
   }
 
   throw new Error(
     "Barcha bepul AI provayderlar vaqtincha band yoki sozlanmagan. 30 soniyadan keyin urinib ko'ring.",
+    { cause: lastError },
   );
 }

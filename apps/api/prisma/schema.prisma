@@ -160,6 +160,11 @@ model DailyQuota {
   dateKey         String // "2026-12-06" (Toshkent UTC+5)
   accentTestsUsed Int    @default(0) // $0 Beta limit: max 1 / kun
   voiceSecUsed    Int    @default(0) // $0 Beta limit: max 180 sek (3 daq) / kun
+  textTurnsUsed      Int @default(0) // Ovozsiz (matnli) suhbat navbatlari
+  ttsRequestsUsed    Int @default(0)
+  vocabAiUsed        Int @default(0) // 10 so'z to'plami yoki bitta so'zga 10 gap = 1
+  memoryAnalysesUsed Int @default(0) // Qo'lda so'ralgan AI xotira tahlillari
+  refundsUsed        Int @default(0) // Xato bergan AI so'rovlari uchun qaytarilgan kvotalar
 
   @@unique([userId, dateKey])
 }

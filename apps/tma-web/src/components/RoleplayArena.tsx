@@ -91,7 +91,7 @@ export function RoleplayArena(props: RoleplayArenaProps) {
         contextPreset: scenario.slug,
         customContext: scenario.mode,
         targetAccent: props.targetAccent,
-        latestCefr: scenario.cefrTarget,
+        latestCefr: props.user.cefrLevel,
         turnsJson: nextTurns.map((item, idx) => ({
           id: `rp_${idx}`,
           heardText: item.text,
@@ -102,7 +102,7 @@ export function RoleplayArena(props: RoleplayArenaProps) {
           turnStatus: 'continue_chat',
           retryTarget: '',
           intelligibilityPct: 80,
-          cefr: scenario.cefrTarget,
+          cefr: props.user.cefrLevel,
         })),
         historyJson: nextTurns.map((item) => ({ role: item.role, text: item.text })),
       });
