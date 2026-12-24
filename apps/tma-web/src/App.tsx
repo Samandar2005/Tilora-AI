@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { AccentXRay } from './components/AccentXRay.tsx';
-import { AccountModal, getInitials } from './components/AccountModal.tsx';
+import { AccountModal } from './components/AccountModal.tsx';
+import { AuthGate } from './components/AuthGate.tsx';
 import { BrandMark } from './components/BrandMark.tsx';
 import { LiveVoiceCoach } from './components/LiveVoiceCoach.tsx';
 import {
@@ -24,6 +25,7 @@ import {
   fetchPhoneticsAndRules,
   fetchScenarios,
 } from './lib/apiClient.ts';
+import { getInitials } from './lib/profileHelpers.ts';
 import type {
   AccentAnalysisResult,
   AccentTarget,
@@ -173,7 +175,7 @@ export function App() {
     async function init() {
       try {
         const auth = await authenticateSession('uz_latn');
-        if (!active) return;
+        if (!active || !auth) return; // No session yet: AuthGate is rendered below
 
         setToken(auth.token);
         setAuthMode(auth.mode);
@@ -291,12 +293,26 @@ export function App() {
     );
   }
 
-  if (bootError || !token) {
+  if (bootError) {
     return (
       <main className="app-shell boot-center">
         <BrandMark size={48} />
-        <p className="error-banner">{bootError ?? 'Auth error'}</p>
+        <p className="error-banner">{bootError}</p>
       </main>
+    );
+  }
+
+  if (!token) {
+    return (
+      <AuthGate
+        uiLang={uiLang}
+        onChangeUiLang={setUiLang}
+        onAuthenticated={(session) => {
+          handleAuthenticated({ ...session, mode: 'local' }).catch((err: unknown) => {
+            setBootError(err instanceof Error ? err.message : 'Serverga ulanib bo‘lmadi');
+          });
+        }}
+      />
     );
   }
 

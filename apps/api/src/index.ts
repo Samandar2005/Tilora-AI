@@ -4,6 +4,7 @@ import { PrismaClient } from '@prisma/client';
 import { Redis } from 'ioredis';
 import { startTelegramPolling } from './bot/telegramBot.js';
 import { env } from './config/env.js';
+import { assertSafeServerConfig } from './config/startupGuard.js';
 import { seedScenarios } from './domain/seedScenarios.js';
 import { attachCooldownRedis, llmProviderCooldown } from './integrations/providerCooldown.js';
 import { buildApp } from './server.js';
@@ -16,6 +17,8 @@ import {
 } from './store/tiloraStore.js';
 
 async function bootstrap(): Promise<void> {
+  assertSafeServerConfig(env);
+
   let prisma: PrismaClient | null = null;
   let redis: Redis | null = null;
   let store: TiloraStore;
@@ -36,7 +39,9 @@ async function bootstrap(): Promise<void> {
   }
 
   const proSeed = await ensureDefaultProAccount(store);
-  console.log(`[TiloraAPI] PRO akkaunt tayyor: username=${proSeed.username} (isPro=${proSeed.isPro})`);
+  if (proSeed) {
+    console.log(`[TiloraAPI] Lokal PRO QA akkaunt tayyor: username=${proSeed.username}`);
+  }
 
   if (env.REDIS_URL.trim()) {
     redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 2 });

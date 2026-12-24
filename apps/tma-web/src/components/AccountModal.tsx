@@ -1,11 +1,7 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { TRANSLATIONS } from '../i18n/translations.ts';
-import {
-  loginAccount,
-  refreshLearnerMemory,
-  registerAccount,
-  updateAccountProfile,
-} from '../lib/apiClient.ts';
+import { refreshLearnerMemory, updateAccountProfile } from '../lib/apiClient.ts';
+import { getInitials, LEARNING_GOALS, resizeImageToDataUrl } from '../lib/profileHelpers.ts';
 import type {
   AccentTarget,
   DailyQuota,
@@ -15,6 +11,7 @@ import type {
   UiLang,
   UserProfile,
 } from '../types.ts';
+import { LoginForm, RegisterForm, type AuthSession } from './AuthForms.tsx';
 
 interface AccountModalProps {
   token: string;
@@ -38,50 +35,6 @@ interface AccountModalProps {
 
 type ModalTab = 'profile' | 'login' | 'register';
 
-const LEARNING_GOALS = [
-  { id: 'IELTS', label: 'IELTS Speaking' },
-  { id: 'DTM_C1', label: 'DTM B2 / C1' },
-  { id: 'IT', label: 'IT / Upwork' },
-  { id: 'DISPATCH', label: 'US Dispatch' },
-  { id: 'VISA', label: 'US Visa / Travel' },
-];
-
-async function resizeImageToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Rasmni o‘qib bo‘lmadi'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Yaroqsiz rasm formati'));
-      img.onload = () => {
-        const size = 220;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas mavjud emas'));
-          return;
-        }
-        const minSide = Math.min(img.width, img.height);
-        const sx = (img.width - minSide) / 2;
-        const sy = (img.height - minSide) / 2;
-        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-export function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'T';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-}
-
 export function AccountModal(props: AccountModalProps) {
   const t = TRANSLATIONS[props.uiLang];
   const [modalTab, setModalTab] = useState<ModalTab>('profile');
@@ -95,25 +48,9 @@ export function AccountModal(props: AccountModalProps) {
   const [refreshingMemory, setRefreshingMemory] = useState(false);
   const [profileSavedMsg, setProfileSavedMsg] = useState<string | null>(null);
 
-  // Login state
-  const [loginIdentifier, setLoginIdentifier] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [authLoading, setAuthLoading] = useState(false);
-
-  // Register state
-  const [regDisplayName, setRegDisplayName] = useState('');
-  const [regUsername, setRegUsername] = useState('');
-  const [regEmail, setRegEmail] = useState('');
-  const [regPassword, setRegPassword] = useState('');
-  const [regGoal, setRegGoal] = useState('IELTS');
-  const [regAccent, setRegAccent] = useState<AccentTarget>(props.targetAccent);
-  const [regAvatar, setRegAvatar] = useState<string | null>(null);
-  const [regPro, setRegPro] = useState(true);
-
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   const profileFileRef = useRef<HTMLInputElement | null>(null);
-  const regFileRef = useRef<HTMLInputElement | null>(null);
 
   const progress = props.user.progress;
 
@@ -131,24 +68,17 @@ export function AccountModal(props: AccountModalProps) {
     }
   };
 
-  const handleAvatarSelected = async (
-    e: ChangeEvent<HTMLInputElement>,
-    target: 'profile' | 'register',
-  ) => {
+  const handleAvatarSelected = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setErrMsg(null);
     try {
       const dataUrl = await resizeImageToDataUrl(file);
-      if (target === 'profile') {
-        setAvatarUrl(dataUrl);
-        setSavingProfile(true);
-        const updated = await updateAccountProfile(props.token, { avatarUrl: dataUrl });
-        props.onProfileUpdated(updated);
-        setProfileSavedMsg(t.accountSavedOk);
-      } else {
-        setRegAvatar(dataUrl);
-      }
+      setAvatarUrl(dataUrl);
+      setSavingProfile(true);
+      const updated = await updateAccountProfile(props.token, { avatarUrl: dataUrl });
+      props.onProfileUpdated(updated);
+      setProfileSavedMsg(t.accountSavedOk);
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : 'Rasm yuklashda xato');
     } finally {
@@ -194,44 +124,9 @@ export function AccountModal(props: AccountModalProps) {
     }
   };
 
-  const handleLogin = async (identifier: string, password: string) => {
-    if (!identifier.trim() || !password || authLoading) return;
-    setAuthLoading(true);
-    setErrMsg(null);
-    try {
-      const res = await loginAccount(identifier, password);
-      props.onAuthenticated({ ...res, mode: 'local' });
-      props.onClose();
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Kirishda xato');
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleRegister = async () => {
-    if (!regUsername.trim() || !regPassword || !regDisplayName.trim() || authLoading) return;
-    setAuthLoading(true);
-    setErrMsg(null);
-    try {
-      const res = await registerAccount({
-        username: regUsername.trim(),
-        email: regEmail.trim() || undefined,
-        displayName: regDisplayName.trim(),
-        password: regPassword,
-        uiLang: props.uiLang,
-        targetAccent: regAccent,
-        learningGoal: regGoal,
-        avatarUrl: regAvatar,
-        enablePro: props.authMode !== 'telegram' ? regPro : false,
-      });
-      props.onAuthenticated({ ...res, mode: 'local' });
-      props.onClose();
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Ro‘yxatdan o‘tishda xato');
-    } finally {
-      setAuthLoading(false);
-    }
+  const handleAuthenticated = (session: AuthSession) => {
+    props.onAuthenticated({ ...session, mode: 'local' });
+    props.onClose();
   };
 
   const topStats = [...props.stats]
@@ -312,7 +207,7 @@ export function AccountModal(props: AccountModalProps) {
                     type="file"
                     accept="image/*"
                     style={{ display: 'none' }}
-                    onChange={(e) => void handleAvatarSelected(e, 'profile')}
+                    onChange={(e) => void handleAvatarSelected(e)}
                   />
                   <button
                     type="button"
@@ -528,172 +423,16 @@ export function AccountModal(props: AccountModalProps) {
         )}
 
         {modalTab === 'login' && (
-          <div className="account-section">
-            <div className="form-grid">
-              <label className="field-label">
-                <span>{t.accountUsername} / Email</span>
-                <input
-                  type="text"
-                  className="field-input"
-                  value={loginIdentifier}
-                  onChange={(e) => setLoginIdentifier(e.target.value)}
-                  placeholder="samandar_pro"
-                />
-              </label>
-              <label className="field-label">
-                <span>{t.accountPassword}</span>
-                <input
-                  type="password"
-                  className="field-input"
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="••••••••"
-                />
-              </label>
-            </div>
-
-            <button
-              type="button"
-              className="btn-primary btn-big"
-              disabled={authLoading}
-              onClick={() => void handleLogin(loginIdentifier, loginPassword)}
-            >
-              {authLoading ? '...' : t.accountSignInBtn}
-            </button>
-
-            <div className="pro-seed-box">
-              <div className="pro-seed-meta">
-                <strong>Samandar (PRO)</strong>
-                <span>samandar_pro · TiloraPro2026!</span>
-              </div>
-              <button
-                type="button"
-                className="btn-teal btn-compact"
-                disabled={authLoading}
-                onClick={() => void handleLogin('samandar_pro', 'TiloraPro2026!')}
-              >
-                {t.accountQuickProBtn}
-              </button>
-            </div>
-          </div>
+          <LoginForm uiLang={props.uiLang} onAuthenticated={handleAuthenticated} />
         )}
 
         {modalTab === 'register' && (
-          <div className="account-section">
-            <div className="reg-avatar-row">
-              {regAvatar ? (
-                <img src={regAvatar} alt="Avatar" className="avatar-img-md" />
-              ) : (
-                <div className="avatar-fallback-md">{getInitials(regDisplayName || 'U')}</div>
-              )}
-              <input
-                ref={regFileRef}
-                type="file"
-                accept="image/*"
-                style={{ display: 'none' }}
-                onChange={(e) => void handleAvatarSelected(e, 'register')}
-              />
-              <button
-                type="button"
-                className="btn-secondary btn-compact"
-                onClick={() => regFileRef.current?.click()}
-              >
-                📷 {t.accountAvatarUpload}
-              </button>
-            </div>
-
-            <div className="form-grid">
-              <label className="field-label">
-                <span>{t.accountDisplayName}</span>
-                <input
-                  type="text"
-                  className="field-input"
-                  value={regDisplayName}
-                  onChange={(e) => setRegDisplayName(e.target.value)}
-                  placeholder="Samandar"
-                />
-              </label>
-              <label className="field-label">
-                <span>{t.accountUsername}</span>
-                <input
-                  type="text"
-                  className="field-input"
-                  value={regUsername}
-                  onChange={(e) => setRegUsername(e.target.value)}
-                  placeholder="samandar_uz"
-                />
-              </label>
-              <label className="field-label">
-                <span>{t.accountEmailOptional}</span>
-                <input
-                  type="email"
-                  className="field-input"
-                  value={regEmail}
-                  onChange={(e) => setRegEmail(e.target.value)}
-                  placeholder="name@example.uz"
-                />
-              </label>
-              <label className="field-label">
-                <span>{t.accountPassword}</span>
-                <input
-                  type="password"
-                  className="field-input"
-                  value={regPassword}
-                  onChange={(e) => setRegPassword(e.target.value)}
-                  placeholder="••••••"
-                />
-              </label>
-
-              <div className="field-row-2">
-                <label className="field-label">
-                  <span>{t.accountGoalLabel}</span>
-                  <select
-                    className="field-input"
-                    value={regGoal}
-                    onChange={(e) => setRegGoal(e.target.value)}
-                  >
-                    {LEARNING_GOALS.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="field-label">
-                  <span>Accent</span>
-                  <select
-                    className="field-input"
-                    value={regAccent}
-                    onChange={(e) => setRegAccent(e.target.value as AccentTarget)}
-                  >
-                    <option value="US">US</option>
-                    <option value="UK">UK</option>
-                  </select>
-                </label>
-              </div>
-
-              {props.authMode !== 'telegram' && (
-                <label className="optin-row">
-                  <input
-                    type="checkbox"
-                    checked={regPro}
-                    onChange={(e) => setRegPro(e.target.checked)}
-                  />
-                  <span>PRO rejimda yaratish (QA / Sinov ∞)</span>
-                </label>
-              )}
-            </div>
-
-            <button
-              type="button"
-              className="btn-teal btn-big"
-              disabled={authLoading}
-              onClick={() => void handleRegister()}
-            >
-              {authLoading ? '...' : t.accountCreateBtn}
-            </button>
-          </div>
+          <RegisterForm
+            uiLang={props.uiLang}
+            defaultAccent={props.targetAccent}
+            offerDevPro={import.meta.env.DEV && props.authMode !== 'telegram'}
+            onAuthenticated={handleAuthenticated}
+          />
         )}
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { signTiloraToken } from '../auth/telegramAuth.js';
-import { env } from '../config/env.js';
+import { env, type TiloraEnv } from '../config/env.js';
 import {
   computeNextUserProgress,
   describeCefrProgress,
@@ -21,7 +21,6 @@ export const SEEDED_PRO_ACCOUNT = {
   username: 'samandar_pro',
   email: 'samandar@tilora.uz',
   displayName: 'Samandar (PRO)',
-  password: 'TiloraPro2026!',
   cefrLevel: 'B1',
   cefrScore: 50,
 } as const;
@@ -119,12 +118,21 @@ export async function buildAuthSessionResponse(
   };
 }
 
-export async function ensureDefaultProAccount(store: TiloraStore): Promise<UserRecord> {
+/**
+ * Creates the PRO QA account for local development, using the developer's own `SEED_PRO_PASSWORD`.
+ * Returns `null` (and creates nothing) in every other environment or when no password is set.
+ */
+export async function ensureDefaultProAccount(
+  store: TiloraStore,
+  config: Pick<TiloraEnv, 'APP_ENV' | 'SEED_PRO_PASSWORD'> = env,
+): Promise<UserRecord | null> {
+  if (config.APP_ENV !== 'development' || !config.SEED_PRO_PASSWORD.trim()) return null;
+
   return store.ensureSeededProAccount({
     username: SEEDED_PRO_ACCOUNT.username,
     email: SEEDED_PRO_ACCOUNT.email,
     displayName: SEEDED_PRO_ACCOUNT.displayName,
-    password: SEEDED_PRO_ACCOUNT.password,
+    password: config.SEED_PRO_PASSWORD,
     uiLang: 'uz_latn',
     cefrLevel: SEEDED_PRO_ACCOUNT.cefrLevel,
     cefrScore: SEEDED_PRO_ACCOUNT.cefrScore,

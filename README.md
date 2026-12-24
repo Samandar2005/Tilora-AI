@@ -63,7 +63,7 @@
    npm run training:fetch-datasets
    npm run training:export-sft
    ```
-6. Docker Compose orqali barcha servislarni ko'tarish:
+6. Docker Compose orqali barcha servislarni ko'tarish. Avval `.env` da `JWT_SECRET`, `INTERNAL_GATEWAY_SECRET` va `POSTGRES_PASSWORD` ga alohida yangi qiymat kiriting (`openssl rand -hex 32`); ularsiz yoki `.env.example` dagi dev qiymatlar bilan servislar ishga tushmaydi:
    ```bash
-   docker compose -f infra/docker-compose.oracle.yml --env-file .env up -d --build
+   docker compose --env-file .env -f infra/docker-compose.oracle.yml up -d --build
    ```

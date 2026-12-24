@@ -77,9 +77,9 @@ jobs:
           go-version: "1.23"
           cache-dependency-path: apps/voice-gateway/go.mod
 
-      - name: Build Go Voice Gateway binary
+      - name: Test & build Go Voice Gateway
         working-directory: apps/voice-gateway
-        run: go mod tidy && go vet ./... && go build ./cmd/server
+        run: go mod tidy && go vet ./... && go test ./... && go build ./cmd/server
 
   flutter-ci:
     name: Analyze & Test Flutter App (apps/mobile)

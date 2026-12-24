@@ -49,7 +49,7 @@ jobs:
             cd ~/tilora-ai &&
             git pull origin master &&
             if [ -f infra/docker-compose.oracle.yml ]; then
-              docker compose -f infra/docker-compose.oracle.yml up -d --build
+              docker compose --env-file .env -f infra/docker-compose.oracle.yml up -d --build
             fi
           "
 

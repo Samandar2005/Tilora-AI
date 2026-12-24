@@ -90,7 +90,6 @@ export interface TranslationPack {
   accountSavedOk: string;
   accountSignInBtn: string;
   accountCreateBtn: string;
-  accountQuickProBtn: string;
   accountSwitchBtn: string;
   accountLevelTitle: string;
   accountCefrNext: (next: string, pts: number) => string;
@@ -265,7 +264,6 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     accountSavedOk: 'Profil va rasm saqlandi!',
     accountSignInBtn: 'Akkauntga kirish',
     accountCreateBtn: 'Yangi akkaunt yaratish',
-    accountQuickProBtn: 'Samandar PRO akkauntiga kirish',
     accountSwitchBtn: 'Boshqa akkauntga kirish / Yaratish',
     accountLevelTitle: 'Suhbatlardan aniqlangan CEFR darajasi',
     accountCefrNext: (next, pts) => `${next} darajasigacha yana ${pts} ball`,
@@ -431,7 +429,6 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     accountSavedOk: 'Профил ва расм сақланди!',
     accountSignInBtn: 'Аккаунтга кириш',
     accountCreateBtn: 'Янги аккаунт яратиш',
-    accountQuickProBtn: 'Samandar PRO аккаунтига кириш',
     accountSwitchBtn: 'Бошқа аккаунтга кириш / Яратиш',
     accountLevelTitle: 'Суҳбатлардан аниқланган CEFR даражаси',
     accountCefrNext: (next, pts) => `${next} даражасигача яна ${pts} балл`,
@@ -597,7 +594,6 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     accountSavedOk: 'Профиль и фото сохранены!',
     accountSignInBtn: 'Войти в аккаунт',
     accountCreateBtn: 'Создать аккаунт',
-    accountQuickProBtn: 'Войти в готовый Samandar PRO',
     accountSwitchBtn: 'Сменить или создать аккаунт',
     accountLevelTitle: 'Динамический уровень CEFR по диалогам',
     accountCefrNext: (next, pts) => `До уровня ${next} осталось ${pts} б.`,
@@ -763,7 +759,6 @@ export const TRANSLATIONS: Record<UiLang, TranslationPack> = {
     accountSavedOk: 'Profile & photo saved!',
     accountSignInBtn: 'Sign In',
     accountCreateBtn: 'Create Account',
-    accountQuickProBtn: 'Sign in as Samandar PRO',
     accountSwitchBtn: 'Switch or Create Account',
     accountLevelTitle: 'Live CEFR Level From Your Conversations',
     accountCefrNext: (next, pts) => `${pts} pts to reach ${next}`,

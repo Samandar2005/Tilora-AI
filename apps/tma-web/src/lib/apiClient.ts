@@ -217,12 +217,20 @@ export async function authenticateDevAccount(
   return { ...devRes, mode: 'dev_preview' };
 }
 
-export async function authenticateSession(preferredLang: UiLang): Promise<{
+/**
+ * Restores the visitor's own session (Telegram `initData`, then a saved token).
+ * Returns `null` when they still have to sign in: a visitor must never be put into a shared account.
+ * Only the local Vite dev server may fall back to the API's development-only preview user.
+ */
+export async function authenticateSession(
+  preferredLang: UiLang,
+  allowDevPreview: boolean = import.meta.env.DEV,
+): Promise<{
   token: string;
   user: UserProfile;
   quota: DailyQuota;
   mode: 'telegram' | 'dev_preview' | 'local';
-}> {
+} | null> {
   const tg = getTelegramWebApp();
   tg?.ready?.();
   tg?.expand?.();
@@ -247,22 +255,16 @@ export async function authenticateSession(preferredLang: UiLang): Promise<{
         token: savedToken,
         user: me.user,
         quota: me.quota,
-        mode: me.user.username ? 'local' : 'dev_preview',
+        mode: me.user.username || !allowDevPreview ? 'local' : 'dev_preview',
       };
-    } catch {
+    } catch (err) {
+      // Only a rejected token ends the session; an outage must not sign the user out.
+      if (!(err instanceof ApiError) || err.status !== 401) throw err;
       saveAuthToken(null);
     }
   }
 
-  if (readDevTierPreference()) {
-    try {
-      const proRes = await loginAccount('samandar_pro', 'TiloraPro2026!');
-      return { ...proRes, mode: 'local' };
-    } catch {
-      // Fallback to dev preview user
-    }
-  }
-
+  if (!allowDevPreview) return null;
   return authenticateDevAccount(preferredLang, readDevTierPreference());
 }
 

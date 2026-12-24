@@ -29,6 +29,20 @@ const envBool = (defaultVal: boolean) =>
     .default(defaultVal ? 'true' : 'false')
     .transform((v) => v.trim().toLowerCase() === 'true');
 
+/**
+ * Public placeholders for local development only. They are committed to Git, so anyone can sign
+ * tokens with them: `assertSafeServerConfig` refuses to start any other environment on them.
+ */
+export const DEV_JWT_SECRET = 'tilora-dev-jwt-secret-change-in-prod';
+export const DEV_GATEWAY_SECRET = 'tilora-dev-gateway-secret-change-in-prod';
+
+/** Treats an empty `KEY=` line in `.env` as "not set" instead of as an empty signing key. */
+const secretOrDevDefault = (devDefault: string) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => (v?.trim() ? v : devDefault));
+
 const EnvSchema = z.object({
   APP_ENV: z.enum(['development', 'staging', 'production', 'content']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
@@ -59,8 +73,10 @@ const EnvSchema = z.object({
   TMA_ALLOWED_ORIGIN: z.string().default('*'),
 
   // Auth & Inter-Service Secrets
-  JWT_SECRET: z.string().default('tilora-dev-jwt-secret-change-in-prod'),
-  INTERNAL_GATEWAY_SECRET: z.string().default('tilora-dev-gateway-secret-change-in-prod'),
+  JWT_SECRET: secretOrDevDefault(DEV_JWT_SECRET),
+  INTERNAL_GATEWAY_SECRET: secretOrDevDefault(DEV_GATEWAY_SECRET),
+  /** Enables the local PRO QA account (`samandar_pro`); ignored outside APP_ENV=development. */
+  SEED_PRO_PASSWORD: z.string().optional().default(''),
 
   // Free Tier Daily Quota Limits (Section 2.1 & 4.2, Toshkent UTC+5)
   FREE_DAILY_ACCENT_TESTS: z.coerce.number().int().positive().default(1),

@@ -49,6 +49,7 @@
 ## 4. Kataloglar va Asosiy Fayllar Xaritasi
 * `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `UserVocabWord`, `UserMemoryProfile`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`, `202612070003_vocab_and_memory`)
 * `apps/api/src/config/env.ts` — Zod env validatsiyasi va rol bo'yicha bitta Gemini kalit tanlash
+* `apps/api/src/config/startupGuard.ts` — Ochiq dev sirlar, qisqa sir yoki production build ichida `APP_ENV=development` bo'lsa serverni ishga tushirmaydi
 * `apps/api/src/auth/passwordAuth.ts` & `telegramAuth.ts` — `scrypt` parol xeshlash + Telegram `initData` HMAC-SHA256 + 30 kunlik HS256 JWT
 * `apps/api/src/domain/cefrProgress.ts` & `vocabEngine.ts` — Suhbatlar asosida dinamik CEFR (`A1`..`C2`), kuniga 10 ta so'z va har so'zga 10 tadan gap tuzuvchi + chatda ishlatilishini aniqlovchi dvigatel
 * `apps/api/src/integrations/learnerMemoryAi.ts` — Chatlar, fonetik xatolar va lug'at asosida foydalanuvchi xotirasini (`UserMemoryProfile`, PII-tozalangan) tahlil qilib, keyingi barcha chatlarga uzatuvchi alohida AI agent
@@ -64,7 +65,7 @@
 * `apps/api/src/bot/telegramBot.ts` & `runPolling.ts` — `@tiloraAi_bot` webhook va yagona long-polling dvigateli (`index.ts` da dev rejimda avto-ishlaydi)
 * `apps/api/src/integrations/azureF0.ts` & `accentAnalyzer.ts` — Azure F0 (85% chegarada Gemini Native Audio ga o'tadi)
 * `apps/api/src/integrations/sttRouter.ts`, `ttsRouter.ts`, `r2Cache.ts` — STT/TTS fallback (RAM kesh, `gemini-3.8-flash-lite-tts` <-> `gemini-3.8-flash-tts`, `401/403` cooldown) va Cloudflare R2 kesh
-* `apps/api/src/services/quotaGuard.ts`, `accountService.ts` & `b2bTeachers.ts` — Toshkent (`UTC+5`) kunlik kvota guard, akkaunt/profil/CEFR progression va seed PRO akkaunt (`samandar_pro`) hamda B2B CSV/Excel eksport
+* `apps/api/src/services/quotaGuard.ts`, `accountService.ts` & `b2bTeachers.ts` — Toshkent (`UTC+5`) kunlik kvota guard, akkaunt/profil/CEFR progression va faqat lokal (`APP_ENV=development` + `SEED_PRO_PASSWORD`) seed PRO akkaunt (`samandar_pro`) hamda B2B CSV/Excel eksport
 * `apps/api/src/store/tiloraStore.ts` — `PrismaTiloraStore`, `InMemoryTiloraStore` va zero-DB dev uchun diskka matnli chat/profil saqlovchi `FileBackedTiloraStore`
 * `apps/api/src/server.ts` & `index.ts` — Fastify REST API serveri (`/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/account/me`, `/api/v1/account/profile`, `/api/v1/coach/conversations`, `/api/v1/vocab/daily`, `/api/v1/vocab/words/:id/examples`, `/api/v1/memory/profile`, `/api/v1/memory/analyze`, `/api/v1/coach/live-voice-turn`, `/api/v1/chat/voice-turn`, `/api/v1/bot/webhook`, `/api/v1/b2b/export.csv`)
 * `apps/api/src/poc/stressTest50.ts` — 50 parallel sessiyali `429` stress-testi
@@ -146,4 +147,9 @@ cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
   * Backend (`vocabEngine.ts`, `server.ts`): Mavjud `UserVocabWord` (`easeFactor`, `intervalDays`, `lastUsedAt`) maydonlari va Toshkent (`UTC+5`) sanasi asosida `computeSm2ReviewUpdate`, `isVocabWordDueToday` va `POST /api/v1/vocab/words/:id/review` (`hard | good | easy`) endpointi qo'shildi; `GET /api/v1/vocab/daily` `dueWords` va `stats.dueTodayCount` qaytaradi hamda chat nishon so'zlarida bugun takrorlanadigan so'zlar ustuvorlashtiriladi.
   * Frontend (`VocabularyLab.tsx`, `vocabSm2.ts`, `apiClient.ts`, `types.ts`, `translations.ts`, `styles.css`): `Bugun takrorlash` filtri, karta boshida keyingi takror muddati / EF nishonlari, har bir so'zda intervalli **3 tugmali SM-2 baholash paneli (`Qiyin` / `O'rta` / `Oson`)** va Dark Mode stillari qo'shildi.
   * Tekshiruvlar: `typecheck`, `vite build` va barcha testlar (`46/46` API + `3/3` TMA) muvaffaqiyatli o'tdi.
+* **[Yakunlandi] 15-Bosqich (Auditdagi 4 ta Kritik Xavfsizlik Xatosi Tuzatildi):**
+  * Umumiy PRO akkaunt olib tashlandi: `apiClient.ts` mehmonlarni `samandar_pro` ga avtomatik kiritmaydi, parol kodda va bundle'da yo'q. Sessiyasiz web mehmon uchun `AuthGate.tsx` kirish/ro'yxatdan o'tish sahifasi qo'shildi (`AuthForms.tsx` akkaunt oynasi bilan umumiy). `/auth/dev` preview faqat Vite dev serverida ishlatiladi. Saqlangan token faqat `401` da o'chiriladi.
+  * `startupGuard.ts` va Go `validateSecrets`: `JWT_SECRET` / `INTERNAL_GATEWAY_SECRET` kiritilmagan, ochiq dev qiymatda yoki 32 belgidan qisqa bo'lsa server ishga tushmaydi. Go shlyuzni lokal ishga tushirish uchun `APP_ENV=development` kerak.
+  * `infra/docker-compose.oracle.yml` sirlar uchun zaxira qiymatsiz (`:?`), muhit `DEPLOY_APP_ENV` dan olinadi (`.env` dagi `APP_ENV` ta'sir qilmaydi); `deploy.yml` `--env-file .env` uzatadi.
+  * Tekshiruvlar: `typecheck`, `vite build`, API `59/59`, TMA `9/9`, Go gateway testlari (CI ga ham qo'shildi) muvaffaqiyatli o'tdi.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

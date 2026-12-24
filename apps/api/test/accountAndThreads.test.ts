@@ -13,15 +13,17 @@ import { ensureDefaultProAccount, SEEDED_PRO_ACCOUNT } from '../src/services/acc
 import { QuotaGuard } from '../src/services/quotaGuard.js';
 import { FileBackedTiloraStore, InMemoryTiloraStore } from '../src/store/tiloraStore.js';
 
+const DEV_SEED = { APP_ENV: 'development', SEED_PRO_PASSWORD: 'local-seed-password' } as const;
+
 describe('Accounts, Avatar Profile, Dynamic CEFR Level & Persistent Chat Threads', () => {
   it('registers, logs in, updates profile avatar, and exposes seeded PRO account', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'store-persist-spec-'));
     try {
       const storePath = join(dir, 'dev-store.json');
       const store1 = new FileBackedTiloraStore(storePath);
-      const seededPro = await ensureDefaultProAccount(store1);
-      expect(seededPro.isPro).toBe(true);
-      expect(seededPro.username).toBe(SEEDED_PRO_ACCOUNT.username);
+      const seededPro = await ensureDefaultProAccount(store1, DEV_SEED);
+      expect(seededPro?.isPro).toBe(true);
+      expect(seededPro?.username).toBe(SEEDED_PRO_ACCOUNT.username);
 
       const quotaGuard1 = new QuotaGuard(store1, null);
       const app1 = await buildApp({ store: store1, quotaGuard: quotaGuard1 });
@@ -32,7 +34,7 @@ describe('Accounts, Avatar Profile, Dynamic CEFR Level & Persistent Chat Threads
         url: '/api/v1/auth/login',
         payload: {
           identifier: SEEDED_PRO_ACCOUNT.username,
-          password: SEEDED_PRO_ACCOUNT.password,
+          password: DEV_SEED.SEED_PRO_PASSWORD,
         },
       });
       expect(proLogin.statusCode).toBe(200);
@@ -153,13 +155,13 @@ describe('Accounts, Avatar Profile, Dynamic CEFR Level & Persistent Chat Threads
       },
     });
 
-    const pro = await ensureDefaultProAccount(store);
+    await ensureDefaultProAccount(store, DEV_SEED);
     const loginRes = await app.inject({
       method: 'POST',
       url: '/api/v1/auth/login',
       payload: {
-        identifier: pro.username ?? SEEDED_PRO_ACCOUNT.username,
-        password: SEEDED_PRO_ACCOUNT.password,
+        identifier: SEEDED_PRO_ACCOUNT.username,
+        password: DEV_SEED.SEED_PRO_PASSWORD,
       },
     });
     const { token } = loginRes.json();

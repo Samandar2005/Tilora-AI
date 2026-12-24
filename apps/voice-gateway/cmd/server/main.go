@@ -24,6 +24,11 @@ import (
 const (
 	maxAudioBytesPerTurn = 2 * 1024 * 1024 // 2 MB RAM cap per utterance
 	defaultFreeVoiceSec  = 180             // 3 min/day free tier limit
+
+	// Public placeholders committed to Git; only accepted when APP_ENV=development.
+	devJWTSecret     = "tilora-dev-jwt-secret-change-in-prod"
+	devGatewaySecret = "tilora-dev-gateway-secret-change-in-prod"
+	minSecretLength  = 32
 )
 
 type TokenClaims struct {
@@ -42,6 +47,7 @@ type ControlMessage struct {
 }
 
 type GatewayConfig struct {
+	AppEnv                string
 	Port                  string
 	JWTSecret             string
 	InternalGatewaySecret string
@@ -67,13 +73,14 @@ func loadConfig() GatewayConfig {
 	}
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
-		jwtSecret = "tilora-dev-jwt-secret-change-in-prod"
+		jwtSecret = devJWTSecret
 	}
 	gwSecret := os.Getenv("INTERNAL_GATEWAY_SECRET")
 	if gwSecret == "" {
-		gwSecret = "tilora-dev-gateway-secret-change-in-prod"
+		gwSecret = devGatewaySecret
 	}
 	return GatewayConfig{
+		AppEnv:                os.Getenv("APP_ENV"),
 		Port:                  port,
 		JWTSecret:             jwtSecret,
 		InternalGatewaySecret: gwSecret,
@@ -81,6 +88,26 @@ func loadConfig() GatewayConfig {
 		RedisURL:              os.Getenv("REDIS_URL"),
 		FreeDailyVoiceSec:     freeSec,
 	}
+}
+
+// validateSecrets refuses the public dev secrets unless APP_ENV is explicitly "development",
+// because anyone who has them can sign a valid PRO token.
+func validateSecrets(cfg GatewayConfig) error {
+	if cfg.AppEnv == "development" {
+		return nil
+	}
+	for _, secret := range []struct{ name, value string }{
+		{"JWT_SECRET", cfg.JWTSecret},
+		{"INTERNAL_GATEWAY_SECRET", cfg.InternalGatewaySecret},
+	} {
+		if secret.value == devJWTSecret || secret.value == devGatewaySecret {
+			return errors.New(secret.name + " is missing or still the public dev value")
+		}
+		if len(strings.TrimSpace(secret.value)) < minSecretLength {
+			return errors.New(secret.name + " must be at least " + strconv.Itoa(minSecretLength) + " characters")
+		}
+	}
+	return nil
 }
 
 func tashkentDateKey(now time.Time) string {
@@ -150,6 +177,9 @@ var upgrader = websocket.Upgrader{
 
 func main() {
 	cfg := loadConfig()
+	if err := validateSecrets(cfg); err != nil {
+		log.Fatalf("[VoiceGateway] Unsafe configuration, refusing to start: %v", err)
+	}
 
 	var rdb *redis.Client
 	if cfg.RedisURL != "" {
