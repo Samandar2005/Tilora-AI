@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { LANG_LABELS, TRANSLATIONS } from '../src/i18n/translations.ts';
+import { LANG_LABELS, loadLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
 import type { UiLang } from '../src/types.ts';
+
+await Promise.all((['uz_cyrl', 'ru', 'en'] as const).map(loadLanguage));
 
 const LANGS: UiLang[] = ['uz_latn', 'uz_cyrl', 'ru', 'en'];
 
@@ -28,12 +30,22 @@ describe('Interface texts', () => {
     }
   });
 
+  it('downloads each language once and keeps the current texts when that fails', async () => {
+    const before = TRANSLATIONS.ru;
+    await loadLanguage('ru');
+    expect(TRANSLATIONS.ru).toBe(before);
+    await expect(loadLanguage('de' as UiLang)).rejects.toThrow();
+    expect(TRANSLATIONS['de' as UiLang]).toBeUndefined();
+  });
+
   it('writes Cyrillic languages in Cyrillic', () => {
     for (const lang of ['uz_cyrl', 'ru'] as UiLang[]) {
       const latinOnly = [...texts(lang)].filter(([, text]) => !/\p{Script=Cyrillic}/u.test(text));
       // Names of exams and products stay as they are
       for (const [key, text] of latinOnly) {
-        expect(text, `${lang}.${key}`).toMatch(/^[\d\s/%.,-]*$|IELTS|US|Dispatch|Pro|Telegram|Tilora/);
+        expect(text, `${lang}.${key}`).toMatch(
+          /^[\d\s/%.,-]*$|IELTS|US|Dispatch|Pro|Telegram|Tilora/,
+        );
       }
     }
   });
@@ -42,7 +54,9 @@ describe('Interface texts', () => {
     for (const lang of LANGS) {
       for (const [key, text] of texts(lang)) {
         expect(text, `${lang}.${key}`).not.toMatch(/\p{Extended_Pictographic}/u);
-        expect(text, `${lang}.${key}`).not.toMatch(/SM-2|\bEF\b|\bVAD\b|\bTTS\b|\bL1\b|1\.0x|0\.75x/);
+        expect(text, `${lang}.${key}`).not.toMatch(
+          /SM-2|\bEF\b|\bVAD\b|\bTTS\b|\bL1\b|1\.0x|0\.75x/,
+        );
       }
     }
   });

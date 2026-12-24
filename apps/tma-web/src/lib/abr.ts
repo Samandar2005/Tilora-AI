@@ -1,3 +1,5 @@
+import type { SilkSignal } from './silk.ts';
+
 /**
  * "Abr" is the ikat silk pattern woven in Uzbekistan: warp threads dyed in blurred, mirrored
  * diamonds. Here every thread is one slice of the learner's voice, so speech draws the cloth.
@@ -33,7 +35,9 @@ export function threadOpening(
   }
   if (mode === 'busy') return 0.38 + 0.24 * Math.sin(timeMs / 190 - d * 0.34);
   if (mode === 'play') {
-    return 0.3 + 0.55 * Math.abs(Math.sin(timeMs / 130 + d * 0.5) * Math.sin(timeMs / 330 + d * 0.13));
+    return (
+      0.3 + 0.55 * Math.abs(Math.sin(timeMs / 130 + d * 0.5) * Math.sin(timeMs / 330 + d * 0.13))
+    );
   }
   return 0.66 + 0.06 * Math.sin(timeMs / 1500 + d * 0.11);
 }
@@ -76,4 +80,48 @@ export function drawAbr(
       ctx.fillRect(x, middle - half, threadWidth, half * 2);
     }
   }
+}
+
+const HISTORY = 160;
+
+/** The flat version of the silk, for devices without WebGL. Returns a function that removes it. */
+export function hangFlat(host: HTMLElement, signal: SilkSignal, still: boolean): () => void {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return () => undefined;
+  host.append(canvas);
+
+  const levels = new Float32Array(HISTORY);
+  let frame = 0;
+  let smooth = 0;
+  let previous = 0;
+
+  const paint = (timeMs: number) => {
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    const { clientWidth: w, clientHeight: h } = host;
+    if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
+      canvas.width = Math.round(w * ratio);
+      canvas.height = Math.round(h * ratio);
+    }
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    drawAbr(ctx, w, h, { mode: still ? 'idle' : signal.mode, timeMs, levels });
+  };
+  const tick = (timeMs: number) => {
+    frame = requestAnimationFrame(tick);
+    if (timeMs - previous < 30) return; // these are the slower devices: half the frames will do
+    previous = timeMs;
+    smooth += (signal.level - smooth) * 0.55;
+    levels.copyWithin(2, 0);
+    levels.fill(smooth, 0, 2);
+    paint(timeMs);
+  };
+
+  const observer = new ResizeObserver(() => paint(0));
+  observer.observe(host);
+  if (!still) frame = requestAnimationFrame(tick);
+  return () => {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+    canvas.remove();
+  };
 }

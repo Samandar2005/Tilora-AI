@@ -34,6 +34,9 @@
   --r: 14px;
   --r-l: 20px;
   --tabbar: 62px;
+  --rail: 0px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring: cubic-bezier(0.3, 1.5, 0.5, 1);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --shadow: 0 18px 50px rgba(16, 20, 55, 0.22);
 }
@@ -431,12 +434,30 @@ svg {
   }
 }
 
-.abr {
+/* The canvas is clear around the cloth, so silk may reach out of the box it belongs to */
+.silk {
   position: absolute;
   inset: 0;
+  pointer-events: none;
+}
+
+.silk canvas {
+  display: block;
   width: 100%;
   height: 100%;
-  display: block;
+}
+
+.silk-ribbon {
+  inset: -30px 0 -66px;
+}
+
+/* The flat pattern is a picture, not a cloth: it stays inside its box */
+.silk.flat {
+  inset: 0;
+}
+
+.silk-curtain {
+  inset: 0 0 -30px;
 }
 
 /* Spoken English with its pronunciation marks: no colour-only meaning, the line changes too */
@@ -473,6 +494,10 @@ svg {
   min-height: 100dvh;
 }
 
+.shell > main {
+  overflow-x: clip;
+}
+
 .rail {
   display: none;
 }
@@ -489,7 +514,21 @@ svg {
   border-top: 1px solid var(--line);
 }
 
+.tabbar::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  left: calc(10% - 28px);
+  width: 56px;
+  height: 31px;
+  border-radius: 16px;
+  background: var(--brand-soft);
+  transform: translateX(calc(var(--at) * 20vw));
+  transition: transform 0.42s var(--spring);
+}
+
 .tabbar button {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -597,22 +636,29 @@ svg {
   position: relative;
   display: grid;
   width: 100%;
-  overflow: hidden;
-  border-radius: var(--r-l);
-  background: var(--brand);
+  border-radius: 26px;
+  background: #1e32b4 radial-gradient(130% 100% at 78% 0%, #3a52ea 0%, #1e32b4 46%, #131f7c 100%);
   color: #ffffff;
 }
 
-:root[data-theme='dark'] .hero {
-  background: #1e32b4;
-}
-
+/* As wide as the screen: the ribbon passes in front of the card, not inside it */
 .hero-cloth {
   position: relative;
-  height: 112px;
+  width: calc(100vw - var(--rail));
+  height: 160px;
+  margin-left: calc((100% - 100vw + var(--rail)) / 2);
+  pointer-events: none;
+}
+
+.hero-cloth:has(.flat) {
+  width: 100%;
+  margin-left: 0;
+  overflow: hidden;
+  border-radius: 26px 26px 0 0;
 }
 
 .hero-body {
+  position: relative;
   display: grid;
   justify-items: start;
   gap: 16px;
@@ -1027,10 +1073,10 @@ svg {
   position: relative;
   display: grid;
   place-items: center;
-  height: 100px;
+  height: 124px;
   overflow: hidden;
-  border-radius: var(--r-l);
-  background: #1e32b4;
+  border-radius: 26px;
+  background: #1a2b9e;
 }
 
 .mic {
@@ -1040,14 +1086,21 @@ svg {
   width: 72px;
   height: 72px;
   border-radius: 50%;
-  background: #ffffff;
+  /* A pearl that lies in the hollow of the silk */
+  background: radial-gradient(circle at 34% 26%, #ffffff 0 22%, #f1f3ff 46%, #c9d0f4 78%, #a7b1e6 100%);
   color: #1e32b4;
-  box-shadow: 0 0 0 7px rgba(30, 50, 180, 0.55);
-  transition: transform 0.12s;
+  box-shadow:
+    inset 0 -7px 12px rgba(38, 56, 170, 0.32),
+    inset 0 3px 5px #ffffff,
+    0 10px 18px rgba(6, 12, 60, 0.55),
+    0 2px 5px rgba(6, 12, 60, 0.5);
+  /* `--voice` is written by the silk: the pearl rides on the voice */
+  scale: calc(1 + var(--voice, 0) * 0.09);
+  transition: transform 0.18s cubic-bezier(0.3, 1.6, 0.5, 1);
 }
 
 .mic:active:not(:disabled) {
-  transform: scale(0.94);
+  transform: translateY(3px) scale(0.93);
 }
 
 .mic:focus-visible {
@@ -1057,7 +1110,7 @@ svg {
 
 .dock-row {
   display: grid;
-  grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr);
+  grid-template-columns: minmax(44px, max-content) minmax(0, 1fr) minmax(44px, max-content);
   align-items: center;
   gap: 6px;
   min-height: 48px;
@@ -1293,6 +1346,67 @@ svg {
   transition: width 0.3s;
 }
 
+/* Thrown cards leave the page, but must not make it wider */
+.cardview {
+  overflow: clip;
+}
+
+/* A deck in space: the card has a front and a back and really turns over */
+.deck {
+  position: relative;
+  display: grid;
+  perspective: 1300px;
+  margin-bottom: 18px;
+}
+
+.deck::before,
+.deck::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 26px;
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgba(16, 20, 55, 0.1);
+  transform-origin: 50% 100%;
+  transition:
+    transform 0.4s var(--ease),
+    opacity 0.3s;
+}
+
+.deck::before {
+  opacity: calc((var(--under) - 1) * 0.45);
+  transform: translateY(18px) scale(0.9);
+}
+
+.deck::after {
+  opacity: calc(var(--under) * 0.75);
+  transform: translateY(9px) scale(0.95);
+}
+
+.card {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 0.62s cubic-bezier(0.3, 1.15, 0.45, 1);
+  animation: deal 0.42s var(--ease);
+  will-change: transform;
+}
+
+.card.turned {
+  transform: rotateY(180deg);
+}
+
+@keyframes deal {
+  from {
+    transform: translateY(11px) scale(0.95);
+  }
+}
+
+.card > .flash {
+  grid-area: 1 / 1;
+}
+
 .flash {
   display: flex;
   flex-direction: column;
@@ -1300,9 +1414,43 @@ svg {
   justify-content: center;
   gap: 8px;
   padding: 28px 20px;
-  border-radius: var(--r-l);
+  border-radius: 26px;
   background: var(--surface);
+  box-shadow: 0 16px 40px rgba(16, 20, 55, 0.13);
   text-align: center;
+  backface-visibility: hidden;
+}
+
+.flash.back {
+  transform: rotateY(180deg);
+  background: #1e32b4 linear-gradient(160deg, #2b41d2, #1a2a9c 70%);
+  color: #ffffff;
+}
+
+.flash.back .flash-ipa,
+.flash.back .read {
+  color: #d5dbff;
+}
+
+.flash.back .read {
+  max-width: 30ch;
+  margin-top: 6px;
+  font-size: 19px;
+}
+
+.flash.back .icon-btn {
+  color: #ffffff;
+}
+
+.flash.done {
+  background: none;
+  box-shadow: none;
+}
+
+.flash.done .hero-cloth {
+  align-self: flex-start;
+  margin-left: calc((100% - 100vw + var(--rail)) / 2);
+  margin-bottom: 46px;
 }
 
 .flash-word {
@@ -1320,19 +1468,11 @@ svg {
 }
 
 .flash-answer {
-  margin-top: 14px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
-  width: min(100%, 420px);
-  font-size: 21px;
-  font-weight: 600;
-}
-
-.flash-answer .read {
-  margin-top: 8px;
-  font-size: 18px;
-  font-weight: 400;
-  color: var(--muted);
+  font-size: clamp(26px, 7.4vw, 38px);
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 
 .grades {
@@ -1699,15 +1839,13 @@ svg {
 
 .gate-cloth {
   position: relative;
-  overflow: hidden;
-  background: #1e32b4;
 }
 
 .gate-form {
   width: 100%;
   max-width: 420px;
   margin: 0 auto;
-  padding: 24px 20px calc(28px + var(--safe-b));
+  padding: 44px 20px calc(28px + var(--safe-b));
   display: grid;
   gap: 18px;
   align-content: start;
@@ -1740,7 +1878,7 @@ svg {
   }
 
   .hero-cloth {
-    height: 132px;
+    height: 190px;
   }
 
   .hero-body {
@@ -1783,6 +1921,7 @@ svg {
 @media (min-width: 1000px) {
   :root {
     --tabbar: 0px;
+    --rail: 236px;
   }
 
   .tabbar,
@@ -1792,7 +1931,7 @@ svg {
 
   .shell {
     display: grid;
-    grid-template-columns: 236px minmax(0, 1fr);
+    grid-template-columns: var(--rail) minmax(0, 1fr);
   }
 
   .rail {
@@ -1937,7 +2076,7 @@ svg {
   }
 
   .stage {
-    height: 116px;
+    height: 148px;
   }
 
   .aside {
@@ -1951,6 +2090,11 @@ svg {
 
   .aside > h2 {
     margin-bottom: 18px;
+  }
+
+  /* The side panel already lists the words to use */
+  .feed .use-words {
+    display: none;
   }
 
   .shortcuts {
@@ -1967,6 +2111,116 @@ svg {
 
   .gate-form {
     align-content: center;
+  }
+}
+
+/* ---------- motion ---------- */
+
+/* One movement between screens: the silk glides to its new place, the page fades under it.
+   Transforms and opacity only, so the phone's GPU does the work. */
+.silk-ribbon,
+.silk-curtain,
+.stage {
+  view-transition-name: silk;
+}
+
+.tabbar {
+  view-transition-name: tabbar;
+}
+
+.rail {
+  view-transition-name: rail;
+}
+
+::view-transition-group(silk) {
+  animation-duration: 0.5s;
+  animation-timing-function: var(--ease);
+}
+
+::view-transition-old(root) {
+  animation: leave 0.14s ease-in both;
+}
+
+::view-transition-new(root) {
+  animation: arrive 0.34s 0.06s var(--ease) both;
+}
+
+@keyframes leave {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+/* The parts of Today settle in when the app opens. The greeting and the card only move: they are
+   what the learner waits for, so they must be readable from the first frame. */
+.arrives > *,
+.arrives .row {
+  animation: arrive 0.5s var(--ease) backwards;
+}
+
+.arrives > :nth-child(-n + 2) {
+  animation-name: settle;
+}
+
+@keyframes settle {
+  from {
+    transform: translateY(14px);
+  }
+}
+
+.arrives > :nth-child(3) {
+  animation-delay: 0.08s;
+}
+
+.arrives > :nth-child(n + 4) {
+  animation-delay: 0.14s;
+}
+
+.arrives .row:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.arrives .row:nth-child(3) {
+  animation-delay: 0.26s;
+}
+
+.arriving {
+  animation: word 0.4s var(--ease) backwards;
+}
+
+@keyframes word {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+  }
+}
+
+.plan-mark.done path {
+  stroke-dasharray: 26;
+  animation: draw 0.5s 0.35s ease-out backwards;
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 26;
+  }
+}
+
+.scale-fill {
+  transform-origin: 0 50%;
+  animation: grow 0.9s 0.2s var(--ease) backwards;
+}
+
+@keyframes grow {
+  from {
+    transform: scaleX(0);
   }
 }
 

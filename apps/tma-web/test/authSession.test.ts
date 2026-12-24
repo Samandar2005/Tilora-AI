@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthGate } from '../src/components/AuthGate.tsx';
 import { SecuritySection } from '../src/components/SecuritySection.tsx';
-import { TRANSLATIONS } from '../src/i18n/translations.ts';
+import { loadLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
 import {
   ApiError,
   authenticateSession,
@@ -17,6 +17,8 @@ import {
 } from '../src/lib/apiClient.ts';
 import { errorText } from '../src/lib/errorText.ts';
 import type { UiLang, UserProfile } from '../src/types.ts';
+
+await Promise.all((['uz_cyrl', 'ru', 'en'] as const).map(loadLanguage));
 
 const calls: string[] = [];
 
@@ -57,6 +59,28 @@ describe('Browser visitors never share an account', () => {
     const session = await authenticateSession('uz_latn', false);
     expect(session).toMatchObject({ token: 'mine', mode: 'local' });
     expect(calls).toEqual(['/api/v1/account/me']);
+  });
+
+  it('uses the answer that index.html asked for early, once, and asks again if it failed', async () => {
+    saveAuthToken('mine');
+    stubApi(() => ({ status: 200, body: { user: { username: 'asked-again' }, quota: {} } }));
+    const early = (answer: Promise<Response>) => {
+      answer.catch(() => undefined);
+      window.earlyAccount = answer;
+    };
+    early(
+      Promise.resolve(new Response(JSON.stringify({ user: { username: 'early' }, quota: {} }))),
+    );
+    expect((await authenticateSession('uz_latn', false))?.user.username).toBe('early');
+    expect(calls).toEqual([]);
+    expect((await authenticateSession('uz_latn', false))?.user.username).toBe('asked-again');
+
+    early(Promise.reject(new TypeError('network')));
+    expect((await authenticateSession('uz_latn', false))?.user.username).toBe('asked-again');
+
+    early(Promise.resolve(new Response('{}', { status: 401 })));
+    expect(await authenticateSession('uz_latn', false)).toBeNull();
+    expect(readSavedAuthToken()).toBeNull();
   });
 
   it('drops a rejected token but keeps it when the server is down', async () => {
@@ -182,7 +206,9 @@ describe('Error messages', () => {
     expect(errorText(new ApiError(502, 'HTTP_ERROR', 'Request failed (502)'), t)).toBe(
       t.connectionError,
     );
-    expect(errorText(new ApiError(500, 'INTERNAL_ERROR', 'ECONNREFUSED 10.0.0.4'), t)).toBe(t.error);
+    expect(errorText(new ApiError(500, 'INTERNAL_ERROR', 'ECONNREFUSED 10.0.0.4'), t)).toBe(
+      t.error,
+    );
     expect(errorText(new Error('x is not iterable'), t)).toBe(t.error);
     expect(errorText(new ApiError(422, 'NO_SPEECH', 'Ovoz eshitilmadi'), t)).toBe(
       'Ovoz eshitilmadi',

@@ -4,6 +4,7 @@ import { analyzeAccentAudio, ApiError, triggerHaptic } from '../lib/apiClient.ts
 import { errorText } from '../lib/errorText.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import { playAudioUrl, stopActiveAudioPlayback } from '../lib/speechFallback.ts';
+import { soundName } from '../lib/soundName.ts';
 import { useSay, type Say } from '../lib/useSay.ts';
 import type {
   AccentAnalysisResult,
@@ -16,9 +17,9 @@ import type {
   UserProgressSnapshot,
   WordAssessment,
 } from '../types.ts';
-import { AbrWave } from './AbrWave.tsx';
 import { SpokenLine } from './Feedback.tsx';
 import { Icon } from './Icon.tsx';
+import { Silk, useSilkSignal } from './Silk.tsx';
 import { ListenButton } from './ui.tsx';
 
 const FALLBACK_SENTENCE: DiagnosticSentence = {
@@ -27,12 +28,6 @@ const FALLBACK_SENTENCE: DiagnosticSentence = {
   targetRules: [1, 2, 12],
   text: 'I think this weather is rather warm for three months.',
 };
-
-/** "/θ/ (voiceless th)" next to a large /θ/ would say the symbol twice, so only the name is kept. */
-export function soundName(title: string): string {
-  const name = title.replace(/^\/[^/]+\/ \((.+)\)$/, '$1');
-  return name.charAt(0).toUpperCase() + name.slice(1);
-}
 
 interface SoundsViewProps {
   token: string;
@@ -148,7 +143,7 @@ function ReadingTest(props: SoundsViewProps & { t: TranslationPack; say: Say }) 
   const [sentenceIdx, setSentenceIdx] = useState(0);
   const [recording, setRecording] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
-  const [level, setLevel] = useState(0);
+  const signal = useSilkSignal(recording ? 'live' : 'busy');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<AccentAnalysisResult | null>(null);
   const [picked, setPicked] = useState<WordAssessment | null>(null);
@@ -186,7 +181,9 @@ function ReadingTest(props: SoundsViewProps & { t: TranslationPack; say: Say }) 
     clear();
     try {
       triggerHaptic('light');
-      micRef.current = await startMicRecording(setLevel);
+      micRef.current = await startMicRecording((level) => {
+        signal.level = level;
+      });
       setRecording(true);
     } catch {
       setErrorMsg(t.micDenied);
@@ -198,7 +195,6 @@ function ReadingTest(props: SoundsViewProps & { t: TranslationPack; say: Say }) 
     if (!session) return;
     micRef.current = null;
     setRecording(false);
-    setLevel(0);
     setAnalyzing(true);
     try {
       const { blob } = await session.stop();
@@ -270,7 +266,7 @@ function ReadingTest(props: SoundsViewProps & { t: TranslationPack; say: Say }) 
 
       {(recording || analyzing) && (
         <div className="stage">
-          <AbrWave mode={recording ? 'live' : 'busy'} level={level} />
+          <Silk pose="stage" signal={signal} />
         </div>
       )}
       {(recording || analyzing) && (

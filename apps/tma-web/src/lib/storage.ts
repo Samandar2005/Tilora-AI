@@ -1,3 +1,5 @@
+export const LANGUAGE_STORAGE_KEY = 'tilora_lang_v1';
+
 /** Reads a saved choice. Storage may be blocked (private mode, embedded views), which is no error. */
 export function readStored(key: string): string | null {
   try {

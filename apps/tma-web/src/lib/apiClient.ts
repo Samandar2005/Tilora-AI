@@ -38,10 +38,13 @@ interface TelegramWebApp {
 declare global {
   interface Window {
     Telegram?: { WebApp?: TelegramWebApp };
+    /** The first `/account/me`, sent by index.html before this file has arrived. */
+    earlyAccount?: Promise<Response>;
   }
 }
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+const API_BASE =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
 const SAVED_TOKEN_KEY = 'tilora_auth_token_v1';
 
 export function saveAuthToken(token: string | null): void {
@@ -112,6 +115,8 @@ async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
   token?: string | null,
+  /** An answer that is already on its way; used instead of sending the request. */
+  early?: Promise<Response>,
 ): Promise<T> {
   const headers = new Headers(options.headers);
   if (token) {
@@ -121,10 +126,8 @@ async function apiRequest<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  const send = () => fetch(`${API_BASE}${path}`, { ...options, headers });
+  const res = early ? await early.catch(send) : await send();
 
   if (!res.ok) {
     let errBody: { error?: string; message?: string } = {};
@@ -163,7 +166,9 @@ export async function fetchCurrentAccount(token: string): Promise<{
   phonemeStats: PhonemeStat[];
   threadsCount: number;
 }> {
-  return apiRequest('/api/v1/account/me', { method: 'GET' }, token);
+  const early = window.earlyAccount;
+  window.earlyAccount = undefined; // good for one answer
+  return apiRequest('/api/v1/account/me', { method: 'GET' }, token, early);
 }
 
 export async function registerAccount(payload: {

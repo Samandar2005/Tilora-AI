@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { TRANSLATIONS } from '../i18n/translations.ts';
 import { fetchChatThreads } from '../lib/apiClient.ts';
 import { LEARNING_GOALS } from '../lib/profileHelpers.ts';
+import { soundName } from '../lib/soundName.ts';
 import { readStored, writeStored } from '../lib/storage.ts';
 import type {
   ChatThreadSummary,
@@ -12,9 +13,8 @@ import type {
   UiLang,
   UserProfile,
 } from '../types.ts';
-import { AbrWave } from './AbrWave.tsx';
 import { Icon } from './Icon.tsx';
-import { soundName } from './SoundsView.tsx';
+import { Silk } from './Silk.tsx';
 
 /** Lower edge of every CEFR level on the 0..100 score, as the API calculates it. */
 const LEVEL_STARTS = [
@@ -25,6 +25,9 @@ const LEVEL_STARTS = [
   ['C1', 79],
   ['C2', 92],
 ] as const;
+
+/** The parts of the page settle in one after another when the app opens, not on every return. */
+let firstVisit = true;
 
 /** The part of the partner's last line the learner has to answer. */
 export function openQuestion(line: string): string {
@@ -67,10 +70,15 @@ export function TodayView(props: {
   const t = TRANSLATIONS[props.uiLang];
   const { user } = props;
   const [lastTalk, setLastTalk] = useState<ChatThreadSummary | null>(null);
+  const [arriving] = useState(firstVisit);
   const goalKey = `tilora_goal_chosen_${user.id}`;
   const [askGoal, setAskGoal] = useState(
     () => user.sessionsCount === 0 && readStored(goalKey) === null,
   );
+
+  useEffect(() => {
+    firstVisit = false;
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -113,7 +121,7 @@ export function TodayView(props: {
   const { progress } = user;
 
   return (
-    <div className="page">
+    <div className={arriving ? 'page arrives' : 'page'}>
       <header className="page-head">
         <div>
           <h1>{t.hello(user.displayName.split(' ')[0])}</h1>
@@ -127,7 +135,7 @@ export function TodayView(props: {
 
       <button type="button" className="hero" onClick={props.onTalk}>
         <div className="hero-cloth">
-          <AbrWave />
+          <Silk pose="ribbon" />
         </div>
         <div className="hero-body">
           <div>

@@ -1,14 +1,18 @@
-import { createElement, type ComponentProps } from 'react';
+import { createElement, Suspense, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Feedback } from '../src/components/Feedback.tsx';
 import { ScenesView } from '../src/components/ScenesView.tsx';
-import { soundName, SoundsView } from '../src/components/SoundsView.tsx';
+import { SoundsView } from '../src/components/SoundsView.tsx';
 import { openQuestion, TodayView } from '../src/components/TodayView.tsx';
 import { WordsView } from '../src/components/WordsView.tsx';
-import { TRANSLATIONS } from '../src/i18n/translations.ts';
+import { loadLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
 import { threadOpening, type WaveMode } from '../src/lib/abr.ts';
 import { markWords } from '../src/lib/markWords.ts';
+import { moveTo, throwCard } from '../src/lib/motion.ts';
+import { voiceFor } from '../src/lib/silk.ts';
+import { soundName } from '../src/lib/soundName.ts';
+import { split } from '../src/lib/split.tsx';
 import type {
   ChatTurnItem,
   DailyQuota,
@@ -20,6 +24,8 @@ import type {
   UserVocabWord,
   WordAssessment,
 } from '../src/types.ts';
+
+await Promise.all((['uz_cyrl', 'ru', 'en'] as const).map(loadLanguage));
 
 const LANGS: UiLang[] = ['uz_latn', 'uz_cyrl', 'ru', 'en'];
 const everywhere = (text: string) => ({ uz_latn: text, uz_cyrl: text, ru: text, en: text });
@@ -291,5 +297,74 @@ describe('Voice pattern', () => {
       }
     }
     expect(threadOpening('live', 0, 0, [0.9])).toBeGreaterThan(threadOpening('live', 0, 0, [0]));
+  });
+});
+
+describe('Silk and motion', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('moves with the microphone only while it is on, and rests when nothing is said', () => {
+    for (let time = 0; time < 3000; time += 90) {
+      for (const mode of ['idle', 'live', 'busy', 'play'] as WaveMode[]) {
+        const voice = voiceFor(mode, 0.9, time);
+        expect(voice).toBeGreaterThanOrEqual(0);
+        expect(voice).toBeLessThanOrEqual(1);
+      }
+      expect(voiceFor('idle', 0.9, time)).toBe(0);
+    }
+    expect(voiceFor('live', 0.6, 0)).toBeGreaterThan(voiceFor('live', 0.2, 0));
+  });
+
+  const browser = (reduced: boolean, startViewTransition?: (run: () => void) => unknown) => {
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: reduced }) });
+    vi.stubGlobal('document', { hidden: false, startViewTransition });
+  };
+
+  it('changes the screen in browsers without view transitions and for those who avoid motion', () => {
+    const start = vi.fn();
+    for (const [reduced, transition] of [
+      [false, undefined],
+      [true, start],
+    ] as const) {
+      browser(reduced, transition);
+      const change = vi.fn();
+      moveTo(change);
+      expect(change).toHaveBeenCalledOnce();
+    }
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('survives a transition that a newer one replaced', async () => {
+    browser(false, (run) => {
+      run();
+      return { ready: Promise.reject(new Error('AbortError')) };
+    });
+    const change = vi.fn();
+    moveTo(change);
+    await new Promise((r) => setTimeout(r, 0)); // an unhandled rejection would fail the run
+    expect(change).toHaveBeenCalledOnce();
+  });
+
+  it('does not make a grade wait for a card that cannot fly', async () => {
+    browser(true);
+    await expect(throwCard({ animate: vi.fn() } as never, 'left').gone).resolves.toBeUndefined();
+    await expect(throwCard(null, 'up').gone).resolves.toBeUndefined();
+  });
+
+  it('shows a preloaded screen at once and can retry a failed download', async () => {
+    let online = false;
+    const load = vi.fn(async () => {
+      if (!online) throw new Error('offline');
+      return ({ name }: { name: string }) => createElement('b', null, name);
+    });
+    const Screen = split(load);
+    await expect(Screen.preload()).rejects.toThrow('offline');
+    online = true;
+    await Screen.preload();
+    await Screen.preload();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(
+      renderToStaticMarkup(createElement(Suspense, null, createElement(Screen, { name: 'Talk' }))),
+    ).toContain('<b>Talk</b>');
   });
 });

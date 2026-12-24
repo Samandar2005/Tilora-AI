@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import {
   fetchTenWordSentences,
@@ -7,6 +7,7 @@ import {
   updateVocabWordStatus,
 } from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
+import { throwCard } from '../lib/motion.ts';
 import { useSay, type Say } from '../lib/useSay.ts';
 import { isVocabWordDueOnDate, previewSm2NextIntervals } from '../lib/vocabSm2.ts';
 import type {
@@ -17,6 +18,7 @@ import type {
   VocabReviewGrade,
 } from '../types.ts';
 import { Icon } from './Icon.tsx';
+import { Silk } from './Silk.tsx';
 import { ListenButton, Segmented } from './ui.tsx';
 
 type Filter = 'today' | 'due' | 'all' | 'mastered';
@@ -331,6 +333,7 @@ function WordRow(props: {
 }
 
 const GRADES: VocabReviewGrade[] = ['hard', 'good', 'easy'];
+const FLIGHT_OF = { hard: 'left', good: 'up', easy: 'right' } as const;
 
 /** One word at a time: recall, check, grade. Keys: Space shows the answer, 1-3 grade it. */
 function Review(props: {
@@ -343,6 +346,7 @@ function Review(props: {
   onTalk: () => void;
 }) {
   const { deck, t, say } = props;
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -353,11 +357,18 @@ function Review(props: {
     if (!word || saving) return;
     setSaving(true);
     setErrorMsg(null);
+    // The card leaves while the grade is being saved, so nobody waits for the network
+    const flight = throwCard(cardRef.current, FLIGHT_OF[value]);
     try {
-      props.onGraded((await reviewVocabWordSm2(props.token, word.id, value)).word);
+      const [saved] = await Promise.all([
+        reviewVocabWordSm2(props.token, word.id, value),
+        flight.gone,
+      ]);
+      props.onGraded(saved.word);
       setRevealed(false);
       setIndex((i) => i + 1);
     } catch (err) {
+      flight.back();
       setErrorMsg(errorText(err, t));
     } finally {
       setSaving(false);
@@ -385,10 +396,10 @@ function Review(props: {
     return (
       <div className="page cardview">
         <div />
-        <div className="flash">
-          <span className="plan-mark done" style={{ width: 56, height: 56 }}>
-            <Icon name="check" size={30} />
-          </span>
+        <div className="flash done">
+          <div className="hero-cloth">
+            <Silk pose="ribbon" unroll />
+          </div>
           <h1>{t.reviewDoneTitle(deck.length)}</h1>
           <p className="muted">{t.reviewDoneSub}</p>
         </div>
@@ -421,22 +432,35 @@ function Review(props: {
         <span className="small muted num">{t.reviewLeft(index + 1, deck.length)}</span>
       </div>
 
-      <div className="flash" aria-live="polite">
-        <p className="flash-word" lang="en">
-          {word.word}
-        </p>
-        <p className="flash-ipa">{word.ipa}</p>
-        <ListenButton text={word.word} say={say} t={t} />
-        {revealed && (
-          <div className="flash-answer">
-            {word.meaningLocalized}
-            {example && (
-              <p className="read" lang="en">
-                {example}
-              </p>
+      <div
+        className="deck"
+        style={{ '--under': Math.min(2, deck.length - index - 1) } as CSSProperties}
+      >
+        <div key={word.id} ref={cardRef} className={revealed ? 'card turned' : 'card'}>
+          <div className="flash" inert={revealed}>
+            <p className="flash-word" lang="en">
+              {word.word}
+            </p>
+            <p className="flash-ipa">{word.ipa}</p>
+            <ListenButton text={word.word} say={say} t={t} />
+          </div>
+          <div className="flash back" inert={!revealed} aria-live="polite">
+            {revealed && (
+              <>
+                <p className="flash-ipa" lang="en">
+                  {word.word}
+                </p>
+                <p className="flash-answer">{word.meaningLocalized}</p>
+                {example && (
+                  <p className="read" lang="en">
+                    {example}
+                  </p>
+                )}
+                <ListenButton text={example ?? word.word} say={say} t={t} />
+              </>
             )}
           </div>
-        )}
+        </div>
       </div>
 
       <div>

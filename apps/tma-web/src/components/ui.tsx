@@ -137,10 +137,24 @@ export function Avatar(props: { name: string; url: string | null; big?: boolean 
   const className = props.big ? 'avatar big' : 'avatar';
   if (props.url) return <img src={props.url} alt="" className={className} />;
   const parts = props.name.trim().split(/\s+/).filter(Boolean);
-  const initials = parts.length > 1 ? `${parts[0][0]}${parts[1][0]}` : (parts[0] ?? 'T').slice(0, 2);
+  const initials =
+    parts.length > 1 ? `${parts[0][0]}${parts[1][0]}` : (parts[0] ?? 'T').slice(0, 2);
   return (
     <span className={className} aria-hidden="true">
       {initials.toUpperCase()}
     </span>
+  );
+}
+
+/** A line that arrives word by word, the way it is spoken. */
+export function Arriving({ text }: { text: string }) {
+  return text.split(/(\s+)/).map((part, i) =>
+    part.trim() ? (
+      <span key={i} className="arriving" style={{ animationDelay: `${Math.min(i * 22, 900)}ms` }}>
+        {part}
+      </span>
+    ) : (
+      part
+    ),
   );
 }

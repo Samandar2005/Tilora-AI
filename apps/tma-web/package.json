@@ -11,6 +11,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/onest": "^5.3.2",
+    "@fontsource/gentium-book-plus": "^5.3.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

@@ -32,6 +32,7 @@ import type {
   UserProgressSnapshot,
 } from '../types.ts';
 import { Icon } from './Icon.tsx';
+import { useSilkSignal } from './Silk.tsx';
 import { ListenButton } from './ui.tsx';
 import { VoiceDock } from './VoiceDock.tsx';
 
@@ -151,7 +152,7 @@ function Scene(
   const [turns, setTurns] = useState<RoleplayTurn[]>([]);
   const [sending, setSending] = useState(false);
   const [recording, setRecording] = useState(false);
-  const [level, setLevel] = useState(0);
+  const signal = useSilkSignal(recording ? 'live' : sending ? 'busy' : 'idle');
   const [showHints, setShowHints] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const micRef = useRef<ActiveMicSession | null>(null);
@@ -269,7 +270,9 @@ function Scene(
         stopActiveAudioPlayback();
         setErrorMsg(null);
         triggerHaptic('light');
-        micRef.current = await startMicRecording(setLevel);
+        micRef.current = await startMicRecording((level) => {
+          signal.level = level;
+        });
         setRecording(true);
       } catch {
         setErrorMsg(t.micDenied);
@@ -279,7 +282,6 @@ function Scene(
     const session = micRef.current;
     micRef.current = null;
     setRecording(false);
-    setLevel(0);
     if (!session) return;
     const { blob, durationSec } = await session.stop();
     void runTurn(async () => {
@@ -356,8 +358,7 @@ function Scene(
 
       <VoiceDock
         t={t}
-        level={level}
-        wave={recording ? 'live' : sending ? 'busy' : 'idle'}
+        signal={signal}
         status={recording ? t.dockTapStop : sending ? t.dockThinking : t.dockIdle}
         mic={
           sending

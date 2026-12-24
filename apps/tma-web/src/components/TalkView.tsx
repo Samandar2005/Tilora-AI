@@ -38,7 +38,8 @@ import type {
 } from '../types.ts';
 import { Feedback, SpokenLine } from './Feedback.tsx';
 import { Icon } from './Icon.tsx';
-import { ListenButton, Sheet } from './ui.tsx';
+import { useSilkSignal } from './Silk.tsx';
+import { Arriving, ListenButton, Sheet } from './ui.tsx';
 import { VoiceDock } from './VoiceDock.tsx';
 
 interface TalkViewProps {
@@ -59,7 +60,14 @@ interface TalkViewProps {
 
 type CoachPhase = 'idle' | 'listening' | 'speaking' | 'thinking' | 'playing_uz' | 'playing_en';
 
-const TOPICS = ['daily_life', 'introduction', 'work_it', 'travel_visa', 'dispatch', 'ielts_dtm'] as const;
+const TOPICS = [
+  'daily_life',
+  'introduction',
+  'work_it',
+  'travel_visa',
+  'dispatch',
+  'ielts_dtm',
+] as const;
 type Topic = (typeof TOPICS)[number];
 type OpenSheet = 'settings' | 'history' | 'feedback' | null;
 
@@ -71,11 +79,12 @@ export function TalkView(props: TalkViewProps) {
   const say = useSay(props.token, props.targetAccent);
 
   const [phase, setPhase] = useState<CoachPhase>('idle');
-  const [level, setLevel] = useState(0);
   const [topic, setTopic] = useState<Topic>('daily_life');
   const [ownTopic, setOwnTopic] = useState('');
   const [drillIdx, setDrillIdx] = useState(-1); // -1 = free conversation
-  const [speakFeedback, setSpeakFeedback] = useState(() => readStored(SPEAK_FEEDBACK_KEY) !== 'off');
+  const [speakFeedback, setSpeakFeedback] = useState(
+    () => readStored(SPEAK_FEEDBACK_KEY) !== 'off',
+  );
   const [optInDataset, setOptInDataset] = useState(false);
 
   const [loadingThread, setLoadingThread] = useState(true);
@@ -121,6 +130,15 @@ export function TalkView(props: TalkViewProps) {
   const shownTurn = turns.find((turn) => turn.id === selectedTurnId) ?? lastTurn;
   const isPlaying = phase === 'playing_uz' || phase === 'playing_en';
   const busy = phase === 'thinking' || isPlaying;
+  const signal = useSilkSignal(
+    phase === 'listening' || phase === 'speaking'
+      ? 'live'
+      : phase === 'thinking'
+        ? 'busy'
+        : isPlaying
+          ? 'play'
+          : 'idle',
+  );
 
   const releaseAudio = () => {
     for (const url of audioUrlsRef.current) URL.revokeObjectURL(url);
@@ -369,7 +387,6 @@ export function TalkView(props: TalkViewProps) {
       await vadRef.current?.stop();
       vadRef.current = null;
       setPhase('idle');
-      setLevel(0);
       return;
     }
     try {
@@ -377,7 +394,9 @@ export function TalkView(props: TalkViewProps) {
       setErrorMsg(null);
       triggerHaptic('light');
       vadRef.current = await startHandsFreeVadCapture({
-        onLevel: setLevel,
+        onLevel: (level) => {
+          signal.level = level;
+        },
         onSpeechStateChange: (speaking) => {
           if (!busyRef.current && activeRef.current) setPhase(speaking ? 'speaking' : 'listening');
         },
@@ -561,16 +580,7 @@ export function TalkView(props: TalkViewProps) {
 
         <VoiceDock
           t={t}
-          level={level}
-          wave={
-            phase === 'listening' || phase === 'speaking'
-              ? 'live'
-              : phase === 'thinking'
-                ? 'busy'
-                : isPlaying
-                  ? 'play'
-                  : 'idle'
-          }
+          signal={signal}
           status={status}
           mic={mic}
           busy={busy}
@@ -820,7 +830,7 @@ function TurnView(props: {
       {turn.turnStatus !== 'needs_repair' && turn.aiReply && (
         <div className={props.isLast ? 'partner' : 'partner past'}>
           <p className="read" lang="en">
-            {turn.aiReply}
+            {props.isLast ? <Arriving text={turn.aiReply} /> : turn.aiReply}
           </p>
           <ListenButton text={turn.aiReply} say={props.say} t={t} />
         </div>

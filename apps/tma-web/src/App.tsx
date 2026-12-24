@@ -1,17 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AccountSheet, type Preferences } from './components/AccountSheet.tsx';
+import { Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import type { Preferences } from './components/AccountSheet.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
 import { BrandMark } from './components/BrandMark.tsx';
 import { Icon, type IconName } from './components/Icon.tsx';
-import { ProSheet } from './components/ProSheet.tsx';
-import { ScenesView } from './components/ScenesView.tsx';
-import { SoundsView } from './components/SoundsView.tsx';
-import { StorySheet } from './components/StorySheet.tsx';
-import { TalkView } from './components/TalkView.tsx';
 import { TodayView } from './components/TodayView.tsx';
 import { Avatar } from './components/ui.tsx';
-import { WordsView } from './components/WordsView.tsx';
-import { TRANSLATIONS } from './i18n/translations.ts';
+import { loadLanguage, TRANSLATIONS } from './i18n/translations.ts';
 import {
   authenticateDevAccount,
   authenticateSession,
@@ -24,7 +18,9 @@ import {
   saveAuthToken,
   updateAccountProfile,
 } from './lib/apiClient.ts';
-import { readStored, writeStored } from './lib/storage.ts';
+import { moveTo } from './lib/motion.ts';
+import { split } from './lib/split.tsx';
+import { LANGUAGE_STORAGE_KEY, readStored, writeStored } from './lib/storage.ts';
 import type {
   AccentAnalysisResult,
   AccentTarget,
@@ -43,6 +39,18 @@ import type {
 type Tab = 'today' | 'talk' | 'words' | 'sound' | 'scenes';
 type Theme = 'light' | 'dark';
 type AuthMode = 'telegram' | 'dev_preview' | 'local';
+
+// Today and sign-in are in the first download; everything else follows when the page is idle
+const TalkView = split(() => import('./components/TalkView.tsx').then((m) => m.TalkView));
+const WordsView = split(() => import('./components/WordsView.tsx').then((m) => m.WordsView));
+const SoundsView = split(() => import('./components/SoundsView.tsx').then((m) => m.SoundsView));
+const ScenesView = split(() => import('./components/ScenesView.tsx').then((m) => m.ScenesView));
+const AccountSheet = split(() =>
+  import('./components/AccountSheet.tsx').then((m) => m.AccountSheet),
+);
+const ProSheet = split(() => import('./components/ProSheet.tsx').then((m) => m.ProSheet));
+const StorySheet = split(() => import('./components/StorySheet.tsx').then((m) => m.StorySheet));
+const SCREENS = { talk: TalkView, words: WordsView, sound: SoundsView, scenes: ScenesView };
 
 const THEME_STORAGE_KEY = 'tilora_theme_v1';
 const THEME_BACKGROUND: Record<Theme, string> = { light: '#F3F4FA', dark: '#0B0E22' };
@@ -70,7 +78,10 @@ function resolveInitialTheme(): Theme {
 
 export function App() {
   const [theme, setTheme] = useState<Theme>(resolveInitialTheme);
-  const [uiLang, setUiLang] = useState<UiLang>('uz_latn');
+  const [uiLang, setUiLang] = useState<UiLang>(() => {
+    const saved = readStored(LANGUAGE_STORAGE_KEY) as UiLang | null;
+    return saved && TRANSLATIONS[saved] ? saved : 'uz_latn'; // loaded in main.tsx
+  });
   const [targetAccent, setTargetAccent] = useState<AccentTarget>('US');
   const [tab, setTab] = useState<Tab>('today');
 
@@ -117,6 +128,13 @@ export function App() {
     writeStored(THEME_STORAGE_KEY, next);
   };
 
+  /** Loads the texts first. If that fails, the current language stays. */
+  const changeLanguage = useCallback(async (next: UiLang) => {
+    await loadLanguage(next);
+    writeStored(LANGUAGE_STORAGE_KEY, next);
+    setUiLang(next);
+  }, []);
+
   const refreshVocab = (activeToken: string) =>
     void fetchDailyVocab(activeToken).then(setVocab, () => undefined);
   const refreshMemory = (activeToken: string) =>
@@ -125,17 +143,25 @@ export function App() {
       () => undefined,
     );
 
+  const opened = useRef(false);
   const enter = useCallback(
     async (session: { token: string; user: UserProfile; quota: DailyQuota; mode: AuthMode }) => {
-      setToken(session.token);
-      setAuthMode(session.mode);
-      setUser(session.user);
-      setQuota(session.quota);
-      setUiLang(session.user.uiLang);
-      setTargetAccent(session.user.targetAccent);
-      setVocab(null);
-      setMemory(null);
-      // These two may wait for AI generation, so nothing else waits for them
+      await changeLanguage(session.user.uiLang).catch(() => undefined);
+      const show = () => {
+        setToken(session.token);
+        setAuthMode(session.mode);
+        setUser(session.user);
+        setQuota(session.quota);
+        setTargetAccent(session.user.targetAccent);
+        setVocab(null);
+        setMemory(null);
+        setBooting(false);
+      };
+      // After signing in, the curtain turns into the ribbon; the first screen just appears
+      if (opened.current) moveTo(show);
+      else show();
+      opened.current = true;
+      // The page is usable already: each of these fills in its own part when it arrives
       refreshVocab(session.token);
       refreshMemory(session.token);
       const [phonetics, scenes] = await Promise.all([
@@ -147,19 +173,22 @@ export function App() {
       setStats(phonetics.stats);
       setScenarios(scenes);
     },
-    [],
+    [changeLanguage],
   );
 
   const boot = useCallback(async () => {
     setBooting(true);
     setBootError(false);
     try {
-      const session = await authenticateSession('uz_latn');
+      const session = await authenticateSession(
+        (readStored(LANGUAGE_STORAGE_KEY) as UiLang) ?? 'uz_latn',
+      );
       if (session) await enter(session); // Without a session AuthGate is rendered below
     } catch {
       setBootError(true);
     } finally {
       setBooting(false);
+      opened.current = true;
     }
   }, [enter]);
 
@@ -189,10 +218,34 @@ export function App() {
     void boot();
   }, [boot]);
 
-  const go = (next: Tab) => {
-    if (next !== 'sound') setFocusRuleId(null);
-    setTab(next);
-    window.scrollTo({ top: 0 });
+  useEffect(() => {
+    if (!token) return;
+    const preload = () => {
+      for (const screen of [...Object.values(SCREENS), AccountSheet]) {
+        void screen.preload().catch(() => undefined);
+      }
+    };
+    const whenIdle =
+      window.requestIdleCallback ?? ((run: () => void) => window.setTimeout(run, 1500));
+    whenIdle(preload);
+  }, [token]);
+
+  const go = async (next: Tab, ruleId: number | null = null) => {
+    if (next === tab) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    try {
+      if (next !== 'today') await SCREENS[next].preload();
+    } catch {
+      setBootError(true); // offline before this screen was ever downloaded
+      return;
+    }
+    moveTo(() => {
+      setFocusRuleId(ruleId);
+      setTab(next);
+      window.scrollTo({ top: 0 });
+    });
   };
 
   const applyProgress = (progress: UserProgressSnapshot) => {
@@ -221,7 +274,7 @@ export function App() {
 
   /** Applies a choice at once and saves it in the background, so it follows the learner around. */
   const savePreferences = (next: Preferences) => {
-    if (next.uiLang) setUiLang(next.uiLang);
+    if (next.uiLang) void changeLanguage(next.uiLang).catch(() => undefined);
     if (next.targetAccent) setTargetAccent(next.targetAccent);
     setUser((prev) => prev && { ...prev, ...next });
     if (token) void updateAccountProfile(token, next).catch(() => undefined);
@@ -236,7 +289,7 @@ export function App() {
     return (
       <AuthGate
         uiLang={uiLang}
-        onChangeUiLang={setUiLang}
+        onChangeUiLang={(next) => void changeLanguage(next).catch(() => undefined)}
         resetToken={resetToken}
         onLeaveReset={() => setResetToken(null)}
         onAuthenticated={(session) => {
@@ -273,7 +326,7 @@ export function App() {
     return (
       <AuthGate
         uiLang={uiLang}
-        onChangeUiLang={setUiLang}
+        onChangeUiLang={(next) => void changeLanguage(next).catch(() => undefined)}
         onAuthenticated={(session) =>
           void enter({ ...session, mode: 'local' }).catch(() => setBootError(true))
         }
@@ -313,7 +366,7 @@ export function App() {
               key={item.tab}
               type="button"
               aria-current={tab === item.tab ? 'page' : undefined}
-              onClick={() => go(item.tab)}
+              onClick={() => void go(item.tab)}
             >
               <Icon name={item.icon} size={22} />
               {item.label}
@@ -343,103 +396,106 @@ export function App() {
       </aside>
 
       <main>
-        {tab === 'today' && (
-          <TodayView
-            key={token}
-            token={token}
-            user={user}
-            uiLang={uiLang}
-            quota={quota}
-            vocab={vocab}
-            rules={rules}
-            stats={stats}
-            accountButton={accountButton}
-            onTalk={() => go('talk')}
-            onReviewWords={() => {
-              setStartReview(true);
-              go('words');
-            }}
-            onOpenSounds={(ruleId) => {
-              go('sound');
-              setFocusRuleId(ruleId ?? null);
-            }}
-            onPickGoal={(learningGoal) => savePreferences({ learningGoal })}
-          />
-        )}
-        {tab === 'talk' && (
-          <TalkView
-            key={token}
-            token={token}
-            user={user}
-            uiLang={uiLang}
-            targetAccent={targetAccent}
-            sentences={sentences}
-            quota={quota}
-            targetVocab={vocab?.targetForChat ?? []}
-            practicePrompt={practicePrompt}
-            onClearPracticePrompt={() => setPracticePrompt(null)}
-            onVocabUsedInChat={() => refreshVocab(token)}
-            onQuotaUpdated={setQuota}
-            onProgressUpdated={applyProgress}
-            onOpenWaitlist={openWaitlist}
-          />
-        )}
-        {tab === 'words' && (
-          <WordsView
-            token={token}
-            uiLang={uiLang}
-            targetAccent={targetAccent}
-            vocab={vocab}
-            startReview={startReview}
-            onReviewStarted={() => setStartReview(false)}
-            accountButton={accountButton}
-            onVocabUpdated={setVocab}
-            onPractise={(sentence, word) => {
-              setPracticePrompt({ sentence, word });
-              go('talk');
-            }}
-            onTalk={() => go('talk')}
-          />
-        )}
-        {tab === 'sound' && (
-          <SoundsView
-            token={token}
-            uiLang={uiLang}
-            targetAccent={targetAccent}
-            sentences={sentences}
-            rules={rules}
-            stats={stats}
-            quota={quota}
-            focusRuleId={focusRuleId}
-            accountButton={accountButton}
-            onQuotaUpdated={setQuota}
-            onProgressUpdated={applyProgress}
-            onShare={setStoryResult}
-            onOpenWaitlist={openWaitlist}
-          />
-        )}
-        {tab === 'scenes' && (
-          <ScenesView
-            token={token}
-            user={user}
-            uiLang={uiLang}
-            targetAccent={targetAccent}
-            scenarios={scenarios}
-            accountButton={accountButton}
-            onQuotaUpdated={setQuota}
-            onProgressUpdated={applyProgress}
-            onOpenWaitlist={openWaitlist}
-          />
-        )}
+        <Suspense>
+          {tab === 'today' && (
+            <TodayView
+              key={token}
+              token={token}
+              user={user}
+              uiLang={uiLang}
+              quota={quota}
+              vocab={vocab}
+              rules={rules}
+              stats={stats}
+              accountButton={accountButton}
+              onTalk={() => void go('talk')}
+              onReviewWords={() => {
+                setStartReview(true);
+                void go('words');
+              }}
+              onOpenSounds={(ruleId) => void go('sound', ruleId)}
+              onPickGoal={(learningGoal) => savePreferences({ learningGoal })}
+            />
+          )}
+          {tab === 'talk' && (
+            <TalkView
+              key={token}
+              token={token}
+              user={user}
+              uiLang={uiLang}
+              targetAccent={targetAccent}
+              sentences={sentences}
+              quota={quota}
+              targetVocab={vocab?.targetForChat ?? []}
+              practicePrompt={practicePrompt}
+              onClearPracticePrompt={() => setPracticePrompt(null)}
+              onVocabUsedInChat={() => refreshVocab(token)}
+              onQuotaUpdated={setQuota}
+              onProgressUpdated={applyProgress}
+              onOpenWaitlist={openWaitlist}
+            />
+          )}
+          {tab === 'words' && (
+            <WordsView
+              token={token}
+              uiLang={uiLang}
+              targetAccent={targetAccent}
+              vocab={vocab}
+              startReview={startReview}
+              onReviewStarted={() => setStartReview(false)}
+              accountButton={accountButton}
+              onVocabUpdated={setVocab}
+              onPractise={(sentence, word) => {
+                setPracticePrompt({ sentence, word });
+                void go('talk');
+              }}
+              onTalk={() => void go('talk')}
+            />
+          )}
+          {tab === 'sound' && (
+            <SoundsView
+              token={token}
+              uiLang={uiLang}
+              targetAccent={targetAccent}
+              sentences={sentences}
+              rules={rules}
+              stats={stats}
+              quota={quota}
+              focusRuleId={focusRuleId}
+              accountButton={accountButton}
+              onQuotaUpdated={setQuota}
+              onProgressUpdated={applyProgress}
+              onShare={setStoryResult}
+              onOpenWaitlist={openWaitlist}
+            />
+          )}
+          {tab === 'scenes' && (
+            <ScenesView
+              token={token}
+              user={user}
+              uiLang={uiLang}
+              targetAccent={targetAccent}
+              scenarios={scenarios}
+              accountButton={accountButton}
+              onQuotaUpdated={setQuota}
+              onProgressUpdated={applyProgress}
+              onOpenWaitlist={openWaitlist}
+            />
+          )}
+        </Suspense>
       </main>
 
-      <nav className="tabbar" aria-label="Tilora">
+      <nav
+        className="tabbar"
+        aria-label="Tilora"
+        style={{ '--at': nav.findIndex((item) => item.tab === tab) } as CSSProperties}
+      >
         {nav.map((item) => (
           <button
             key={item.tab}
             type="button"
             aria-current={tab === item.tab ? 'page' : undefined}
-            onClick={() => go(item.tab)}
+            onClick={() => void go(item.tab)}
           >
             <Icon name={item.icon} size={24} />
             <span>{item.label}</span>
@@ -447,49 +503,51 @@ export function App() {
         ))}
       </nav>
 
-      {storyResult && (
-        <StorySheet
-          result={storyResult}
-          rules={rules}
-          uiLang={uiLang}
-          onClose={() => setStoryResult(null)}
-        />
-      )}
-      {sheet === 'pro' && (
-        <ProSheet token={token} uiLang={uiLang} onClose={() => setSheet(null)} />
-      )}
-      {sheet === 'account' && (
-        <AccountSheet
-          key={user.id}
-          token={token}
-          user={user}
-          uiLang={uiLang}
-          targetAccent={targetAccent}
-          theme={theme}
-          memory={memory}
-          authMode={authMode}
-          onClose={() => setSheet(null)}
-          onPreferences={savePreferences}
-          onThemeChange={changeTheme}
-          onAuthenticated={(session) => void enter(session).catch(() => setBootError(true))}
-          onProfileUpdated={(next) => {
-            setUser(next.user);
-            setQuota(next.quota);
-          }}
-          onMemoryUpdated={setMemory}
-          onOpenWaitlist={openWaitlist}
-          onLogout={logout}
-          onSessionReplaced={(session) => {
-            setToken(session.token);
-            setUser(session.user);
-          }}
-          onDeleted={() => {
-            logout();
-            getTelegramWebApp()?.close?.(); // opening the app again would start a new account
-          }}
-          onToggleDevTier={() => void toggleDevTier()}
-        />
-      )}
+      <Suspense>
+        {storyResult && (
+          <StorySheet
+            result={storyResult}
+            rules={rules}
+            uiLang={uiLang}
+            onClose={() => setStoryResult(null)}
+          />
+        )}
+        {sheet === 'pro' && (
+          <ProSheet token={token} uiLang={uiLang} onClose={() => setSheet(null)} />
+        )}
+        {sheet === 'account' && (
+          <AccountSheet
+            key={user.id}
+            token={token}
+            user={user}
+            uiLang={uiLang}
+            targetAccent={targetAccent}
+            theme={theme}
+            memory={memory}
+            authMode={authMode}
+            onClose={() => setSheet(null)}
+            onPreferences={savePreferences}
+            onThemeChange={changeTheme}
+            onAuthenticated={(session) => void enter(session).catch(() => setBootError(true))}
+            onProfileUpdated={(next) => {
+              setUser(next.user);
+              setQuota(next.quota);
+            }}
+            onMemoryUpdated={setMemory}
+            onOpenWaitlist={openWaitlist}
+            onLogout={logout}
+            onSessionReplaced={(session) => {
+              setToken(session.token);
+              setUser(session.user);
+            }}
+            onDeleted={() => {
+              logout();
+              getTelegramWebApp()?.close?.(); // opening the app again would start a new account
+            }}
+            onToggleDevTier={() => void toggleDevTier()}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

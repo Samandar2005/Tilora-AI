@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { TranslationPack } from '../i18n/translations.ts';
-import type { WaveMode } from '../lib/abr.ts';
-import { AbrWave } from './AbrWave.tsx';
+import type { SilkSignal } from '../lib/silk.ts';
 import { Icon, type IconName } from './Icon.tsx';
+import { Silk } from './Silk.tsx';
 
 /**
  * The one place to answer from, always under the partner's last line: a microphone over the cloth
@@ -10,8 +10,8 @@ import { Icon, type IconName } from './Icon.tsx';
  */
 export function VoiceDock(props: {
   t: TranslationPack;
-  wave: WaveMode;
-  level: number;
+  /** What the silk under the microphone shows. */
+  signal: SilkSignal;
   status: string;
   mic: { icon: IconName | 'wait'; label: string; onPress: () => void };
   /** Extra action at the thumb side, e.g. "send now". */
@@ -83,7 +83,7 @@ export function VoiceDock(props: {
         ) : (
           <>
             <div className="stage">
-              <AbrWave mode={props.wave} level={props.level} />
+              <Silk pose="stage" signal={props.signal} />
               <button
                 type="button"
                 className="mic"

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { LANG_LABELS, TRANSLATIONS } from '../i18n/translations.ts';
 import type { UiLang } from '../types.ts';
-import { AbrWave } from './AbrWave.tsx';
 import {
   ForgotPasswordForm,
   LoginForm,
@@ -11,6 +10,7 @@ import {
 } from './AuthForms.tsx';
 import { BrandMark } from './BrandMark.tsx';
 import { Icon } from './Icon.tsx';
+import { Silk } from './Silk.tsx';
 import { Segmented } from './ui.tsx';
 
 /**
@@ -30,7 +30,7 @@ export function AuthGate(props: {
   return (
     <main className="gate">
       <div className="gate-cloth">
-        <AbrWave />
+        <Silk pose="curtain" />
       </div>
       <div className="gate-form">
         <div className="gate-brand">
