@@ -49,9 +49,37 @@ describe('Startup guard: public secrets and dev mode never reach a server', () =
     ).toThrow(/auth\/dev/);
   });
 
+  it('requires a webhook secret for a server bot, but not for polling or a server without a bot', () => {
+    const bot = { ...safe, TELEGRAM_BOT_TOKEN: 'test-token', TELEGRAM_BOT_POLLING: 'auto' };
+    expect(findUnsafeServerConfig(bot, 'production').join()).toContain('TELEGRAM_WEBHOOK_SECRET');
+    for (const bad of ['short', `${'a'.repeat(40)}!`, ' '.repeat(40)]) {
+      expect(
+        findUnsafeServerConfig({ ...bot, TELEGRAM_WEBHOOK_SECRET: bad }, 'production'),
+      ).toHaveLength(1);
+    }
+    expect(
+      findUnsafeServerConfig({ ...bot, TELEGRAM_WEBHOOK_SECRET: 'c'.repeat(64) }, 'production'),
+    ).toEqual([]);
+    expect(findUnsafeServerConfig({ ...bot, TELEGRAM_BOT_POLLING: 'true' }, 'production')).toEqual(
+      [],
+    );
+    expect(findUnsafeServerConfig({ ...bot, APP_ENV: 'development' }, undefined)).toEqual([]);
+  });
+
   // Runs the real entry point so that removing the guard from `bootstrap()` fails the suite.
   it.each([
     ['empty JWT_SECRET in production', { APP_ENV: 'production', JWT_SECRET: '', NODE_ENV: '' }],
+    [
+      'bot token without a webhook secret',
+      {
+        APP_ENV: 'production',
+        JWT_SECRET: JWT,
+        NODE_ENV: 'production',
+        TELEGRAM_BOT_TOKEN: 'test-token',
+        TELEGRAM_BOT_POLLING: 'auto',
+        TELEGRAM_WEBHOOK_SECRET: '',
+      },
+    ],
     [
       '.env.example copied into the Docker image',
       { APP_ENV: 'development', JWT_SECRET: DEV_JWT_SECRET, NODE_ENV: 'production' },
@@ -110,6 +138,19 @@ describe('Deployment files', () => {
       .filter((line) => line.includes('docker compose'));
     expect(calls.length).toBeGreaterThan(0);
     for (const call of calls) expect(call).toContain('--env-file .env');
+  });
+
+  it('builds the web app with a checked API address before publishing it', () => {
+    const job = readRepoFile('.github/workflows/deploy.yml').split('deploy-tma-cloudflare:')[1];
+    const steps = [
+      'https://?*) ;;',
+      'npm ci',
+      'npm --workspace @tilora/tma-web run build',
+      'pages deploy apps/tma-web/dist',
+    ].map((text) => job.indexOf(text));
+    expect(steps.every((position) => position > 0)).toBe(true);
+    expect([...steps].sort((a, b) => a - b)).toEqual(steps);
+    expect(job).toContain('VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}');
   });
 
   it('has no fallback for secrets in compose and ignores the local APP_ENV', () => {

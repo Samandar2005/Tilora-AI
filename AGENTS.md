@@ -49,7 +49,7 @@
 ## 4. Kataloglar va Asosiy Fayllar Xaritasi
 * `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `UserVocabWord`, `UserMemoryProfile`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`, `202612070003_vocab_and_memory`, `202612180001_daily_streak`, `202612250001_daily_usage_metrics`)
 * `apps/api/src/config/env.ts` — Zod env validatsiyasi va rol bo'yicha bitta Gemini kalit tanlash
-* `apps/api/src/config/startupGuard.ts` — Ochiq dev sirlar, qisqa sir yoki production build ichida `APP_ENV=development` bo'lsa serverni ishga tushirmaydi
+* `apps/api/src/config/startupGuard.ts` — Ochiq dev sirlar, qisqa sir, webhook sirisiz bot yoki production build ichida `APP_ENV=development` bo'lsa serverni ishga tushirmaydi
 * `apps/api/src/auth/passwordAuth.ts` & `telegramAuth.ts` — `scrypt` parol xeshlash + Telegram `initData` HMAC-SHA256 + 30 kunlik HS256 JWT
 * `apps/api/src/domain/cefrProgress.ts` & `vocabEngine.ts` — Suhbatlar asosida dinamik CEFR (`A1`..`C2`), kuniga 10 ta so'z va har so'zga 10 tadan gap tuzuvchi + chatda ishlatilishini aniqlovchi dvigatel
 * `apps/api/src/domain/learnerText.ts` — Matn uchun nutq soniyasi bahosi va gap o'quvchining o'ziniki ekanini (CEFR uchun yaroqliligini) aniqlash
@@ -166,4 +166,9 @@ cd apps/mobile && flutter analyze && flutter test && flutter build apk --release
   * AI xotira tahlili eng yangi suhbatlarni oladi va roleplay'da faqat o'quvchining gaplarini hisoblaydi.
   * Kirish: bitta manzildan bitta akkauntga 15 daqiqada 5, istalgan manzildan soatiga 30, bitta IP dan 15 daqiqada 100 urinish; ro'yxatdan o'tish bitta IP dan soatiga 60. Proksi ortida `TRUST_PROXY_HOPS` ni sozlash kerak. `scrypt` asinxron. Email va username alohida qidiriladi.
   * Tekshiruvlar: API `134/134`, TMA `12/12`, Go testlari, `stress:50` `50/50`, brauzerda soxta AI server bilan to'liq roleplay sinovi.
+* **[Yakunlandi] 18-Bosqich (Serverga Chiqish Oldi Tuzatishlari):**
+  * `deploy.yml`: Cloudflare Pages'dan oldin web ilova build qilinadi. API manzili GitHub `VITE_API_BASE_URL` o'zgaruvchisidan olinadi, `https://` bo'lmasa deploy to'xtaydi.
+  * Go shlyuz: WebSocket kadri 2 MB dan katta bo'lsa, RAM'ga o'qilmasdan ulanish yopiladi (kod `1009`).
+  * Telegram webhook: `TELEGRAM_WEBHOOK_SECRET` kiritilmagan bo'lsa endpoint yopiq, serverda esa sirsiz bot bilan API ishga tushmaydi. Barcha umumiy sirlar `matchesSharedSecret` orqali doimiy vaqtda solishtiriladi. `setWebhook` buyrug'i `README.md` 7-qadamda.
+  * Tekshiruvlar: API `140/140`, TMA `12/12`, Go testlari, `stress:50` `50/50`.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

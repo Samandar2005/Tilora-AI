@@ -4,6 +4,7 @@ import type { SessionMode } from '@prisma/client';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { parseLoginIdentifier } from './auth/passwordAuth.js';
+import { matchesSharedSecret } from './auth/sharedSecret.js';
 import {
   verifyTelegramInitData,
   verifyTiloraToken,
@@ -477,8 +478,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   // 1b) Internal AI Provider Telemetry (secret-free status for all 18 providers)
   app.get('/api/v1/internal/providers/status', async (req, reply) => {
-    const gwSecret = req.headers['x-internal-gateway-secret'];
-    if (gwSecret !== env.INTERNAL_GATEWAY_SECRET) {
+    if (!matchesSharedSecret(req.headers['x-internal-gateway-secret'], env.INTERNAL_GATEWAY_SECRET)) {
       return reply.status(403).send({ error: 'FORBIDDEN_GATEWAY' });
     }
 
@@ -492,8 +492,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   // 1c) Reset Cooldown/Exhausted Lock After Credit Top-Up or Key Refresh
   app.post('/api/v1/internal/providers/reset', async (req, reply) => {
-    const gwSecret = req.headers['x-internal-gateway-secret'];
-    if (gwSecret !== env.INTERNAL_GATEWAY_SECRET) {
+    if (!matchesSharedSecret(req.headers['x-internal-gateway-secret'], env.INTERNAL_GATEWAY_SECRET)) {
       return reply.status(403).send({ error: 'FORBIDDEN_GATEWAY' });
     }
 
@@ -1423,8 +1422,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   // 7) Internal Voice Gateway Pipeline (called by Go WS Gateway over private Docker network)
   app.post('/api/v1/internal/voice-turn', async (req, reply) => {
-    const gwSecret = req.headers['x-internal-gateway-secret'];
-    if (gwSecret !== env.INTERNAL_GATEWAY_SECRET) {
+    if (!matchesSharedSecret(req.headers['x-internal-gateway-secret'], env.INTERNAL_GATEWAY_SECRET)) {
       return reply.status(403).send({ error: 'FORBIDDEN_GATEWAY' });
     }
 
@@ -1568,11 +1566,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   // 10) @tiloraAi_bot Telegram Webhook Endpoint
   app.post('/api/v1/bot/webhook', async (req, reply) => {
-    if (env.TELEGRAM_WEBHOOK_SECRET.trim()) {
-      const secretHeader = req.headers['x-telegram-bot-api-secret-token'];
-      if (secretHeader !== env.TELEGRAM_WEBHOOK_SECRET) {
-        return reply.status(403).send({ error: 'INVALID_WEBHOOK_SECRET' });
-      }
+    const secretHeader = req.headers['x-telegram-bot-api-secret-token'];
+    if (!matchesSharedSecret(secretHeader, env.TELEGRAM_WEBHOOK_SECRET)) {
+      return reply.status(403).send({ error: 'INVALID_WEBHOOK_SECRET' });
     }
 
     const update = req.body as TelegramUpdate;

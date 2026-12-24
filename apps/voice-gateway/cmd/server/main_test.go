@@ -1,8 +1,14 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestValidateSecrets(t *testing.T) {
@@ -50,5 +56,63 @@ func TestRememberTurn(t *testing.T) {
 	}
 	if len(history) != maxHistoryLines || history[0].Text != "next" {
 		t.Fatalf("history must keep the latest %d lines, got %v", maxHistoryLines, history)
+	}
+}
+
+func dialGateway(t *testing.T) *websocket.Conn {
+	t.Helper()
+	secret := strings.Repeat("a", 64)
+	server := httptest.NewServer(newGatewayMux(GatewayConfig{JWTSecret: secret, FreeDailyVoiceSec: 180}, nil))
+	t.Cleanup(server.Close)
+
+	encode := base64.RawURLEncoding.EncodeToString
+	signed := encode([]byte(`{"alg":"HS256"}`)) + "." + encode([]byte(`{"sub":"learner","exp":4000000000}`))
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(signed))
+
+	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws/voice?token=" + signed + "." + encode(mac.Sum(nil))
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if msg := readMessage(t, conn); !strings.Contains(msg, `"ready"`) {
+		t.Fatalf("expected ready, got %s", msg)
+	}
+	return conn
+}
+
+func readMessage(t *testing.T, conn *websocket.Conn) string {
+	t.Helper()
+	_, payload, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(payload)
+}
+
+func TestOversizedFrameClosesTheConnection(t *testing.T) {
+	conn := dialGateway(t)
+	_ = conn.WriteMessage(websocket.BinaryMessage, make([]byte, maxAudioBytesPerTurn+1))
+	if _, _, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
+		t.Fatalf("expected close code 1009, got %v", err)
+	}
+}
+
+func TestAudioOverTheTurnLimitIsRejectedButTheConnectionStaysOpen(t *testing.T) {
+	conn := dialGateway(t)
+	for i := 0; i < 2; i++ {
+		if err := conn.WriteMessage(websocket.BinaryMessage, make([]byte, maxAudioBytesPerTurn*3/4)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if msg := readMessage(t, conn); !strings.Contains(msg, "AUDIO_TOO_LARGE") {
+		t.Fatalf("expected AUDIO_TOO_LARGE, got %s", msg)
+	}
+	if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"end"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if msg := readMessage(t, conn); !strings.Contains(msg, "EMPTY_AUDIO") {
+		t.Fatalf("expected EMPTY_AUDIO, got %s", msg)
 	}
 }

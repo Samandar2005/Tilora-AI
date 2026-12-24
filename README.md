@@ -67,3 +67,10 @@
    ```bash
    docker compose --env-file .env -f infra/docker-compose.oracle.yml up -d --build
    ```
+7. Serverda Telegram botni ulash. `.env` da `TELEGRAM_WEBHOOK_SECRET` majburiy (`openssl rand -hex 32`), xuddi shu qiymatni Telegram'ga ham bering:
+   ```bash
+   curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
+     -d "url=https://<API_DOMENI>/api/v1/bot/webhook" \
+     -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>"
+   ```
+8. Web ilovani Cloudflare Pages'ga chiqarish (`deploy.yml`): GitHub'da `CLOUDFLARE_API_TOKEN` va `CLOUDFLARE_ACCOUNT_ID` sirlaridan tashqari `VITE_API_BASE_URL` o'zgaruvchisini (Variables) API'ning ochiq `https://` manziliga sozlang.

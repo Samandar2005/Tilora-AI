@@ -2,10 +2,17 @@ import { DEV_GATEWAY_SECRET, DEV_JWT_SECRET, type TiloraEnv } from './env.js';
 
 export const MIN_SECRET_LENGTH = 32;
 
-type GuardedConfig = Pick<TiloraEnv, 'APP_ENV' | 'JWT_SECRET' | 'INTERNAL_GATEWAY_SECRET'>;
+type GuardedConfig = Pick<TiloraEnv, 'APP_ENV' | 'JWT_SECRET' | 'INTERNAL_GATEWAY_SECRET'> &
+  Partial<
+    Pick<TiloraEnv, 'TELEGRAM_BOT_TOKEN' | 'TELEGRAM_BOT_POLLING' | 'TELEGRAM_WEBHOOK_SECRET'>
+  >;
+
+/** Characters Telegram accepts in `secret_token` (https://core.telegram.org/bots/api#setwebhook). */
+const WEBHOOK_SECRET_RE = /^[A-Za-z0-9_-]{32,256}$/;
 
 /**
- * Lists settings that would let anyone sign their own login token or get a free PRO session.
+ * Lists settings that would let anyone sign their own login token, get a free PRO session or
+ * send the bot forged Telegram updates.
  * `APP_ENV=development` opens `/api/v1/auth/dev`, so it is refused inside production builds
  * (the Docker image sets `NODE_ENV=production`).
  */
@@ -30,6 +37,14 @@ export function findUnsafeServerConfig(
     } else if (value.trim().length < MIN_SECRET_LENGTH) {
       problems.push(`${name} juda qisqa (kamida ${MIN_SECRET_LENGTH} belgi kerak).`);
     }
+  }
+
+  const usesWebhook =
+    Boolean(config.TELEGRAM_BOT_TOKEN?.trim()) && config.TELEGRAM_BOT_POLLING !== 'true';
+  if (usesWebhook && !WEBHOOK_SECRET_RE.test(config.TELEGRAM_WEBHOOK_SECRET ?? '')) {
+    problems.push(
+      "TELEGRAM_WEBHOOK_SECRET kiritilmagan yoki yaroqsiz (32-256 belgi: harf, raqam, _ va -). Usiz bot webhook'i ishlamaydi.",
+    );
   }
   return problems;
 }

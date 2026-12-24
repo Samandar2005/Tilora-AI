@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	maxAudioBytesPerTurn = 2 * 1024 * 1024 // 2 MB RAM cap per utterance
+	maxAudioBytesPerTurn = 2 * 1024 * 1024 // 2 MB RAM cap per utterance, and per WebSocket frame
 	defaultFreeVoiceSec  = 180             // 3 min/day free tier limit
 
 	// Public placeholders committed to Git; only accepted when APP_ENV=development.
@@ -211,6 +211,13 @@ func main() {
 		log.Println("[VoiceGateway] Redis quota guard connected.")
 	}
 
+	log.Printf("[VoiceGateway] Listening on :%s (RAM-Only Audio Splitter & Quota Guard)", cfg.Port)
+	if err := http.ListenAndServe(":"+cfg.Port, newGatewayMux(cfg, rdb)); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func newGatewayMux(cfg GatewayConfig, rdb *redis.Client) *http.ServeMux {
 	httpClient := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
@@ -253,6 +260,8 @@ func main() {
 			return
 		}
 		defer conn.Close()
+		// Refuse an oversized frame from its header, before its payload is read into RAM
+		conn.SetReadLimit(maxAudioBytesPerTurn)
 
 		_ = conn.WriteJSON(map[string]any{
 			"type":              "ready",
@@ -385,8 +394,5 @@ func main() {
 		}
 	})
 
-	log.Printf("[VoiceGateway] Listening on :%s (RAM-Only Audio Splitter & Quota Guard)", cfg.Port)
-	if err := http.ListenAndServe(":"+cfg.Port, mux); err != nil {
-		log.Fatal(err)
-	}
+	return mux
 }
