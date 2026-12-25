@@ -131,6 +131,30 @@ void main() {
       expect(text(Tr.micIdle), findsOneWidget);
     });
 
+    testWidgets('help is under the partner’s line and beside the ideas', (tester) async {
+      await enter(tester);
+      await answer(tester, 'Hello');
+      await tap(tester, text(Tr.simplerAsk));
+      expect(find.text('Do you like it? Tell me why.'), findsOneWidget);
+      expect(find.text('Bu sizga nega yoqadi?'), findsNothing);
+      app.player.finish();
+      await pumps(tester);
+      await tap(tester, text(Tr.simplerMeaning));
+      expect(find.text('Bu sizga nega yoqadi?'), findsOneWidget);
+
+      await tap(tester, text(Tr.howAsk));
+      expect(text(Tr.howSpeak), findsOneWidget);
+      expect(app.recorder.isRecording, isTrue);
+      app.recorder
+        ..hear(pcm(1500))
+        ..hear(silence(1600));
+      await pumps(tester);
+      expect(text(Tr.howNow), findsOneWidget);
+      await tap(tester, find.text('I can’t come tomorrow.'));
+      expect(app.server.coachTurns.last.fields['textInput'], 'I can’t come tomorrow.');
+      expect(text(Tr.howNow), findsNothing);
+    });
+
     testWidgets('the microphone records, sends the voice and shows the answer', (tester) async {
       await enter(tester);
       expect(text(Tr.topicTitle), findsOneWidget);
@@ -905,6 +929,23 @@ void main() {
         await tester.pump(const Duration(milliseconds: 400));
       }
     }
+
+    // The help in a talk, on the way: asking, the answer, and the simpler line
+    final coach = vm.coach..isTyping = true;
+    vm.setTab(AppTab.talk);
+    for (final lang in UiLang.values) {
+      vm.setUiLang(lang);
+      await coach.askHow();
+      await expectFits('asking');
+      await coach.sendText('ertaga kela olmayman');
+      await expectFits('an answer');
+      await coach.endHelp();
+      coach.saySimpler(coach.turns.last).ignore();
+      await expectFits('a simpler line');
+      app.player.finish();
+      await pumps(tester);
+    }
+    coach.isTyping = false;
 
     for (final lang in UiLang.values) {
       vm.setUiLang(lang);

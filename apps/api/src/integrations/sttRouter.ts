@@ -24,6 +24,9 @@ export type SttProviderName =
   | 'fireworks-whisper'
   | 'baseten-whisper';
 
+/** What is spoken in a clip: the learner's English, or their own language when they ask for help. */
+export type SpokenLanguage = 'en' | 'uz' | 'ru';
+
 export interface SttResult {
   provider: SttProviderName;
   transcript: string;
@@ -45,6 +48,7 @@ async function transcribeWithDeepgram(
   audioBuffer: Buffer,
   mimeType: string,
   timeoutMs: number,
+  language: SpokenLanguage,
 ): Promise<string> {
   if (!env.DEEPGRAM_API_KEY.trim()) {
     throw new ProviderNotConfiguredError('deepgram-nova');
@@ -55,7 +59,7 @@ async function transcribeWithDeepgram(
 
   try {
     const res = await fetch(
-      'https://api.deepgram.com/v1/listen?model=nova-3&language=en&smart_format=true',
+      `https://api.deepgram.com/v1/listen?model=nova-3&language=${language}&smart_format=true`,
       {
         method: 'POST',
         signal: controller.signal,
@@ -84,6 +88,7 @@ async function transcribeWithGroqWhisper(
   audioBuffer: Buffer,
   mimeType: string,
   timeoutMs: number,
+  language: SpokenLanguage,
 ): Promise<string> {
   if (!env.GROQ_API_KEY.trim()) {
     throw new ProviderNotConfiguredError('groq-whisper');
@@ -93,7 +98,7 @@ async function transcribeWithGroqWhisper(
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(audioBuffer)], { type: mimeType }), `clip.${ext}`);
   form.append('model', env.GROQ_STT_MODEL);
-  form.append('language', 'en');
+  form.append('language', language);
   form.append('response_format', 'json');
 
   const controller = new AbortController();
@@ -120,10 +125,13 @@ async function transcribeWithGroqWhisper(
   }
 }
 
+const AZURE_LOCALE: Record<SpokenLanguage, string> = { en: 'en-US', uz: 'uz-UZ', ru: 'ru-RU' };
+
 async function transcribeWithAzureF0(
   audioBuffer: Buffer,
   mimeType: string,
   timeoutMs: number,
+  language: SpokenLanguage,
 ): Promise<string> {
   if (!isAzureF0Configured()) {
     throw new ProviderNotConfiguredError('azure-f0');
@@ -139,7 +147,7 @@ async function transcribeWithAzureF0(
     throw new ProviderNotConfiguredError('azure-f0-transcode-unavailable');
   }
 
-  const url = `https://${env.AZURE_SPEECH_REGION}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=en-US`;
+  const url = `https://${env.AZURE_SPEECH_REGION}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${AZURE_LOCALE[language]}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -168,10 +176,17 @@ async function transcribeWithAzureF0(
   }
 }
 
+const GEMINI_ORDER: Record<SpokenLanguage, string> = {
+  en: 'Transcribe the exact spoken English words verbatim. Do not fix grammar or add commentary.',
+  uz: 'Transcribe the spoken Uzbek verbatim in Latin script. English or Russian words in it stay as they are. Do not translate or add commentary.',
+  ru: 'Transcribe the spoken Russian verbatim. English or Uzbek words in it stay as they are. Do not translate or add commentary.',
+};
+
 async function transcribeWithGemini(
   audioBuffer: Buffer,
   mimeType: string,
   timeoutMs: number,
+  language: SpokenLanguage,
 ): Promise<string> {
   const { key } = getActiveGeminiKey(env);
   if (!key) {
@@ -197,9 +212,7 @@ async function transcribeWithGemini(
       {
         role: 'user',
         parts: [
-          {
-            text: 'Transcribe the exact spoken English words verbatim. Do not fix grammar or add commentary.',
-          },
+          { text: GEMINI_ORDER[language] },
           {
             inlineData: {
               mimeType: normalizedMime,
@@ -217,6 +230,7 @@ async function transcribeWithGemini(
 async function transcribeWithCloudflareWhisper(
   audioBuffer: Buffer,
   timeoutMs: number,
+  language: SpokenLanguage,
 ): Promise<string> {
   const accountId = env.CLOUDFLARE_ACCOUNT_ID.trim();
   const token = env.CLOUDFLARE_AI_TOKEN.trim();
@@ -237,7 +251,7 @@ async function transcribeWithCloudflareWhisper(
     ? JSON.stringify({
         audio: audioBuffer.toString('base64'),
         task: 'transcribe',
-        language: 'en',
+        language,
       })
     : JSON.stringify({
         audio: Array.from(audioBuffer),
@@ -285,6 +299,7 @@ async function transcribeWithOpenAiWhisperEndpoint(opts: {
   audioBuffer: Buffer;
   mimeType: string;
   timeoutMs: number;
+  language: SpokenLanguage;
 }): Promise<string> {
   if (!opts.apiKey) {
     throw new ProviderNotConfiguredError(opts.providerName);
@@ -302,7 +317,7 @@ async function transcribeWithOpenAiWhisperEndpoint(opts: {
     `clip.${ext}`,
   );
   form.append('model', opts.model);
-  form.append('language', 'en');
+  form.append('language', opts.language);
   form.append('response_format', 'json');
 
   const controller = new AbortController();
@@ -333,15 +348,29 @@ async function transcribeWithOpenAiWhisperEndpoint(opts: {
   }
 }
 
+/** Azure is kept for last but one: its free hours also rate the pronunciation, which nobody else can. */
+export const UZBEK_ORDER: readonly SttProviderName[] = [
+  'gemini-transcribe',
+  'azure-f0',
+  'deepgram-nova',
+];
+
 /**
  * Speech-to-Text Fallback Chain:
  * Deepgram Nova -> Groq Whisper-v3-turbo (2h/day free) -> Cloudflare Whisper -> Azure Speech F0 ->
  * Gemini Transcribe -> Fireworks Whisper ($1 buffer) -> Baseten Whisper ($30 buffer)
  * All audio stays strictly in RAM (Buffer).
+ *
+ * Uzbek has an order of its own: three services take it officially, and Whisper is left out. It
+ * writes something for every clip, but in Uzbek almost none of it is what was said, and wrong words
+ * would be turned into a wrong English sentence. No answer is better: the learner can type.
  */
 export async function transcribeWithFallback(params: {
   audioBuffer: Buffer;
   mimeType: string;
+  language?: SpokenLanguage;
+  /** Asks only these services, in this order. */
+  order?: readonly SttProviderName[];
   timeoutMs?: number;
   /** Wall-clock limit for the whole chain, not for one provider. */
   totalBudgetMs?: number;
@@ -351,27 +380,28 @@ export async function transcribeWithFallback(params: {
   const maxStepMs = params.timeoutMs ?? 15_000;
   const totalBudgetMs = params.totalBudgetMs ?? 30_000;
   const start = performance.now();
+  const { language = 'en' } = params;
 
-  const chain: Array<{ name: SttProviderName; fn: (timeoutMs: number) => Promise<string> }> = [
+  const services: Array<{ name: SttProviderName; fn: (timeoutMs: number) => Promise<string> }> = [
     {
       name: 'deepgram-nova',
-      fn: (timeoutMs) => transcribeWithDeepgram(params.audioBuffer, params.mimeType, timeoutMs),
+      fn: (timeoutMs) => transcribeWithDeepgram(params.audioBuffer, params.mimeType, timeoutMs, language),
     },
     {
       name: 'groq-whisper',
-      fn: (timeoutMs) => transcribeWithGroqWhisper(params.audioBuffer, params.mimeType, timeoutMs),
+      fn: (timeoutMs) => transcribeWithGroqWhisper(params.audioBuffer, params.mimeType, timeoutMs, language),
     },
     {
       name: 'cloudflare-whisper',
-      fn: (timeoutMs) => transcribeWithCloudflareWhisper(params.audioBuffer, timeoutMs),
+      fn: (timeoutMs) => transcribeWithCloudflareWhisper(params.audioBuffer, timeoutMs, language),
     },
     {
       name: 'azure-f0',
-      fn: (timeoutMs) => transcribeWithAzureF0(params.audioBuffer, params.mimeType, timeoutMs),
+      fn: (timeoutMs) => transcribeWithAzureF0(params.audioBuffer, params.mimeType, timeoutMs, language),
     },
     {
       name: 'gemini-transcribe',
-      fn: (timeoutMs) => transcribeWithGemini(params.audioBuffer, params.mimeType, timeoutMs),
+      fn: (timeoutMs) => transcribeWithGemini(params.audioBuffer, params.mimeType, timeoutMs, language),
     },
     {
       name: 'fireworks-whisper',
@@ -384,6 +414,7 @@ export async function transcribeWithFallback(params: {
           audioBuffer: params.audioBuffer,
           mimeType: params.mimeType,
           timeoutMs,
+          language,
         }),
     },
     {
@@ -397,9 +428,15 @@ export async function transcribeWithFallback(params: {
           audioBuffer: params.audioBuffer,
           mimeType: params.mimeType,
           timeoutMs,
+          language,
         }),
     },
   ];
+
+  const order = params.order ?? (language === 'uz' ? UZBEK_ORDER : null);
+  const chain = order
+    ? order.flatMap((name) => services.filter((service) => service.name === name))
+    : services;
 
   let lastError: unknown;
   for (const provider of chain) {

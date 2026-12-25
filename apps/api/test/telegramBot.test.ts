@@ -49,12 +49,14 @@ async function setup(
     coach?: typeof runDualVoiceCoachTurn;
     heard?: string;
     voiceBroken?: boolean;
+    senseless?: boolean;
     status?: (method: string) => number;
   } = {},
 ) {
   const store = new InMemoryTiloraStore();
   const telegram = fakeTelegram(over.status);
   const voices: string[] = [];
+  const speeds: Array<number | undefined> = [];
   const generate = vi.fn(async (_prompt: string, _task: string, options?: GenerateOptions) => {
     const system = options?.systemInstruction ?? '';
     const data = JSON.stringify(
@@ -63,7 +65,15 @@ async function setup(
             answer: 'Yesterday o‘tgan zamon <went>.',
             examples: [{ english: 'I saw him.', meaning: 'Ko‘rdim.' }],
           }
-        : { reply: 'Nice! What did you buy?', ideas: [] },
+        : system.startsWith('# HOW TO SAY')
+          ? { phrases: over.senseless ? [] : ['I <can’t> come.', 'I won’t make it.'], note: '' }
+          : system.startsWith('# SAY IT SIMPLER')
+            ? {
+                simple: 'Good! What things did you buy?',
+                meaning: 'Zo‘r! Nima sotib oldingiz?',
+                words: [{ english: 'buy', meaning: 'sotib olmoq' }],
+              }
+            : { reply: 'Nice! What did you buy?', ideas: [] },
     );
     return {
       provider: 'groq-llama-3.3' as const,
@@ -87,8 +97,9 @@ async function setup(
       latencyMs: 1,
       sessionUuid: 's',
     }),
-    synthesizeFn: async ({ speaker = '' }) => {
+    synthesizeFn: async ({ speaker = '', speed }) => {
       voices.push(speaker);
+      speeds.push(speed);
       if (over.voiceBroken) throw new Error('no voice');
       return {
         provider: 'kokoro-82m',
@@ -130,7 +141,18 @@ async function setup(
     callback_query: { id: `cb${id}`, from, message: { chat: { id: CHAT }, message_id: 50 }, data },
   });
   const learner = () => store.upsertTelegramUser({ telegramId: BigInt(CHAT), uiLang: 'uz_latn' });
-  return { app, bot: app.tiloraBot, store, generate, message, press, learner, voices, ...telegram };
+  return {
+    app,
+    bot: app.tiloraBot,
+    store,
+    generate,
+    message,
+    press,
+    learner,
+    voices,
+    speeds,
+    ...telegram,
+  };
 }
 
 describe('What the bot says', () => {
@@ -176,7 +198,7 @@ describe('What the bot says', () => {
     const { api, sent } = fakeTelegram();
     await publishCommands(api);
     expect(sent.map((s) => s.payload.language_code)).toEqual([undefined, 'ru', 'en']);
-    expect((sent[0].payload.commands as unknown[]).length).toBe(7);
+    expect((sent[0].payload.commands as unknown[]).length).toBe(8);
   });
 });
 
@@ -253,6 +275,69 @@ describe('A voice message', () => {
     });
     await bot.handle(press('partner:nobody')); // an old button: the list again
     expect(texts().at(-1)?.payload.text).toBe(asked.text);
+  });
+
+  it('says its line again more simply and slowly, with the meaning hidden', async () => {
+    const { bot, message, press, sent, texts, speeds } = await setup();
+    await bot.handle(message(voice));
+    const [simpler, how] = buttons(texts()[0].payload);
+    expect([simpler.text, how.text]).toEqual(['Tushunmadim', 'Qanday aytaman?']);
+    expect(Buffer.byteLength(simpler.callback_data ?? '')).toBeLessThanOrEqual(64);
+    await bot.handle(press(simpler.callback_data ?? ''));
+    expect(sent.at(-1)).toMatchObject({
+      method: 'sendVoice',
+      payload: {
+        parse_mode: 'HTML',
+        caption:
+          'Good! What things did you buy?\n\n<b>buy</b>: sotib olmoq\n\n<tg-spoiler>Zo‘r! Nima sotib oldingiz?</tg-spoiler>',
+      },
+    });
+    expect(speeds).toEqual([undefined, 0.75]);
+    const count = texts().length;
+    await bot.handle(press('simple|gone|gone'));
+    expect(texts()).toHaveLength(count);
+  });
+
+  it('puts what the learner wants to say into English, and then waits for an answer again', async () => {
+    const { bot, message, press, store, learner, texts } = await setup({
+      heard: 'Men bora olmayman',
+    });
+    const copy = BOT_COPY.uz_latn;
+    await bot.handle(message({ text: '/talk' }));
+    await bot.handle(press('how:ask'));
+    expect(texts().at(-1)?.payload.text).toBe(copy.howAsk);
+    await bot.handle(message(voice));
+    expect(texts().at(-1)?.payload.text).toBe(
+      `Eshitganim: <i>Men bora olmayman</i>\n\n<b>I &lt;can’t&gt; come.</b>\n<b>I won’t make it.</b>\n\n${copy.howNow}`,
+    );
+    const user = await learner();
+    const turns = async () => (await store.listChatThreads(user.id))[0].turnsJson.length;
+    expect(await turns()).toBe(1); // a question is not a part of the talk
+    await bot.handle(message(voice));
+    expect(await turns()).toBe(2);
+
+    await bot.handle(press('how:ask')); // asked with the command after all
+    await bot.handle(message({ text: '/how men bora olmayman' }));
+    expect(texts().at(-1)?.payload.text).toContain('I won’t make it.');
+    expect(await turns()).toBe(2);
+    await bot.handle(message({ text: 'I like football' }));
+    expect(await turns()).toBe(3);
+    await bot.handle(message({ text: '/how' }));
+    await bot.handle(message({ text: '/talk' })); // a new talk ends the question
+    await bot.handle(message({ text: 'Hello there' }));
+    expect((await store.listChatThreads(user.id))[0].turnsJson.at(-1)?.heardText).toBe(
+      'Hello there',
+    );
+  });
+
+  it('lets the learner ask again when it made no sense', async () => {
+    const { bot, message, texts, store, learner } = await setup({ senseless: true });
+    await bot.handle(message({ text: '/how' }));
+    await bot.handle(message({ text: 'asdf' }));
+    expect(texts().at(-1)?.payload.text).toBe(BOT_COPY.uz_latn.howAgain);
+    await bot.handle(message({ text: 'asdf' }));
+    expect(texts().at(-1)?.payload.text).toBe(BOT_COPY.uz_latn.howAgain);
+    expect(await store.listChatThreads((await learner()).id)).toHaveLength(0);
   });
 
   it('explains a mistake when asked why', async () => {

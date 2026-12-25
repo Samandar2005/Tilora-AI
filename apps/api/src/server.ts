@@ -61,6 +61,7 @@ import {
 import { audioProviderCooldown, llmProviderCooldown } from './integrations/providerCooldown.js';
 import { registerCoachRoutes } from './routes/coachRoutes.js';
 import { registerExamRoutes } from './routes/examRoutes.js';
+import { registerHelpRoutes } from './routes/helpRoutes.js';
 import { registerSoundRoutes } from './routes/soundRoutes.js';
 import type { Charge, RouteKit } from './routes/routeKit.js';
 import { registerGroupRoutes } from './routes/groupRoutes.js';
@@ -1342,6 +1343,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   registerClipRoutes(app, kit);
   registerTalkRoutes(app, kit);
+  registerHelpRoutes(app, kit);
   registerExamRoutes(app, kit);
   registerCoachRoutes(app, kit);
   registerGroupRoutes(app, kit);

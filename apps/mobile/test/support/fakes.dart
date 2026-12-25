@@ -184,6 +184,8 @@ class FakeServer {
     'GET /api/v1/partners': (_) => jsonAnswer({'partners': partners}),
     'POST /api/v1/coach/open': (request) =>
         jsonAnswer(opening(partner: request.json['partner'] as String? ?? 'emma')),
+    'POST /api/v1/coach/how-to-say': (_) => jsonAnswer(howToSay),
+    'POST /api/v1/coach/simpler': (_) => jsonAnswer(simplerLine),
     'GET /api/v1/coach/conversations': (_) => jsonAnswer({'threads': <Object>[]}),
     'POST /api/v1/coach/conversations': (_) => jsonAnswer({
       'thread': {'id': 'scene-talk'},
@@ -319,6 +321,26 @@ Map<String, Object?> opening({String partner = 'emma', String text = 'Hi! How wa
     {'english': 'It was good, thank you.'},
   ],
   'thread': {'id': 'thread-1', 'partner': partner, 'title': 'Kundalik hayot', 'turnsCount': 1},
+};
+
+const Map<String, Object?> howToSay = {
+  'heard': 'Men ertaga kela olmayman, chunki imtihonim bor',
+  'phrases': [
+    {'label_localized': 'Oson', 'english': 'I can’t come tomorrow.', 'level': 'A2'},
+    {
+      'label_localized': 'Tabiiyroq',
+      'english': 'I won’t be able to make it tomorrow, I’ve got an exam.',
+      'level': 'B1',
+    },
+  ],
+  'note': 'Inglizchada “menda bor” o‘rniga I have deyiladi.',
+};
+const Map<String, Object?> simplerLine = {
+  'text': 'Do you like it? Tell me why.',
+  'meaning': 'Bu sizga nega yoqadi?',
+  'words': [
+    {'english': 'Why', 'meaning': 'nega, nima uchun'},
+  ],
 };
 
 /// What the server tells about one turn: what was heard, the partner's answer, the corrections.

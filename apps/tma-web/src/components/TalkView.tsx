@@ -1,7 +1,8 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import {
   ApiError,
+  askHowToSay,
   deleteChatThread,
   fetchChatThreadDetail,
   fetchChatThreads,
@@ -9,6 +10,7 @@ import {
   openTalk,
   readSavedThreadId,
   saveActiveThreadId,
+  saySimpler,
   newClipUpload,
   sendTalkTurn,
   synthesizeUzbekCoachSpeech,
@@ -29,7 +31,7 @@ import { readStored, writeStored } from '../lib/storage.ts';
 import { split } from '../lib/split.tsx';
 import { isRunning } from '../lib/talkAge.ts';
 import { useFollowEnd } from '../lib/useFollowEnd.ts';
-import { useSay } from '../lib/useSay.ts';
+import { useSay, type Say } from '../lib/useSay.ts';
 import { pauseFor } from '../lib/utterance.ts';
 import type {
   AccentTarget,
@@ -38,6 +40,7 @@ import type {
   ChatTurnItem,
   DailyQuota,
   DiagnosticSentence,
+  HowToSay,
   Partner,
   TalkEvent,
   UiLang,
@@ -46,6 +49,7 @@ import type {
   UserVocabWord,
 } from '../types.ts';
 import { Feedback, SpokenLine } from './Feedback.tsx';
+import { AskingStrip, GivenPhrases, SimplerLines } from './TalkHelp.tsx';
 import { LiveInvite } from './LiveInvite.tsx';
 import { Icon } from './Icon.tsx';
 import { Model } from './Model.tsx';
@@ -101,8 +105,20 @@ export function TalkView(props: TalkViewProps) {
   const [partners, setPartners] = useState<Partner[]>([]);
   const [partnerId, setPartnerId] = useState(props.user.partner ?? 'emma');
   const partner = partners.find((item) => item.id === partnerId);
-  const say = useSay(props.token, props.targetAccent);
-  const partnerSay = useSay(props.token, props.targetAccent, partner?.speaker);
+  /** An open microphone must not take what the app reads aloud for an answer. */
+  const besideTheMic = (voice: Say): Say => ({
+    ...voice,
+    say: async (text, speed) => {
+      vadRef.current?.pause();
+      try {
+        await voice.say(text, speed);
+      } finally {
+        if (!busyRef.current) vadRef.current?.resume();
+      }
+    },
+  });
+  const say = besideTheMic(useSay(props.token, props.targetAccent));
+  const partnerSay = besideTheMic(useSay(props.token, props.targetAccent, partner?.speaker));
 
   const [phase, setPhase] = useState<CoachPhase>('idle');
   const [topic, setTopic] = useState<Topic>('daily_life');
@@ -129,6 +145,11 @@ export function TalkView(props: TalkViewProps) {
   const [note, setNote] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  /** The next thing said or typed is a question in the learner's own language. */
+  const [asking, setAsking] = useState(false);
+  const [given, setGiven] = useState<HowToSay | null>(null);
+  const [typing, setTyping] = useState(false);
+
   const [openSheet, setOpenSheet] = useState<OpenSheet>(null);
   /** A live talk fills the screen. */
   const [calling, setCalling] = useState(false);
@@ -138,6 +159,10 @@ export function TalkView(props: TalkViewProps) {
   const audioUrlsRef = useRef<Set<string>>(new Set());
   const busyRef = useRef(false);
   const activeRef = useRef(false);
+  const askingRef = useRef(false);
+  askingRef.current = asking;
+  /** The microphone was opened for a question only. */
+  const micForQuestionRef = useRef(false);
   const mountedRef = useRef(true);
   const latestTurnRef = useRef('');
   const phaseRef = useRef<CoachPhase>('idle');
@@ -161,6 +186,7 @@ export function TalkView(props: TalkViewProps) {
     props.practicePrompt?.sentence ||
     (drillIdx >= 0 ? (props.sentences[drillIdx]?.text ?? '') : '');
   const lastTurn = turns.at(-1);
+  const ideas = lastTurn?.nextReplyIdeas ?? [];
   /** What the learner said themselves; the partner may have begun. */
   const answers = turns.filter((turn) => turn.heardText || turn.intendedEnglish);
   const shownTurn = turns.find((turn) => turn.id === selectedTurnId) ?? answers.at(-1);
@@ -193,6 +219,8 @@ export function TalkView(props: TalkViewProps) {
     setSelectedTurnId(null);
     setNote(null);
     setErrorMsg(null);
+    void stopAsking();
+    setGiven(null);
   };
 
   const openThread = (detail: ChatThreadDetail) => {
@@ -205,6 +233,8 @@ export function TalkView(props: TalkViewProps) {
     setOwnTopic(detail.customContext || '');
     if (detail.partner) setPartnerId(detail.partner);
     setPendingRepair(detail.pendingRepair || '');
+    void stopAsking();
+    setGiven(null);
     setHistory(detail.historyJson ?? []);
     setTurns(detail.turnsJson ?? []);
     setSelectedTurnId(null);
@@ -401,6 +431,7 @@ export function TalkView(props: TalkViewProps) {
             userAudioUrl,
           };
           setPendingText(null);
+          setGiven(null);
           setPendingRepair('');
           setSelectedTurnId(null);
           setTurns((prev) => [...prev.slice(-39), turn]);
@@ -490,14 +521,42 @@ export function TalkView(props: TalkViewProps) {
     });
   };
 
-  /** The partner says the first word of a new talk. */
-  const beginTalk = async () => {
-    if (busyRef.current) return;
+  /** Does something the learner waits for, while the microphone does not listen. */
+  const whileWaiting = async (work: () => Promise<void>): Promise<boolean> => {
+    if (busyRef.current) return false;
     busyRef.current = true;
+    vadRef.current?.pause();
     stopActiveAudioPlayback();
     setPhase('thinking');
     setErrorMsg(null);
+    setNote(null);
     try {
+      await work();
+      return true;
+    } catch (err) {
+      if (!mountedRef.current) return false;
+      triggerHaptic('warning');
+      setErrorMsg(
+        err instanceof ApiError && err.status === 429 ? t.quotaReached : errorText(err, t),
+      );
+      if (err instanceof ApiError && err.code === 'WRITE_INSTEAD') setTyping(true);
+      return false;
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        if (activeRef.current && vadRef.current) {
+          vadRef.current.resume();
+          setPhase('listening');
+        } else {
+          setPhase('idle');
+        }
+      }
+    }
+  };
+
+  /** The partner says the first word of a new talk. */
+  const beginTalk = () =>
+    whileWaiting(async () => {
       const { token, targetAccent, uiLang } = props;
       const opening = await openTalk({
         token,
@@ -530,23 +589,85 @@ export function TalkView(props: TalkViewProps) {
       void fetchChatThreads(token, 'live_coach').then(setThreads, () => undefined);
       setPhase('playing_en');
       await playSpeech({ token, text: opening.text, targetAccent, speaker: partner?.speaker });
-    } catch (err) {
-      if (mountedRef.current) setErrorMsg(errorText(err, t));
-    } finally {
-      busyRef.current = false;
-      if (mountedRef.current) setPhase('idle');
-    }
+    });
+
+  /** The partner's last line again, in easier words and slowly. */
+  const explainLine = (turn: ChatTurnItem) =>
+    whileWaiting(async () => {
+      const { token, targetAccent, uiLang } = props;
+      const line =
+        turn.simpler ??
+        (await saySimpler({
+          token,
+          threadId: activeThreadId ?? '',
+          turnId: turn.id,
+          targetAccent,
+          uiLang,
+        }));
+      if (!mountedRef.current) return;
+      setTurns((prev) => prev.map((it) => (it.id === turn.id ? { ...it, simpler: line } : it)));
+      setPhase('playing_en');
+      const speaker = partner?.speaker;
+      await playSpeech({ token, text: line.text, targetAccent, speaker, speed: 0.75 });
+    });
+
+  const closeMic = async () => {
+    activeRef.current = false;
+    await vadRef.current?.stop();
+    vadRef.current = null;
+  };
+
+  const stopAsking = async () => {
+    setAsking(false);
+    if (!micForQuestionRef.current) return;
+    micForQuestionRef.current = false;
+    await closeMic();
+    if (!busyRef.current) setPhase('idle');
+  };
+
+  /** "How do I say…?": the next words are in the learner's own language. */
+  const askHow = async () => {
+    if (busyRef.current) return;
+    setGiven(null);
+    setErrorMsg(null);
+    setAsking(true);
+    if (typing || activeRef.current) return;
+    await toggleSession();
+    micForQuestionRef.current = activeRef.current;
+    if (!activeRef.current) setTyping(true); // no microphone: it can be written
+  };
+
+  const findWords = async (question: { clip?: SpokenClip; text?: string }): Promise<boolean> => {
+    const { token, targetAccent, uiLang } = props;
+    const threadId = activeThreadId ?? undefined;
+    let needsWriting = false;
+    const isFound = await whileWaiting(async () => {
+      try {
+        const answer = await askHowToSay({ token, ...question, threadId, targetAccent, uiLang });
+        if (!mountedRef.current) return;
+        setGiven(answer);
+        triggerHaptic('success');
+      } catch (err) {
+        needsWriting = err instanceof ApiError && err.code === 'WRITE_INSTEAD';
+        throw err;
+      }
+    });
+    if (!mountedRef.current) return isFound;
+    await stopAsking();
+    if (needsWriting) setAsking(true); // the text field has been opened for it
+    return isFound;
   };
 
   utteranceHandlerRef.current = async (clip, durationSec) => {
-    await runTurn({ clip, durationSec });
+    if (askingRef.current) await findWords({ clip });
+    else await runTurn({ clip, durationSec });
   };
 
   const toggleSession = async () => {
     if (activeRef.current) {
-      activeRef.current = false;
-      await vadRef.current?.stop();
-      vadRef.current = null;
+      micForQuestionRef.current = false;
+      setAsking(false);
+      await closeMic();
       setPhase('idle');
       return;
     }
@@ -786,6 +907,20 @@ export function TalkView(props: TalkViewProps) {
                   isShown={selectedTurnId === turn.id}
                   t={t}
                   say={partnerSay}
+                  help={
+                    idx === turns.length - 1 && activeThreadId ? (
+                      <SimplerLines
+                        key={turn.id}
+                        token={props.token}
+                        t={t}
+                        say={partnerSay}
+                        turn={turn}
+                        busy={busy}
+                        onAsk={() => void explainLine(turn)}
+                        onKept={props.onVocabUsedInChat}
+                      />
+                    ) : null
+                  }
                   onOpen={() => {
                     setSelectedTurnId(turn.id);
                     // On wide screens the panel beside the conversation already shows it
@@ -839,9 +974,26 @@ export function TalkView(props: TalkViewProps) {
             )
           }
           footnote={t.shortcutHint}
-          onSendText={(text) => runTurn({ textInput: text, durationSec: 0 })}
+          typing={{ is: typing, set: setTyping }}
+          placeholder={asking ? t.howPlaceholder : undefined}
+          onSendText={(text) =>
+            asking ? findWords({ text }) : runTurn({ textInput: text, durationSec: 0 })
+          }
         >
-          {pendingRepair ? (
+          {asking ? (
+            <AskingStrip t={t} typing={typing} onClose={() => void stopAsking()} />
+          ) : given ? (
+            <GivenPhrases
+              token={props.token}
+              t={t}
+              say={say}
+              given={given}
+              busy={busy}
+              onSend={(text) => void runTurn({ textInput: text, durationSec: 0 })}
+              onKept={props.onVocabUsedInChat}
+              onClose={() => setGiven(null)}
+            />
+          ) : pendingRepair ? (
             <div className="dock-strip">
               <div>
                 <small>{t.repairTitle}</small>
@@ -894,12 +1046,17 @@ export function TalkView(props: TalkViewProps) {
             )
           ) : (
             !busy &&
-            lastTurn &&
-            (lastTurn.nextReplyIdeas?.length ?? 0) > 0 && (
+            lastTurn && (
               <div className="ideas">
-                <p>{t.ideasTitle}</p>
+                <div className="ideas-head">
+                  <p>{ideas.length > 0 && t.ideasTitle}</p>
+                  <button type="button" className="btn plain small" onClick={() => void askHow()}>
+                    <Icon name="bulb" size={17} />
+                    {t.howAsk}
+                  </button>
+                </div>
                 <div className="ideas-list">
-                  {lastTurn.nextReplyIdeas?.map((idea) => (
+                  {ideas.map((idea) => (
                     <div key={idea.english} className="idea">
                       <button
                         type="button"
@@ -1063,7 +1220,9 @@ function TurnView(props: {
   isLast: boolean;
   isShown: boolean;
   t: TranslationPack;
-  say: ReturnType<typeof useSay>;
+  say: Say;
+  /** For a line that was not understood. */
+  help: ReactNode;
   onOpen: () => void;
 }) {
   const { turn, t } = props;
@@ -1127,6 +1286,7 @@ function TurnView(props: {
           <ListenButton text={turn.aiReply} say={props.say} t={t} />
         </div>
       )}
+      {turn.aiReply && props.help}
     </>
   );
 }

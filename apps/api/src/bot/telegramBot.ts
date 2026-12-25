@@ -10,6 +10,7 @@ import { createAnonymousSessionUuid, runWithPiiVault } from '../security/piiFilt
 import { ensureDailyWords } from '../services/dailyWords.js';
 import { readInvitation } from '../services/groups.js';
 import { QuotaExceededError, type QuotaGuard } from '../services/quotaGuard.js';
+import { createHelp } from '../services/talkHelp.js';
 import { openTalk } from '../services/talkOpening.js';
 import { createTalk, type TalkEvent, type TurnRequest } from '../services/talkTurn.js';
 import { inThreadOrder } from '../services/talkThread.js';
@@ -200,6 +201,8 @@ const escapeHtml = (text: string) =>
 
 /** Longest voice message that is taken as one turn. */
 const MAX_VOICE_SEC = 120;
+/** After this long a question that was not asked is forgotten, and a message is an answer again. */
+const HELP_MS = 5 * 60 * 1000;
 /** After this long a message begins a new talk instead of going on with the last one. */
 const SAME_TALK_MS = 6 * 60 * 60 * 1000;
 const REMINDER_HOURS = [8, 13, 19, 21];
@@ -233,6 +236,8 @@ export function describeAnalysis(
   return { text: lines.join('\n\n'), hasMistake: analysis.mistakes.length > 0 };
 }
 
+type SpeakOptions = { caption?: string; speed?: number } & Record<string, unknown>;
+
 export interface TiloraBot {
   /** Answers one update. Resolves when everything about it has been sent. */
   handle(update: TelegramUpdate): Promise<void>;
@@ -250,6 +255,9 @@ export function createBot(options: {
   const { kit, api } = options;
   const { store } = kit;
   const talk = createTalk(kit);
+  const help = createHelp(kit);
+  /** Chats whose next message is a question in the learner's own language, and since when. */
+  const asking = new Map<number, number>();
   const toVoice = options.toVoice ?? transcodeToOggInRam;
   const random = options.random ?? Math.random;
 
@@ -261,36 +269,116 @@ export function createBot(options: {
     user: UserRecord,
     text: string,
     partnerId: string,
-    more: Record<string, unknown> = {},
+    /** `caption` when more is written than said; `speed` when it is said slowly. */
+    { caption = escapeHtml(text), speed, ...more }: SpeakOptions = {},
   ) => {
     try {
       const { audioBuffer } = await kit.speakTo(user.id, {
         text,
         targetAccent: user.targetAccent,
         speaker: partnerOf(partnerId).speaker,
+        speed,
       });
       const status = await api.sendVoice(chatId, await toVoice(audioBuffer), {
-        caption: text.slice(0, 1000),
+        caption: caption.slice(0, 1000),
+        parse_mode: 'HTML',
         ...more,
       });
       if (status < 400) return;
     } catch (err) {
       console.warn('[TelegramBot] Ovoz tayyorlanmadi:', err instanceof Error ? err.message : err);
     }
-    await send(chatId, escapeHtml(text), more); // the words matter more than the voice
+    await send(chatId, caption, more); // the words matter more than the voice
   };
+
+  /** Under every line of the partner: "I did not understand" and "how do I say…?". */
+  const helpButtons = (copy: BotCopy, threadId: string, turnId: string): Button[] => [
+    { text: copy.simplerBtn, callback_data: `simple|${threadId}|${turnId}` },
+    { text: copy.howBtn, callback_data: 'how:ask' },
+  ];
 
   /** Begins a new talk: the partner says the first line. */
   const beginTalk = async (chatId: number, user: UserRecord, partner = '') => {
     await api.call('sendChatAction', { chat_id: chatId, action: 'record_voice' });
-    const { text, thread } = await openTalk(kit, user, {
+    asking.delete(chatId);
+    const { text, thread, turnId } = await openTalk(kit, user, {
       partner,
       context: '',
       targetAccent: user.targetAccent,
       uiLang: user.uiLang,
     });
-    const change = [{ text: BOT_COPY[user.uiLang].partnerBtn, callback_data: 'partner:ask' }];
-    await speak(chatId, user, text, thread.partner, { reply_markup: keyboard(change) });
+    const copy = BOT_COPY[user.uiLang];
+    await speak(chatId, user, text, thread.partner, {
+      reply_markup: keyboard(helpButtons(copy, thread.id, turnId), [
+        { text: copy.partnerBtn, callback_data: 'partner:ask' },
+      ]),
+    });
+  };
+
+  /** The line in easier words, slowly; what it means is there for those who tap on it. */
+  const saySimpler = async (chatId: number, user: UserRecord, data: string) => {
+    const [, threadId, turnId] = data.split('|');
+    const thread = await store.getChatThread(user.id, threadId);
+    if (!thread?.turnsJson.some((turn) => turn.id === turnId)) return; // deleted, or a later line
+    const { text, meaning, words } = await help.simpler(user, {
+      threadId,
+      turnId,
+      targetAccent: user.targetAccent,
+      uiLang: user.uiLang,
+    });
+    const hard = words.map((it) => `<b>${escapeHtml(it.english)}</b>: ${escapeHtml(it.meaning)}`);
+    await speak(chatId, user, text, thread.partner, {
+      speed: 0.75,
+      caption: [escapeHtml(text), ...hard, `<tg-spoiler>${escapeHtml(meaning)}</tg-spoiler>`].join(
+        '\n\n',
+      ),
+    });
+  };
+
+  const askHow = async (chatId: number, user: UserRecord) => {
+    asking.set(chatId, Date.now());
+    if (asking.size > 5_000) asking.delete(asking.keys().next().value!);
+    await send(chatId, BOT_COPY[user.uiLang].howAsk);
+  };
+  const isAsking = (chatId: number) => {
+    const since = asking.get(chatId);
+    asking.delete(chatId);
+    return since !== undefined && Date.now() - since < HELP_MS;
+  };
+
+  /** Answers "how do I say…?": two ways, and the learner says one of them. */
+  const answerHow = async (
+    chatId: number,
+    user: UserRecord,
+    question: { audio: Buffer | null; mimeType?: string; text: string },
+  ) => {
+    const copy = BOT_COPY[user.uiLang];
+    const [last] = await store.listChatThreads(user.id, 'live_coach', 1);
+    try {
+      const { heard, phrases, note } = await help.howToSay(user, {
+        ...question,
+        mimeType: question.mimeType ?? 'audio/ogg',
+        threadId: last?.id ?? '',
+        targetAccent: user.targetAccent,
+        uiLang: user.uiLang,
+      });
+      await send(
+        chatId,
+        [
+          question.audio && `${copy.heard}: <i>${escapeHtml(heard)}</i>`,
+          phrases.map((phrase) => `<b>${escapeHtml(phrase.english)}</b>`).join('\n'),
+          note && escapeHtml(note),
+          copy.howNow,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      );
+    } catch (err) {
+      const code = (err as { publicCode?: string }).publicCode;
+      if (code !== 'WRITE_INSTEAD' && code !== 'NOT_UNDERSTOOD') throw err;
+      asking.set(chatId, Date.now()); // the next message is another try
+      await send(chatId, code === 'WRITE_INSTEAD' ? copy.howWrite : copy.howAgain);
+    }
   };
 
   const choosePartner = async (chatId: number, user: UserRecord, choice: string) => {
@@ -336,7 +424,11 @@ export function createBot(options: {
       if (event.type === 'heard') heard = event.text;
       if (event.type === 'reply') {
         threadId = event.thread.id;
-        sending = sending.then(() => speak(chatId, user, event.text, event.thread.partner));
+        sending = sending.then(() =>
+          speak(chatId, user, event.text, event.thread.partner, {
+            reply_markup: keyboard(helpButtons(copy, event.thread.id, event.turnId)),
+          }),
+        );
       }
       if (event.type === 'analysis' && event.analysis) {
         const { text, hasMistake } = describeAnalysis(event.analysis, heard, copy);
@@ -486,6 +578,8 @@ export function createBot(options: {
         } else if (data.startsWith('remind:')) await setReminder(chatId, user, data.slice(7));
         else if (data.startsWith('why|')) await explain(chatId, user, data);
         else if (data === 'talk:new') await beginTalk(chatId, user);
+        else if (data === 'how:ask') await askHow(chatId, user);
+        else if (data.startsWith('simple|')) await saySimpler(chatId, user, data);
         else if (data.startsWith('partner:')) await choosePartner(chatId, user, data.slice(8));
         return;
       }
@@ -494,9 +588,18 @@ export function createBot(options: {
           await send(chatId, copy.tooLong);
           return;
         }
-        await api.call('sendChatAction', { chat_id: chatId, action: 'record_voice' });
+        const isQuestion = isAsking(chatId);
+        await api.call('sendChatAction', {
+          chat_id: chatId,
+          action: isQuestion ? 'typing' : 'record_voice',
+        });
+        const audio = await api.download(message.voice.file_id);
+        if (isQuestion) {
+          await answerHow(chatId, user, { audio, mimeType: message.voice.mime_type, text: '' });
+          return;
+        }
         await converse(chatId, user, {
-          audio: await api.download(message.voice.file_id),
+          audio,
           mimeType: message.voice.mime_type,
           textInput: '',
           claimedSec: message.voice.duration,
@@ -507,10 +610,20 @@ export function createBot(options: {
       const command = text.split(/[\s@]/)[0].toLowerCase();
       if (command === '/talk' || command === '/new') await beginTalk(chatId, user);
       else if (command === '/partner') await choosePartner(chatId, user, '');
-      else if (command === '/quiz') await askWord(chatId, user);
+      else if (command === '/how') {
+        // "/how ertaga kela olmayman" asks at once
+        const question = text.replace(/^\S+\s*/, '').slice(0, 400);
+        asking.delete(chatId);
+        if (question) await answerHow(chatId, user, { audio: null, text: question });
+        else await askHow(chatId, user);
+      } else if (command === '/quiz') await askWord(chatId, user);
       else if (command === '/remind') await setReminder(chatId, user, 'ask');
       else if (text && !text.startsWith('/')) {
         await api.call('sendChatAction', { chat_id: chatId, action: 'typing' });
+        if (isAsking(chatId)) {
+          await answerHow(chatId, user, { audio: null, text: text.slice(0, 400) });
+          return;
+        }
         await converse(chatId, user, {
           audio: null,
           textInput: text.slice(0, 1000),

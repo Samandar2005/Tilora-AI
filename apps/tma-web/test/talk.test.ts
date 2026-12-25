@@ -3,9 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KeepPhrase, MistakeCard, Why } from '../src/components/Correction.tsx';
 import { Feedback } from '../src/components/Feedback.tsx';
+import { AskingStrip, GivenPhrases, SimplerLines } from '../src/components/TalkHelp.tsx';
 import { TalkStart } from '../src/components/TalkStart.tsx';
 import { loadLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
 import { ApiError, readLines, sendTalkTurn } from '../src/lib/apiClient.ts';
+import { errorText } from '../src/lib/errorText.ts';
 import { isRunning } from '../src/lib/talkAge.ts';
 import type { Say } from '../src/lib/useSay.ts';
 import type { ChatThreadSummary, ChatTurnItem, Partner, TalkEvent, UiLang } from '../src/types.ts';
@@ -233,5 +235,104 @@ describe('Before a talk', () => {
     const now = Date.parse('2026-12-25T18:00:00Z');
     expect(isRunning({ updatedAt: '2026-12-25T13:00:00Z' }, now)).toBe(true);
     expect(isRunning({ updatedAt: '2026-12-25T11:59:00Z' }, now)).toBe(false);
+  });
+});
+
+describe('Help in the middle of a talk', () => {
+  const nothing = () => undefined;
+  const line: ChatTurnItem = {
+    id: 't1',
+    heardText: '',
+    intendedEnglish: '',
+    betterVariant: '',
+    upgradeReasonUz: '',
+    aiReply: 'I had to put off my trip.',
+    turnStatus: 'continue_chat',
+    retryTarget: '',
+    intelligibilityPct: null,
+    cefr: '',
+  };
+  const under = (turn: ChatTurnItem, uiLang: UiLang = 'uz_latn', busy = false) =>
+    renderToStaticMarkup(
+      createElement(SimplerLines, {
+        token: 't',
+        t: TRANSLATIONS[uiLang],
+        say,
+        turn,
+        busy,
+        onAsk: nothing,
+        onKept: nothing,
+      }),
+    );
+
+  it('offers to say a line more simply, and keeps the meaning until it is asked for', () => {
+    for (const uiLang of LANGS) {
+      const t = TRANSLATIONS[uiLang];
+      expect(under(line, uiLang)).toContain(t.simplerAsk);
+      const html = under(
+        {
+          ...line,
+          simpler: {
+            text: 'I cannot travel now.',
+            meaning: 'Safarimni qoldirdim.',
+            words: [{ english: 'put off', meaning: 'kechiktirmoq' }],
+          },
+        },
+        uiLang,
+      );
+      expect(html).toContain('I cannot travel now.');
+      expect(html).toContain(`aria-label="${t.listenSlow}: I cannot travel now."`);
+      expect(html).toContain('kechiktirmoq');
+      expect(html).toContain(t.simplerMeaning);
+      expect(html).not.toContain('Safarimni');
+      expect(html).not.toContain(t.simplerAsk);
+    }
+    expect(under(line, 'uz_latn', true)).toContain('disabled');
+  });
+
+  it('shows what was understood, and lets each phrase be heard, kept and sent', () => {
+    const t = TRANSLATIONS.uz_latn;
+    const long = `I ${'really '.repeat(20)}cannot come.`;
+    const html = renderToStaticMarkup(
+      createElement(GivenPhrases, {
+        token: 't',
+        t,
+        say,
+        given: {
+          heard: 'Ertaga kela olmayman',
+          phrases: [
+            { label_localized: 'Oson', english: 'I can’t come tomorrow.', level: 'A2' },
+            { label_localized: 'Tabiiyroq', english: long, level: 'B1' },
+          ],
+          note: 'can’t = cannot',
+        },
+        busy: false,
+        onSend: nothing,
+        onKept: nothing,
+        onClose: nothing,
+      }),
+    );
+    for (const text of [t.howNow, 'Ertaga kela olmayman', 'can’t = cannot']) {
+      expect(html).toContain(text);
+    }
+    for (const label of [t.listen, t.keep, t.ideaSend]) {
+      expect(html).toContain(`aria-label="${label}: I can’t come tomorrow."`);
+    }
+    expect(html).not.toContain(`${t.keep}: ${long}`); // too long to be a phrase to learn
+  });
+
+  it('asks for the learner’s own language, aloud or in writing', () => {
+    const show = (uiLang: UiLang, typing: boolean) =>
+      renderToStaticMarkup(
+        createElement(AskingStrip, { t: TRANSLATIONS[uiLang], typing, onClose: nothing }),
+      );
+    expect(show('ru', false)).toContain('по-русски');
+    expect(show('uz_cyrl', true)).toContain('Ўзбекча ёзинг');
+    expect(show('en', false)).toContain('in Uzbek');
+    for (const uiLang of LANGS) {
+      const t = TRANSLATIONS[uiLang];
+      expect(errorText(new ApiError(503, 'WRITE_INSTEAD', 'x'), t)).toBe(t.errWriteInstead);
+      expect(errorText(new ApiError(422, 'NOT_UNDERSTOOD', 'x'), t)).toBe(t.errNotUnderstood);
+    }
   });
 });

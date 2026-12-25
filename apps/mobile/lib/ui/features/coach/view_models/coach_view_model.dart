@@ -33,6 +33,8 @@ class CoachViewModel extends SpeakingViewModel {
   CoachTopic _topic = CoachTopic.daily;
   String _threadId = '';
   String _repeatTarget = '';
+  bool _isAsking = false;
+  HowToSay? _given;
   bool _optInDataset = false;
 
   List<CoachTurn> get turns => _turns;
@@ -56,6 +58,12 @@ class CoachViewModel extends SpeakingViewModel {
 
   /// The phrase the learner was asked to say again, or empty.
   String get repeatTarget => _repeatTarget;
+
+  /// Whether the next thing said or written is a question in the learner's own language.
+  bool get isAsking => _isAsking;
+
+  /// How to say what the learner has asked about, until they have said it.
+  HowToSay? get given => _given;
 
   /// Whether the learner agreed that recordings are stored for training the accent model.
   bool get optInDataset => _optInDataset;
@@ -104,6 +112,7 @@ class CoachViewModel extends SpeakingViewModel {
   }
 
   void goOnWith(SavedTalk talk) {
+    _endHelp();
     _threadId = talk.id;
     _topic = talk.topic;
     if (talk.partnerId.isNotEmpty) _partnerId = talk.partnerId;
@@ -143,6 +152,68 @@ class CoachViewModel extends SpeakingViewModel {
     answerAloud(line.text, voice: partner?.voice ?? '');
   });
 
+  void _endHelp() {
+    _isAsking = false;
+    _given = null;
+  }
+
+  /// "How do I say…?": the next words are in the learner's own language.
+  Future<void> askHow() async {
+    if (!isReady) return;
+    _given = null;
+    _isAsking = true;
+    changed();
+    if (!isTyping) await toggleMicrophone();
+  }
+
+  /// Goes back to the talk without an answer, or with the answer read.
+  Future<void> endHelp() async {
+    final wasAsking = _isAsking;
+    _endHelp();
+    changed();
+    if (wasAsking) await leave();
+  }
+
+  Future<void> _findWords(VoiceRecording? recording, String text, bool Function() isCurrent) async {
+    showPending(null); // it is not said to the partner
+    try {
+      final given = await _api.askHowToSay(
+        recording: recording,
+        text: text,
+        threadId: _threadId,
+        uiLang: settings.uiLang,
+        accent: settings.accent,
+      );
+      if (!isCurrent()) return;
+      _given = given;
+      _isAsking = false;
+    } on ApiException catch (e) {
+      if (isCurrent()) {
+        final canWrite = e.error == ApiError.writeInstead;
+        _isAsking = canWrite;
+        if (canWrite) isTyping = true;
+      }
+      rethrow;
+    }
+  }
+
+  /// "I did not understand": the partner says the line of [turn] again, more simply and slowly.
+  Future<void> saySimpler(CoachTurn turn) => letThemBegin((isCurrent) async {
+    final line =
+        turn.simpler ??
+        await _api.saySimpler(
+          threadId: _threadId,
+          turnId: turn.id,
+          uiLang: settings.uiLang,
+          accent: settings.accent,
+        );
+    if (!isCurrent()) return;
+    _turns = List.unmodifiable([
+      for (final item in _turns) item.id == turn.id ? item.explained(line) : item,
+    ]);
+    answerAloud(line.text, voice: partner?.voice ?? '', slow: true);
+  });
+
   /// Goes on without repeating the phrase.
   void skipRepeat() {
     _repeatTarget = '';
@@ -150,6 +221,7 @@ class CoachViewModel extends SpeakingViewModel {
   }
 
   Future<void> startOver() async {
+    _endHelp();
     _turns = const [];
     _threadId = '';
     _repeatTarget = '';
@@ -174,6 +246,7 @@ class CoachViewModel extends SpeakingViewModel {
     required String text,
     required bool Function() isCurrent,
   }) async {
+    if (_isAsking) return _findWords(recording, text, isCurrent);
     final replied = Completer<String>();
     var heard = text;
     var turnId = '';
@@ -198,6 +271,7 @@ class CoachViewModel extends SpeakingViewModel {
             showPending(text);
           case PartnerReplied():
             turnId = event.turnId;
+            _given = null;
             _threadId = event.threadId;
             if (event.partnerId.isNotEmpty) _partnerId = event.partnerId;
             _repeatTarget = '';
@@ -248,14 +322,7 @@ class CoachViewModel extends SpeakingViewModel {
         : TurnReview.fromJson(analysis, learnerText: learnerText, typed: turn.typed);
     _turns = List.unmodifiable([
       ..._turns.take(index),
-      CoachTurn(
-        id: turn.id,
-        learnerText: learnerText,
-        typed: turn.typed,
-        partnerReply: turn.partnerReply,
-        ideas: turn.ideas,
-        review: review,
-      ),
+      turn.reviewed(review, learnerText: learnerText),
       ..._turns.skip(index + 1),
     ]);
     if (index == _turns.length - 1) _repeatTarget = review?.repeatTarget ?? '';

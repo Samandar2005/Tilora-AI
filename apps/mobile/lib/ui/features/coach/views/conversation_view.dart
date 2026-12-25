@@ -7,6 +7,7 @@ import '../../../core/abr.dart';
 import '../../../core/abr_icon.dart';
 import '../../../core/pieces.dart';
 import '../../../core/speaking_parts.dart';
+import '../../../core/speaking_view_model.dart';
 import '../../home/view_models/app_view_model.dart';
 import '../view_models/coach_view_model.dart';
 import 'feedback_parts.dart';
@@ -100,6 +101,7 @@ class ConversationView extends StatelessWidget {
                 viewModel: coach,
                 strings: s,
                 invitation: isEmpty && coach.partner != null ? Tr.partnerOrSelf : Tr.micIdle,
+                hint: coach.isAsking ? Tr.howHint : Tr.typeHint,
               ),
             ],
           );
@@ -321,16 +323,20 @@ class _Dialogue extends StatelessWidget {
   Widget build(BuildContext context) {
     final coach = viewModel.coach;
     final turns = coach.turns;
-    final ideas = coach.isReady && coach.repeatTarget.isEmpty ? turns.lastOrNull?.ideas : null;
+    final given = coach.given;
     // Built from the bottom up, so the partner's last line stays next to the microphone
     return ListView(
       reverse: true,
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
       children: [
-        if (coach.repeatTarget.isNotEmpty)
+        if (coach.isAsking)
+          _AskingStrip(coach: coach, s: s)
+        else if (given != null)
+          _GivenPhrases(given, viewModel: viewModel, s: s)
+        else if (coach.repeatTarget.isNotEmpty)
           _RepeatStrip(viewModel: viewModel, s: s)
-        else if (ideas != null && ideas.isNotEmpty)
-          _Ideas(ideas: ideas, coach: coach, s: s),
+        else if (coach.isReady && turns.isNotEmpty)
+          _Ideas(ideas: turns.last.ideas, coach: coach, s: s),
         if (coach.pendingText case final text?)
           LearnerBubble(child: Text(text, style: AbrText.english(18.5))),
         for (var i = turns.length - 1; i >= 0; i -= 1)
@@ -453,7 +459,215 @@ class _TurnViewState extends State<_TurnView> {
               voice: viewModel.coach.partner?.voice ?? '',
             ),
           ),
+        if (widget.isLast && turn.partnerReply.isNotEmpty)
+          _Simpler(turn: turn, viewModel: viewModel, s: s),
       ],
+    );
+  }
+}
+
+/// Under the partner's last line: the same in easier words, and what it means on request.
+class _Simpler extends StatefulWidget {
+  const _Simpler({required this.turn, required this.viewModel, required this.s});
+
+  final CoachTurn turn;
+  final AppViewModel viewModel;
+  final AppStrings s;
+
+  @override
+  State<_Simpler> createState() => _SimplerState();
+}
+
+class _SimplerState extends State<_Simpler> {
+  bool _showsMeaning = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final (:turn, :viewModel, :s) = (turn: widget.turn, viewModel: widget.viewModel, s: widget.s);
+    final coach = viewModel.coach;
+    final simpler = turn.simpler;
+    if (simpler == null) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton(
+          onPressed: coach.isReady ? () => coach.saySimpler(turn) : null,
+          child: Text(s(Tr.simplerAsk)),
+        ),
+      );
+    }
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        margin: const EdgeInsets.only(right: 12, top: 4, bottom: 8),
+        padding: const EdgeInsets.fromLTRB(14, 6, 4, 10),
+        decoration: BoxDecoration(
+          color: Abr.of(context).brandSoft,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(simpler.text, style: AbrText.english(18.5)),
+                  ),
+                ),
+                ListenButton(
+                  simpler.text,
+                  speaker: viewModel.speaker,
+                  strings: s,
+                  slow: true,
+                  voice: coach.partner?.voice ?? '',
+                ),
+              ],
+            ),
+            for (final (:english, :meaning) in simpler.words)
+              Row(
+                children: [
+                  Expanded(child: EnglishWithMeaning(english, meaning)),
+                  KeepWordButton(english, meaning: meaning, viewModel: viewModel, s: s),
+                ],
+              ),
+            if (_showsMeaning)
+              Padding(
+                padding: const EdgeInsets.only(top: 6, right: 10),
+                child: Text(simpler.meaning, style: const TextStyle(fontSize: 15, height: 1.45)),
+              )
+            else
+              TextButton(
+                onPressed: () => setState(() => _showsMeaning = true),
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                child: Text(s(Tr.simplerMeaning)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// While the learner asks how to say something in their own language.
+class _AskingStrip extends StatelessWidget {
+  const _AskingStrip({required this.coach, required this.s});
+
+  final CoachViewModel coach;
+  final AppStrings s;
+
+  @override
+  Widget build(BuildContext context) {
+    final abr = Abr.of(context);
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
+      decoration: BoxDecoration(color: abr.brandSoft, borderRadius: BorderRadius.circular(14)),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(s(Tr.howAsk), style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text(
+                  s(coach.isTyping ? Tr.howType : Tr.howSpeak),
+                  style: AbrText.small.copyWith(color: abr.muted),
+                ),
+              ],
+            ),
+          ),
+          if (coach.phase != SpeakingPhase.thinking)
+            IconButton(
+              onPressed: coach.endHelp,
+              tooltip: s(Tr.close),
+              color: abr.muted,
+              icon: const AbrIcon(AbrIcons.close),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// How to say it: heard first, and then said by the learner, or sent with one tap.
+class _GivenPhrases extends StatelessWidget {
+  const _GivenPhrases(this.given, {required this.viewModel, required this.s});
+
+  /// Longer ones are no phrases to learn by heart.
+  static const int _longestKept = 120;
+  static const int _longestMeaning = 200;
+
+  final HowToSay given;
+  final AppViewModel viewModel;
+  final AppStrings s;
+
+  @override
+  Widget build(BuildContext context) {
+    final abr = Abr.of(context);
+    final coach = viewModel.coach;
+    return Semantics(
+      liveRegion: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(s(Tr.howNow), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    Text(given.heard, style: AbrText.small.copyWith(color: abr.muted)),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: coach.endHelp,
+                tooltip: s(Tr.close),
+                color: abr.muted,
+                icon: const AbrIcon(AbrIcons.close),
+              ),
+            ],
+          ),
+          for (final phrase in given.phrases)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Material(
+                color: abr.brandSoft,
+                borderRadius: BorderRadius.circular(14),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: coach.isReady ? () => coach.sendText(phrase) : null,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
+                          child: Text(phrase, style: AbrText.english(16.5)),
+                        ),
+                      ),
+                    ),
+                    ListenButton(phrase, speaker: viewModel.speaker, strings: s),
+                    if (phrase.length <= _longestKept)
+                      KeepWordButton(
+                        phrase,
+                        meaning: given.heard.characters.take(_longestMeaning).toString(),
+                        viewModel: viewModel,
+                        s: s,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          if (given.note.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
+              child: Text(given.note, style: AbrText.small),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -472,9 +686,20 @@ class _Ideas extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 6, bottom: 6),
-          child: Text(s(Tr.ideasTitle), style: AbrText.small.copyWith(color: abr.muted)),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                ideas.isEmpty ? '' : s(Tr.ideasTitle),
+                style: AbrText.small.copyWith(color: abr.muted),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: coach.askHow,
+              icon: AbrIcon(AbrIcons.bulb, size: 18, color: abr.brandText),
+              label: Text(s(Tr.howAsk)),
+            ),
+          ],
         ),
         for (final idea in ideas.take(3))
           Padding(

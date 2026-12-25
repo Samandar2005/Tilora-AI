@@ -77,6 +77,14 @@ abstract class SpeakingViewModel extends ChangeNotifier {
   bool get isPlaying => _phase == SpeakingPhase.playing;
   bool get isRecording => _phase == SpeakingPhase.listening || _phase == SpeakingPhase.hearing;
 
+  /// Whether the learner writes instead of speaking.
+  bool get isTyping => _isTyping;
+  bool _isTyping = false;
+  set isTyping(bool value) {
+    _isTyping = value;
+    changed();
+  }
+
   /// Whether a new answer can be given now.
   bool get isReady => _phase == SpeakingPhase.idle || isPlaying;
 
@@ -143,24 +151,24 @@ abstract class SpeakingViewModel extends ChangeNotifier {
 
   /// Reads the other person's line aloud, unless the learner has left meanwhile.
   @protected
-  void answerAloud(String text, {String voice = ''}) {
+  void answerAloud(String text, {String voice = '', bool slow = false}) {
     if (_phase != SpeakingPhase.thinking || _left) {
       _show(SpeakingPhase.idle);
       return;
     }
-    unawaited(sayLine(text, voice: voice));
+    unawaited(sayLine(text, voice: voice, slow: slow));
   }
 
   /// Reads a line aloud, once more or for the first time.
-  Future<void> sayLine(String text, {String voice = ''}) async {
+  Future<void> sayLine(String text, {String voice = '', bool slow = false}) async {
     final run = _run += 1;
     _show(SpeakingPhase.playing);
-    await speaker.say(text, voice: voice);
+    await speaker.say(text, voice: voice, slow: slow);
     if (run == _run) _show(SpeakingPhase.idle);
   }
 
   @protected
-  void showPending(String text) {
+  void showPending(String? text) {
     _pendingText = text;
     notifyListeners();
   }

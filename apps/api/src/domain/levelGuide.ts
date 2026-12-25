@@ -15,8 +15,12 @@ export function levelGuide(level: string): string {
   return `CEFR ${cefr} (speak like this: ${GUIDE[cefr]})`;
 }
 
-/** The next level up, or the same one at the top. */
-export function levelAbove(level: string): CefrLevel {
+function levelBeside(level: string, steps: number): CefrLevel {
   const at = CEFR_BANDS.findIndex((band) => band.level === normalizeCefrLevel(level));
-  return CEFR_BANDS[Math.min(at + 1, CEFR_BANDS.length - 1)].level;
+  return CEFR_BANDS[Math.max(0, Math.min(at + steps, CEFR_BANDS.length - 1))].level;
 }
+
+/** The next level up, or the same one at the top. */
+export const levelAbove = (level: string): CefrLevel => levelBeside(level, 1);
+/** The level before, or the same one at the bottom. */
+export const levelBelow = (level: string): CefrLevel => levelBeside(level, -1);

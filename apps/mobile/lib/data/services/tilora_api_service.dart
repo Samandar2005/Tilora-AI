@@ -35,6 +35,12 @@ enum ApiError {
   /// The server lacks a piece of a clip that was sent while it was spoken.
   clipIncomplete,
   tooShort,
+
+  /// No service could understand the learner's own language aloud; writing still works.
+  writeInstead,
+
+  /// What the learner asked made no sense.
+  notUnderstood,
   needsPro,
   gone,
   wrongCode,
@@ -318,6 +324,57 @@ class TiloraApiService {
       body: {
         if (partnerId.isNotEmpty) 'partner': partnerId,
         'conversationContext': topic.code,
+        'uiLang': uiLang.code,
+        'targetAccent': accent.code,
+      },
+      timeout: _aiTimeout,
+    ),
+  );
+
+  /// How to say something in English, asked aloud or in writing in the learner's own language.
+  Future<HowToSay> askHowToSay({
+    VoiceRecording? recording,
+    String text = '',
+    required String threadId,
+    required UiLang uiLang,
+    required AccentTarget accent,
+  }) async {
+    final fields = {'threadId': threadId, 'uiLang': uiLang.code, 'targetAccent': accent.code};
+    const path = '/api/v1/coach/how-to-say';
+    if (recording == null) {
+      return HowToSay.fromJson(
+        await _json('POST', path, body: {...fields, 'text': text}, timeout: _aiTimeout),
+      );
+    }
+    return HowToSay.fromJson(
+      await _aboutClip(
+        recording,
+        (clip) => _send(
+          (uri) {
+            final request = http.MultipartRequest('POST', uri)..fields.addAll(fields);
+            _addClip(request, recording, clip);
+            return request;
+          },
+          path,
+          timeout: _aiTimeout,
+        ),
+      ),
+    );
+  }
+
+  /// A line of the partner in easier words.
+  Future<SimplerLine> saySimpler({
+    required String threadId,
+    required String turnId,
+    required UiLang uiLang,
+    required AccentTarget accent,
+  }) async => SimplerLine.fromJson(
+    await _json(
+      'POST',
+      '/api/v1/coach/simpler',
+      body: {
+        'threadId': threadId,
+        'turnId': turnId,
         'uiLang': uiLang.code,
         'targetAccent': accent.code,
       },
@@ -798,6 +855,8 @@ class TiloraApiService {
     (_, 'NO_ATTEMPTS_LEFT') => ApiError.noAttemptsLeft,
     (_, 'HOMEWORK_CLOSED') => ApiError.homeworkClosed,
     (_, 'ANSWER_TOO_SHORT' || 'TALK_TOO_SHORT') => ApiError.tooShort,
+    (_, 'WRITE_INSTEAD') => ApiError.writeInstead,
+    (_, 'NOT_UNDERSTOOD') => ApiError.notUnderstood,
     (401, _) => ApiError.sessionEnded,
     (403, _) => ApiError.needsPro,
     (404, _) => ApiError.gone,

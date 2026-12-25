@@ -14,6 +14,7 @@
     "dev:tts": "python -m uvicorn --app-dir apps/kokoro-tts app:app --host 127.0.0.1 --port 8001",
     "poc:verify": "npm --workspace @tilora/api run poc:verify",
     "poc:recorder": "npm --workspace @tilora/api run poc:recorder",
+    "poc:uzbek": "npm --workspace @tilora/api run poc:uzbek --",
     "stress:50": "npm --workspace @tilora/api run stress:50",
     "test": "npm --workspace @tilora/api run test && npm --workspace @tilora/tma-web run test",
     "training:export-sft": "tsx training/export_gemini_sft.ts",

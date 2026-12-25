@@ -188,6 +188,8 @@ export interface ChatTurnItem {
   nativeDemoPhrase?: string;
   aiReply: string;
   nextReplyIdeas?: NextReplyIdea[];
+  /** The partner's line in easier words, once the learner has asked for it. */
+  simpler?: SimplerLine;
   turnStatus: LiveTurnStatus;
   retryTarget: string;
   /** Use `clarityOf`: typed turns of older conversations carry a meaningless number here. */
@@ -200,6 +202,23 @@ export interface ChatTurnItem {
   pending?: boolean;
   /** Transient browser RAM blob URL for self-comparison playback; never persisted. */
   userAudioUrl?: string;
+}
+
+/** A line of the partner once more, for somebody who did not understand it. */
+export interface SimplerLine {
+  text: string;
+  /** What the first line means, in the learner's language. */
+  meaning: string;
+  /** What was hard in it. */
+  words: Array<{ english: string; meaning: string }>;
+}
+
+/** How to say something the learner asked about in their own language. */
+export interface HowToSay {
+  /** What was understood of the question. */
+  heard: string;
+  phrases: NextReplyIdea[];
+  note: string;
 }
 
 /** Somebody to talk to. A thing stands for them; the app shows no faces. */

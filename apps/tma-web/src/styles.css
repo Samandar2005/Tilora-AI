@@ -1570,10 +1570,95 @@ button.row:active {
   margin-bottom: 8px;
 }
 
-.ideas > p {
+.ideas-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+}
+
+.ideas-head p {
+  min-width: 0;
   padding-left: 4px;
   font-size: 13px;
+  line-height: 1.3;
   color: var(--muted);
+}
+
+.ideas-head .btn {
+  flex: none;
+  margin-right: -8px;
+}
+
+.ideas-head strong {
+  display: block;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.ideas-note {
+  padding: 8px 4px 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.simpler {
+  display: grid;
+  gap: 6px;
+  max-width: 94%;
+  margin-top: -6px;
+  padding: 10px 6px 12px 14px;
+  border-radius: var(--r);
+  background: var(--brand-soft);
+}
+
+.simpler-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.simpler-line .read {
+  flex: 1;
+  padding-top: 6px;
+  font-size: 19px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+
+.simpler-word {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.simpler-word > span {
+  flex: 1;
+}
+
+.simpler-word .read {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.simpler .btn,
+.simpler-ask {
+  justify-self: start;
+  align-self: flex-start;
+  margin-left: -10px;
+}
+
+.simpler-ask {
+  margin-top: -14px;
+}
+
+.simpler > p {
+  padding-right: 8px;
+  font-size: 15px;
+  line-height: 1.45;
 }
 
 .ideas-list {

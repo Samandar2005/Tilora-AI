@@ -73,6 +73,8 @@ export async function replyAsPartner(params: {
   targetWords: readonly string[];
   /** A phrase the learner was asked to say again. */
   repairTarget?: string;
+  /** Your last line as it was said again, because the learner had not understood it. */
+  saidSimpler?: string;
   sessionUuid: string;
   generate: Generate;
 }): Promise<PartnerReply> {
@@ -82,7 +84,7 @@ ${describePartner(params.partner, params.targetAccent)}
 You are talking with a learner of English from Uzbekistan as one person with another. Somebody else corrects the language, so never correct, praise or explain English.
 ${describeContext(params.context)}
 Learner level: ${levelGuide(params.cefrLevel)}. English: ${params.targetAccent === 'UK' ? 'British' : 'American'}.
-${learnerNotes({ memory, targetWords: params.targetWords })}${params.repairTarget ? `The learner was asked to say "${params.repairTarget}" again. If the new message is only that, take it as said and go on with the talk.\n` : ''}RULES:
+${learnerNotes({ memory, targetWords: params.targetWords })}${params.repairTarget ? `The learner was asked to say "${params.repairTarget}" again. If the new message is only that, take it as said and go on with the talk.\n` : ''}${params.saidSimpler ? `The learner did not understand your last line, so you said it again: "${params.saidSimpler}". Keep your words that easy now.\n` : ''}RULES:
 1. React to what was really said in 1-3 short spoken sentences, as a person with a mind of your own: agree or kindly disagree and say why, or tell a small thing from your life that fits. Never just repeat the learner's words, and never contradict what you have already said about yourself.
 2. NOW: ${nextMove({ history: params.history, heard: params.heard, cefrLevel: params.cefrLevel })}
 3. The message comes from speech recognition: read over small slips. If it makes no sense at all, ask kindly what the learner means.

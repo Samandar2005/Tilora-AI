@@ -28,6 +28,7 @@ import type { OwnSceneRecord, ScenarioRecord } from '../domain/scenes.js';
 import type { CourseBest, SoundCourseRecord } from '../domain/soundCourse.js';
 import type { Activity } from '../domain/weekReport.js';
 import type { ExamAnswer, ExamReport } from '../integrations/examGrader.js';
+import type { SimplerLine } from '../integrations/talkHelper.js';
 import type { TalkSummary } from '../integrations/talkPartner.js';
 import {
   EMPTY_DAILY_USAGE,
@@ -99,6 +100,10 @@ export interface ChatTurnRecord {
   nativeDemoPhrase?: string;
   aiReply: string;
   nextReplyIdeas?: Array<{ label_localized: string; english: string; level: string }>;
+  /** The partner's line in easier words, once the learner has asked for it. */
+  simpler?: SimplerLine;
+  /** What the learner was told to say after "how do I say this?". */
+  givenPhrases?: string[];
   turnStatus: 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
   retryTarget: string;
   /** `null` when the pronunciation was not rated: typed, or the AI only got the words. */

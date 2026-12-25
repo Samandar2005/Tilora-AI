@@ -23,6 +23,7 @@ import type {
   HomeworkItem,
   HomeworkTaskInput,
   HomeworkTry,
+  HowToSay,
   LearnerMemoryProfile,
   LearningGroup,
   MistakeNotebook,
@@ -31,6 +32,7 @@ import type {
   PhoneticRule,
   ScenarioItem,
   SentenceTry,
+  SimplerLine,
   SoundCourseContent,
   Speaker,
   TalkEvent,
@@ -694,6 +696,33 @@ export async function openTalk(params: {
 }): Promise<TalkOpening> {
   const { token, ...body } = params;
   return apiRequest('/api/v1/coach/open', { method: 'POST', body: JSON.stringify(body) }, token);
+}
+
+/** Asks in the learner's own language how to say something in English. */
+export async function askHowToSay(params: {
+  token: string;
+  clip?: SpokenClip;
+  text?: string;
+  threadId?: string;
+  targetAccent: AccentTarget;
+  uiLang: UiLang;
+}): Promise<HowToSay> {
+  const { token, clip, ...body } = params;
+  const path = '/api/v1/coach/how-to-say';
+  if (!clip) return apiRequest(path, { method: 'POST', body: JSON.stringify(body) }, token);
+  return (await sendWithClip(path, clip, body, token)).json();
+}
+
+/** The partner's line in easier words. */
+export async function saySimpler(params: {
+  token: string;
+  threadId: string;
+  turnId: string;
+  targetAccent: AccentTarget;
+  uiLang: UiLang;
+}): Promise<SimplerLine> {
+  const { token, ...body } = params;
+  return apiRequest('/api/v1/coach/simpler', { method: 'POST', body: JSON.stringify(body) }, token);
 }
 
 export async function explainCorrection(

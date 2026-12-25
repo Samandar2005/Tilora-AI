@@ -18,6 +18,8 @@ extension ApiErrorText on ApiError {
     ApiError.clipIncomplete => Tr.errorConnection,
     ApiError.noSpeech => Tr.errorNoSpeech,
     ApiError.tooShort => Tr.errorTooShort,
+    ApiError.writeInstead => Tr.errorWriteInstead,
+    ApiError.notUnderstood => Tr.errorNotUnderstood,
     ApiError.needsPro => Tr.onlyPro,
     ApiError.gone => Tr.errorGone,
     ApiError.wrongCode => Tr.errorWrongCode,

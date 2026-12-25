@@ -11,6 +11,13 @@ export interface BotCopy {
   newTalkBtn: string;
   partnerBtn: string;
   partnerAsk: string;
+  /** "I did not understand", and "how do I say…?" in the learner's own language. */
+  simplerBtn: string;
+  howBtn: string;
+  howAsk: string;
+  howNow: string;
+  howAgain: string;
+  howWrite: string;
   soundsHeader: string;
   limit: (testsLeft: number, voiceLeft: number, isPro: boolean) => string;
   waitlist: (count: number) => string;
@@ -46,7 +53,10 @@ export interface BotCopy {
   joined: (group: string) => string;
   inviteGone: string;
 
-  commands: Record<'talk' | 'partner' | 'quiz' | 'remind' | 'limit' | 'sounds' | 'help', string>;
+  commands: Record<
+    'talk' | 'partner' | 'how' | 'quiz' | 'remind' | 'limit' | 'sounds' | 'help',
+    string
+  >;
 }
 
 const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
@@ -63,6 +73,12 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     newTalkBtn: 'Yangi suhbat',
     partnerBtn: 'Suhbatdosh tanlash',
     partnerAsk: 'Kim bilan gaplashasiz? Har birining o‘z ovozi va fe’li bor.',
+    simplerBtn: 'Tushunmadim',
+    howBtn: 'Qanday aytaman?',
+    howAsk: 'Nima demoqchisiz? O‘zbekcha ayting yoki yozing, inglizchasini beraman.',
+    howNow: 'Endi buni o‘zingiz ayting: ovozli xabar yuboring.',
+    howAgain: 'Tushunmadim. Boshqacha qilib aytib ko‘ring.',
+    howWrite: 'Hozir o‘zbekcha ovozni tushuna olmadim. Yozib yuboring.',
     soundsHeader: 'O‘zbeklar uchun qiyin 12 tovush:',
     limit: (tests, voice, pro) =>
       pro
@@ -104,6 +120,7 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     commands: {
       talk: 'Yangi suhbat',
       partner: 'Suhbatdosh tanlash',
+      how: 'Qanday aytaman?',
       quiz: 'So‘z testi',
       remind: 'Kunlik eslatma',
       limit: 'Bugun qancha qoldi',
@@ -122,6 +139,12 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     newTalkBtn: 'Янги суҳбат',
     partnerBtn: 'Суҳбатдош танлаш',
     partnerAsk: 'Ким билан гаплашасиз? Ҳар бирининг ўз овози ва феъли бор.',
+    simplerBtn: 'Тушунмадим',
+    howBtn: 'Қандай айтаман?',
+    howAsk: 'Нима демоқчисиз? Ўзбекча айтинг ёки ёзинг, инглизчасини бераман.',
+    howNow: 'Энди буни ўзингиз айтинг: овозли хабар юборинг.',
+    howAgain: 'Тушунмадим. Бошқача қилиб айтиб кўринг.',
+    howWrite: 'Ҳозир ўзбекча овозни тушуна олмадим. Ёзиб юборинг.',
     soundsHeader: 'Ўзбеклар учун қийин 12 товуш:',
     limit: (tests, voice, pro) =>
       pro
@@ -162,6 +185,7 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     commands: {
       talk: 'Янги суҳбат',
       partner: 'Суҳбатдош танлаш',
+      how: 'Қандай айтаман?',
       quiz: 'Сўз тести',
       remind: 'Кунлик эслатма',
       limit: 'Бугун қанча қолди',
@@ -180,6 +204,12 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     newTalkBtn: 'Новый разговор',
     partnerBtn: 'Выбрать собеседника',
     partnerAsk: 'С кем поговорим? У каждого свой голос и характер.',
+    simplerBtn: 'Не понимаю',
+    howBtn: 'Как сказать?',
+    howAsk: 'Что вы хотите сказать? Скажите или напишите по-русски, я дам английский вариант.',
+    howNow: 'Теперь скажите это сами: пришлите голосовое.',
+    howAgain: 'Не понял. Попробуйте сказать иначе.',
+    howWrite: 'Сейчас не получилось разобрать голос. Напишите текстом.',
     soundsHeader: '12 трудных звуков:',
     limit: (tests, voice, pro) =>
       pro
@@ -220,6 +250,7 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     commands: {
       talk: 'Новый разговор',
       partner: 'Выбрать собеседника',
+      how: 'Как это сказать',
       quiz: 'Тест по словам',
       remind: 'Ежедневное напоминание',
       limit: 'Сколько осталось на сегодня',
@@ -238,6 +269,12 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     newTalkBtn: 'New talk',
     partnerBtn: 'Choose a partner',
     partnerAsk: 'Who would you like to talk to? Each has a voice and a character of their own.',
+    simplerBtn: 'I didn’t get it',
+    howBtn: 'How do I say…?',
+    howAsk: 'What would you like to say? Say or write it in Uzbek, and you get the English.',
+    howNow: 'Now say it yourself: send a voice message.',
+    howAgain: 'I did not get that. Try to say it differently.',
+    howWrite: 'I could not understand the voice right now. Please write it.',
     soundsHeader: '12 difficult sounds:',
     limit: (tests, voice, pro) =>
       pro
@@ -278,6 +315,7 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     commands: {
       talk: 'New talk',
       partner: 'Choose a partner',
+      how: 'How do I say…?',
       quiz: 'Word quiz',
       remind: 'Daily reminder',
       limit: 'What is left for today',

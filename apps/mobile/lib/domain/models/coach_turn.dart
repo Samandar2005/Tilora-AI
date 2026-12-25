@@ -112,6 +112,46 @@ class TurnReview {
   }
 }
 
+/// A line of the partner once more in easier words, for somebody who did not understand it.
+class SimplerLine {
+  const SimplerLine({required this.text, required this.meaning, required this.words});
+
+  factory SimplerLine.fromJson(Map<String, Object?> json) => SimplerLine(
+    text: json.text('text'),
+    meaning: json.text('meaning'),
+    words: [
+      for (final word in json.objects('words'))
+        (english: word.text('english'), meaning: word.text('meaning')),
+    ],
+  );
+
+  final String text;
+
+  /// What the first line means, in the learner's language.
+  final String meaning;
+
+  /// What was hard in it.
+  final List<({String english, String meaning})> words;
+}
+
+/// How to say something the learner asked about in their own language.
+class HowToSay {
+  const HowToSay({required this.heard, required this.phrases, required this.note});
+
+  factory HowToSay.fromJson(Map<String, Object?> json) => HowToSay(
+    heard: json.text('heard'),
+    phrases: [for (final phrase in json.objects('phrases')) phrase.text('english')],
+    note: json.text('note'),
+  );
+
+  /// What was understood of the question.
+  final String heard;
+  final List<String> phrases;
+
+  /// What English does differently, or empty.
+  final String note;
+}
+
 /// One exchange: what the learner said, what the partner answered, what the coach thinks of it.
 class CoachTurn {
   const CoachTurn({
@@ -122,6 +162,7 @@ class CoachTurn {
     this.ideas = const [],
     this.review,
     this.isReviewing = false,
+    this.simpler,
   });
 
   /// A turn of a conversation that was saved, perhaps by the web app.
@@ -136,6 +177,7 @@ class CoachTurn {
       typed: typed,
       partnerReply: json.text('aiReply'),
       ideas: [for (final idea in json.objects('nextReplyIdeas')) idea.text('english')],
+      simpler: json['simpler'] == null ? null : SimplerLine.fromJson(json.object('simpler')),
       // Said in a live talk, where single sentences are not looked at
       review: json.flag('live')
           ? null
@@ -168,13 +210,28 @@ class CoachTurn {
   /// The partner has answered; the corrections are still on their way.
   final bool isReviewing;
 
-  CoachTurn reviewed(TurnReview? review) => CoachTurn(
+  /// The partner's line in easier words, once the learner has asked for it.
+  final SimplerLine? simpler;
+
+  CoachTurn reviewed(TurnReview? review, {String? learnerText}) => CoachTurn(
+    id: id,
+    learnerText: learnerText ?? this.learnerText,
+    typed: typed,
+    partnerReply: partnerReply,
+    ideas: ideas,
+    review: review,
+    simpler: simpler,
+  );
+
+  CoachTurn explained(SimplerLine simpler) => CoachTurn(
     id: id,
     learnerText: learnerText,
     typed: typed,
     partnerReply: partnerReply,
     ideas: ideas,
     review: review,
+    isReviewing: isReviewing,
+    simpler: simpler,
   );
 }
 

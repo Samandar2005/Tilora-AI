@@ -20,16 +20,22 @@ export function VoiceDock(props: {
   /** Resolves to false when the message was not delivered, and the text goes back to the field. */
   onSendText: (text: string) => Promise<boolean>;
   footnote?: string;
+  /** Whether the text field is open, where somebody else has to know or decide it. */
+  typing?: { is: boolean; set: (typing: boolean) => void };
+  /** What to write, when it is not an answer in English. */
+  placeholder?: string;
   children?: ReactNode;
 }) {
   const { t } = props;
-  const [typing, setTyping] = useState(false);
+  const own = useState(false);
+  const [typing, setTyping] = props.typing ? [props.typing.is, props.typing.set] : own;
+  const placeholder = props.placeholder ?? t.typePlaceholder;
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (typing) inputRef.current?.focus();
-  }, [typing]);
+  }, [typing, placeholder]);
 
   const send = async () => {
     const text = draft.trim();
@@ -63,12 +69,12 @@ export function VoiceDock(props: {
               ref={inputRef}
               type="text"
               className="text-input"
-              lang="en"
+              lang={props.placeholder ? undefined : 'en'}
               autoComplete="off"
               enterKeyHint="send"
               value={draft}
-              placeholder={t.typePlaceholder}
-              aria-label={t.typePlaceholder}
+              placeholder={placeholder}
+              aria-label={placeholder}
               onChange={(e) => setDraft(e.target.value)}
             />
             <button

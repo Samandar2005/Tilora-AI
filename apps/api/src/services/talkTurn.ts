@@ -1,6 +1,7 @@
 import { env } from '../config/env.js';
 import type { UserProgressSnapshot } from '../domain/cefrProgress.js';
 import { isOwnLanguageSample } from '../domain/learnerText.js';
+import { levelBelow } from '../domain/levelGuide.js';
 import { realMistakes } from '../domain/mistakes.js';
 import { partnerOf, withoutIntroduction } from '../domain/partners.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
@@ -18,6 +19,10 @@ import { noteMistakes } from './mistakeNotebook.js';
 import type { DailyQuotaState } from './quotaGuard.js';
 import { choosePartner, memoryForTalk } from './talkOpening.js';
 import { completeTurn, openTurn, splitContext } from './talkThread.js';
+
+/** This many lines not understood, out of the last few, and the partner speaks more simply. */
+const LOST_AFTER = 2;
+const LATELY = 5;
 
 /** One message of the learner, spoken or typed, as the clients send it. */
 export interface TurnRequest {
@@ -212,6 +217,7 @@ export function createTalk(kit: RouteKit) {
         last?.nativeDemoPhrase,
         ...(last?.alternativeVariants ?? []).map((v) => v.english),
         ...(last?.nextReplyIdeas ?? []).map((idea) => idea.english),
+        ...(last?.givenPhrases ?? []),
       ]);
     // Only what the learner really said is a mistake, and only in their own sentences
     analysis.mistakes = isOwnLanguage ? realMistakes(analysis.mistakes, said, 2) : [];
@@ -290,13 +296,17 @@ export function createTalk(kit: RouteKit) {
         });
         if (!words) throw new NoSpeechError();
         tell({ type: 'heard', text: words });
+        const turns = p.thread?.turnsJson ?? [];
+        // Somebody who keeps asking what was meant is spoken to more simply
+        const isLost = turns.slice(-LATELY).filter((turn) => turn.simpler).length >= LOST_AFTER;
         const answered = await replyAsPartner({
           partner: p.partner,
           heard: words,
           context: p.context || 'daily_life',
           history: p.history,
           earlier: p.earlier,
-          cefrLevel: p.user.cefrLevel,
+          cefrLevel: isLost ? levelBelow(p.user.cefrLevel) : p.user.cefrLevel,
+          saidSimpler: turns.at(-1)?.simpler?.text,
           targetAccent: p.turn.targetAccent,
           uiLang: p.turn.uiLang,
           memory: p.memoryForPrompt,

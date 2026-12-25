@@ -112,6 +112,100 @@ void main() {
     });
   });
 
+  group('Help', () {
+    const route = 'POST /api/v1/coach/how-to-say';
+    setUp(() async {
+      await start();
+      await coach.sendText('Hello');
+      await settle();
+      await finishVoices();
+    });
+
+    test('puts a question asked aloud into English, and is no part of the talk', () async {
+      final asking = coach.askHow();
+      await settle();
+      expect(coach.isAsking, isTrue);
+      expect(app.recorder.isRecording, isTrue);
+      app.recorder.hear(pcm(1000));
+      app.recorder.hear(silence(1600));
+      await asking;
+      await settle();
+      final sent = app.server.to(route).single;
+      expect(sent.fields, {'threadId': 'thread-1', 'uiLang': 'uz_latn', 'targetAccent': 'US'});
+      expect(sent.file.name, 'audio');
+      expect(app.server.voiceBuffers.last, everyElement(0));
+      expect(coach.isAsking, isFalse);
+      expect(coach.given!.phrases.first, 'I can’t come tomorrow.');
+      expect(coach.phase, SpeakingPhase.idle);
+      expect(app.server.coachTurns, hasLength(1));
+
+      await coach.sendText(coach.given!.phrases.first);
+      await settle();
+      expect(coach.given, isNull, reason: 'it has been said');
+      expect(app.server.coachTurns, hasLength(2));
+    });
+
+    test('takes a written question, and never shows it as said to the partner', () async {
+      coach.isTyping = true;
+      await coach.askHow();
+      expect(app.recorder.isRecording, isFalse);
+      final pending = <String?>[];
+      void note() => pending.add(coach.pendingText);
+      coach.addListener(note);
+      expect(await coach.sendText('ertaga kela olmayman'), isTrue);
+      coach.removeListener(note);
+      expect(pending.skip(1), everyElement(isNull));
+      expect(app.server.to(route).single.json['text'], 'ertaga kela olmayman');
+      expect(coach.given!.heard, startsWith('Men ertaga'));
+      await coach.endHelp();
+      expect(coach.given, isNull);
+    });
+
+    test('asks to write when nobody can hear the language, and to try again', () async {
+      app.server.answers[route] = (_) => jsonAnswer({'error': 'WRITE_INSTEAD'}, 503);
+      unawaited(coach.askHow());
+      await settle();
+      app.recorder.hear(pcm(1000));
+      app.recorder.hear(silence(1600));
+      await settle();
+      expect(coach.problem, Tr.errorWriteInstead);
+      expect((coach.isAsking, coach.isTyping), (true, true));
+
+      app.server.answers[route] = (_) => jsonAnswer({'error': 'NOT_UNDERSTOOD'}, 422);
+      expect(await coach.sendText('asdf'), isFalse);
+      expect(coach.problem, Tr.errorNotUnderstood);
+      expect(coach.isAsking, isFalse);
+    });
+
+    test('can be left, and then the microphone is off', () async {
+      unawaited(coach.askHow());
+      await settle();
+      await coach.endHelp();
+      await settle();
+      expect(app.recorder.isRecording, isFalse);
+      expect(coach.isAsking, isFalse);
+      expect(coach.phase, SpeakingPhase.idle);
+      expect(app.server.to(route), isEmpty);
+    });
+
+    test('says a line again more simply and slowly, and asks for it once', () async {
+      unawaited(coach.saySimpler(coach.turns.single));
+      await settle();
+      final sent = app.server.to('POST /api/v1/coach/simpler').single.json;
+      expect((sent['threadId'], sent['turnId']), ('thread-1', 'turn-1'));
+      final simpler = coach.turns.single.simpler!;
+      expect(simpler.text, 'Do you like it? Tell me why.');
+      expect(simpler.words.single.meaning, 'nega, nima uchun');
+      expect(app.server.to('POST /api/v1/tts/speak').last.json['speed'], 0.75);
+      expect(coach.phase, SpeakingPhase.playing);
+      expect(coach.turns.single.review, isNotNull);
+      await finishVoices();
+      unawaited(coach.saySimpler(coach.turns.single));
+      await settle();
+      expect(app.server.to('POST /api/v1/coach/simpler'), hasLength(1));
+    });
+  });
+
   group('Recording', () {
     setUp(start);
 

@@ -107,6 +107,7 @@ class SpeakingDock extends StatefulWidget {
     required this.viewModel,
     required this.strings,
     this.invitation = Tr.micIdle,
+    this.hint = Tr.typeHint,
   });
 
   final SpeakingViewModel viewModel;
@@ -115,13 +116,15 @@ class SpeakingDock extends StatefulWidget {
   /// What is said under the microphone while nothing happens.
   final Tr invitation;
 
+  /// What to write.
+  final Tr hint;
+
   @override
   State<SpeakingDock> createState() => _SpeakingDockState();
 }
 
 class _SpeakingDockState extends State<SpeakingDock> {
   final TextEditingController _text = TextEditingController();
-  bool _isTyping = false;
 
   @override
   void dispose() {
@@ -149,7 +152,7 @@ class _SpeakingDockState extends State<SpeakingDock> {
         children: [
           if (widget.viewModel.problem case final problem?)
             Padding(padding: const EdgeInsets.only(bottom: 10), child: ProblemNote(s(problem))),
-          if (_isTyping) _composer(s) else _voice(s),
+          if (widget.viewModel.isTyping) _composer(s) else _voice(s),
         ],
       ),
     );
@@ -160,7 +163,7 @@ class _SpeakingDockState extends State<SpeakingDock> {
     return Row(
       children: [
         IconButton(
-          onPressed: () => setState(() => _isTyping = false),
+          onPressed: () => vm.isTyping = false,
           tooltip: s(Tr.speakInstead),
           icon: const AbrIcon(AbrIcons.mic, size: 24),
         ),
@@ -174,7 +177,7 @@ class _SpeakingDockState extends State<SpeakingDock> {
             style: AbrText.english(18),
             textInputAction: TextInputAction.send,
             onSubmitted: (_) => _sendText(),
-            decoration: InputDecoration(counterText: '', hintText: s(Tr.typeHint)),
+            decoration: InputDecoration(counterText: '', hintText: s(widget.hint)),
           ),
         ),
         IconButton(
@@ -200,7 +203,7 @@ class _SpeakingDockState extends State<SpeakingDock> {
         Row(
           children: [
             IconButton(
-              onPressed: vm.isReady ? () => setState(() => _isTyping = true) : null,
+              onPressed: vm.isReady ? () => vm.isTyping = true : null,
               tooltip: s(Tr.typeInstead),
               color: abr.muted,
               icon: const AbrIcon(AbrIcons.keyboard, size: 22),

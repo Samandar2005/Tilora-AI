@@ -25,6 +25,8 @@ export function errorText(err: unknown, t: TranslationPack): string {
     TOO_MANY_GROUPS: t.errGroupLimit,
     TOO_MUCH_HOMEWORK: t.errGroupLimit,
     NO_ATTEMPTS_LEFT: t.errNoAttempts,
+    WRITE_INSTEAD: t.errWriteInstead,
+    NOT_UNDERSTOOD: t.errNotUnderstood,
     HOMEWORK_CLOSED: t.errHomeworkClosed,
   };
   if (known[err.code]) return known[err.code];
