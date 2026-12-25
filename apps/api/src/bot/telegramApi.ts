@@ -2,6 +2,8 @@
 export interface TelegramApi {
   /** Returns the HTTP status: 403 means that the learner has blocked the bot. */
   call(method: string, payload: Record<string, unknown>): Promise<number>;
+  /** Asks for something and returns it, or `null` when Telegram refuses. */
+  ask<T>(method: string, payload?: Record<string, unknown>): Promise<T | null>;
   sendVoice(chatId: number, ogg: Buffer, options: Record<string, unknown>): Promise<number>;
   /** A file somebody sent. It is held in memory only. */
   download(fileId: string): Promise<Buffer>;
@@ -19,6 +21,7 @@ export function createTelegramApi(
     // No bot is configured: nothing to say, and nowhere to say it
     return {
       call: async () => 0,
+      ask: async () => null,
       sendVoice: async () => 0,
       download: () => Promise.reject(new Error('TELEGRAM_BOT_TOKEN kiritilmagan')),
     };
@@ -40,6 +43,15 @@ export function createTelegramApi(
 
   return {
     call: async (method, payload) => report(method, await post(method, JSON.stringify(payload))),
+
+    ask: async <T>(method: string, payload: Record<string, unknown> = {}) => {
+      const res = await post(method, JSON.stringify(payload));
+      if (!res.ok) {
+        await report(method, res);
+        return null;
+      }
+      return ((await res.json()) as { result: T }).result;
+    },
 
     sendVoice: async (chatId, ogg, options) => {
       const form = new FormData();

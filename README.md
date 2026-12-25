@@ -84,8 +84,8 @@
    ```
    Shundan keyin server `master` ni har daqiqada tekshiradi. Qaysi commit ishlayotgani: `https://<DOMEN>/version.txt`. Jurnal: `journalctl -u tilora-update`. Baza nusxalari: `/opt/tilora/backups`.
    Parolni email orqali tiklash uchun `SMTP_URL` va `MAIL_FROM` ni ham kiriting (istalgan SMTP xizmati). Ularsiz tiklash o'chiq turadi.
-7. Telegram botni ulash. Webhook sirini server o'zi yaratgan, uni serverning o'zida ishlating:
+7. Telegram botni ulash. `@BotFather` da tokenni nusxalang (Ctrl+C) va shu buyruqni ishga tushiring:
    ```bash
-   sudo bash -c 'source /opt/tilora/.env && curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
-     -d "url=https://$SITE_DOMAIN/api/v1/bot/webhook" -d "secret_token=$TELEGRAM_WEBHOOK_SECRET"'
+   npm run server:paste
    ```
+   Token tekshiriladi va serverga yuboriladi, ekranga chiqmaydi. Webhook, buyruqlar menyusi, tavsif va ilova tugmasini server o'zi sozlaydi. Lokal nusxa o'sha token bilan yoqilsa ham, botni serverdan tortib olmaydi (kerak bo'lsa: `TELEGRAM_BOT_POLLING=true`).

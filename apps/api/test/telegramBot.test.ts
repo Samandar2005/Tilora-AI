@@ -24,6 +24,7 @@ function fakeTelegram(status: (method: string) => number = () => 200) {
       sent.push({ method, payload });
       return status(method);
     },
+    ask: async () => null,
     sendVoice: async (chat_id, ogg, options) => {
       sent.push({ method: 'sendVoice', payload: { chat_id, ogg: ogg.toString(), ...options } });
       return status('sendVoice');

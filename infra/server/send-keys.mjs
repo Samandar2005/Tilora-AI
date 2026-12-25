@@ -24,23 +24,17 @@ export function keysFor(env) {
 }
 
 /** Where the server is: TILORA_SERVER=tilora@tilora.swedencentral.cloudapp.azure.com */
-const serverIn = (env) => /^\s*TILORA_SERVER\s*=\s*(\S+)/m.exec(env)?.[1];
+export function serverAddress() {
+  const server = /^\s*TILORA_SERVER\s*=\s*(\S+)/m.exec(readFileSync(ENV_FILE, 'utf8'))?.[1];
+  if (server) return server;
+  console.error(
+    '.env da TILORA_SERVER yo‘q (masalan tilora@tilora.swedencentral.cloudapp.azure.com).',
+  );
+  return process.exit(1);
+}
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const env = readFileSync(ENV_FILE, 'utf8');
-  const server = process.argv[2] ?? serverIn(env);
-  const keys = keysFor(env);
-  if (!server) {
-    console.error(
-      '.env da TILORA_SERVER yo‘q (masalan tilora@tilora.swedencentral.cloudapp.azure.com).',
-    );
-    process.exit(1);
-  }
-  if (keys.size === 0) {
-    console.error('.env da serverga yuboriladigan kalit topilmadi.');
-    process.exit(1);
-  }
-  console.log(`Serverga yuborilmoqda (qiymatlar ko‘rsatilmaydi): ${[...keys.keys()].join(', ')}`);
+/** Hands NAME=value lines to the server, which starts the API again with them. */
+export function sendToServer(server, lines) {
   const ssh = spawn(
     'ssh',
     [
@@ -50,17 +44,30 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       server,
       'sudo bash /opt/tilora/app/infra/server/take-keys.sh',
     ], // prettier-ignore
-    { stdio: ['pipe', 'inherit', 'inherit'] },
+    { stdio: ['pipe', 'ignore', 'inherit'] },
   );
-  ssh.stdin.end(`${[...keys.values()].join('\n')}\n`);
-  ssh.on('close', (code) => {
-    if (code === 0) console.log('Tayyor.');
-    else if (code !== 255) console.log(`Yuborilmadi (${code}).`);
-    else {
-      console.log(
-        'Serverga ulanib bo‘lmadi. Internet manzilingiz o‘zgargan bo‘lsa, Azure portalida ruxsat bering: tilora serveri -> Networking -> ssh-owner.',
-      );
-    }
-    process.exit(code ?? 1);
+  ssh.stdin.end(`${[...lines].join('\n')}\n`);
+  return new Promise((resolve) => {
+    ssh.on('close', (code) => {
+      if (code === 255) {
+        console.log(
+          'Serverga ulanib bo‘lmadi. Internet manzilingiz o‘zgargan bo‘lsa, Azure portalida ruxsat bering: tilora serveri -> Networking -> ssh-owner.',
+        );
+      } else if (code !== 0) console.log(`Yuborilmadi (${code}).`);
+      resolve(code === 0);
+    });
   });
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const server = process.argv[2] ?? serverAddress();
+  const keys = keysFor(readFileSync(ENV_FILE, 'utf8'));
+  if (keys.size === 0) {
+    console.error('.env da serverga yuboriladigan kalit topilmadi.');
+    process.exit(1);
+  }
+  console.log(`Serverga yuborilmoqda (qiymatlar ko‘rsatilmaydi): ${[...keys.keys()].join(', ')}`);
+  const isSent = await sendToServer(server, keys.values());
+  if (isSent) console.log('Tayyor, sayt yangi kalitlar bilan ishlayapti.');
+  process.exit(isSent ? 0 : 1);
 }
