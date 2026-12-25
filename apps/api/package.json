@@ -15,6 +15,7 @@
     "poc:verify": "tsx src/poc/runPoc.ts",
     "poc:recorder": "tsx src/poc/webRecorder.ts",
     "poc:uzbek": "tsx src/poc/uzbekHearing.ts",
+    "poc:keys": "tsx src/poc/geminiKeys.ts",
     "stress:50": "tsx src/poc/stressTest50.ts",
     "bot:poll": "tsx src/bot/runPolling.ts"
   },

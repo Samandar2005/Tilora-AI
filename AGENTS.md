@@ -112,6 +112,8 @@ npm test
 npm run stress:50
 # `.env` da kalitlar bo'lsa: qaysi xizmat o'zbekcha nutqni yaxshi eshitadi (o'z yozuvlaringiz bilan: -- C:/papka)
 npm run poc:uzbek
+# Qaysi Gemini kaliti ishlaydi va nimaga (`-- --paste`: nusxalangan kalitlarni tekshirib, .env ga joylaydi)
+npm run poc:keys
 # PrismaTiloraStore testlari faqat migratsiya qilingan bo'sh Postgres bilan ishlaydi (CI'da avtomatik):
 # TEST_DATABASE_URL=postgresql://... npm --workspace @tilora/api test
 python -m py_compile apps/kokoro-tts/app.py training/fetch_public_datasets.py training/train_whisper_lora.py training/train_phoneme_gop.py training/spoken_labels.py training/test_training_pipeline.py
