@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../../data/app_settings.dart';
 import '../../data/services/tilora_api_service.dart';
 import '../../data/services/voice_recorder.dart';
+import '../../domain/use_cases/clip_upload.dart';
 import '../../domain/use_cases/speech_capture.dart';
 import '../../l10n/app_strings.dart';
 import 'error_text.dart';
@@ -46,6 +47,10 @@ abstract class SpeakingViewModel extends ChangeNotifier {
 
   /// Whether a pause ends the recording. If not, the learner taps when they are done.
   bool get endsAtPause => true;
+
+  /// Sends a recording while it is being spoken, where the server takes it like that.
+  @protected
+  ClipUpload? newUpload() => null;
 
   SpeakingPhase _phase = SpeakingPhase.idle;
   String? _pendingText;
@@ -189,7 +194,10 @@ abstract class SpeakingViewModel extends ChangeNotifier {
       final chunks = await _recorder.start();
       if (run != _run) return await _recorder.stop();
 
-      final capture = _capture = SpeechCapture();
+      final capture = _capture = SpeechCapture(
+        endSilence: SpeechCapture.pauseFor(settings.level),
+        upload: newUpload(),
+      );
       _recordingLimit = Timer(longest, () => unawaited(_finishRecording()));
       _microphone = chunks.listen(
         (chunk) => _onAudio(capture, chunk),

@@ -10,7 +10,13 @@ import { noteMistakes } from '../services/mistakeNotebook.js';
 import { describeScene, findScene } from '../services/sceneBook.js';
 import { createTalk, threadInfo, type TurnRequest } from '../services/talkTurn.js';
 import type { UserRecord } from '../store/tiloraStore.js';
-import { HistorySchema, httpError, parseHistoryField, type RouteKit } from './routeKit.js';
+import {
+  HistorySchema,
+  httpError,
+  parseHistoryField,
+  sentClip,
+  type RouteKit,
+} from './routeKit.js';
 
 const ACCENTS = ['US', 'UK'] as const;
 const LANGS = ['uz_latn', 'uz_cyrl', 'ru', 'en'] as const;
@@ -32,7 +38,11 @@ const JsonTurn = z.object({
   skipTts: z.boolean().optional().default(false),
 });
 
-async function readTurnRequest(req: FastifyRequest, user: UserRecord): Promise<TurnRequest> {
+async function readTurnRequest(
+  kit: RouteKit,
+  req: FastifyRequest,
+  user: UserRecord,
+): Promise<TurnRequest> {
   let turn: TurnRequest;
   if (req.isMultipart()) {
     let audio: Buffer | null = null;
@@ -50,7 +60,7 @@ async function readTurnRequest(req: FastifyRequest, user: UserRecord): Promise<T
     const pick = <T extends string>(list: readonly T[], value: string | undefined, or: T): T =>
       list.find((item) => item === value) ?? or;
     turn = {
-      audio,
+      audio: audio ?? sentClip(kit, user.id, fields),
       mimeType,
       textInput: (fields.textInput ?? '').slice(0, 1000).trim(),
       expectedText: fields.expectedText ?? '',
@@ -93,7 +103,7 @@ export function registerTalkRoutes(app: FastifyInstance, kit: RouteKit): void {
   const talk = createTalk(kit);
   const prepareTurn = async (req: FastifyRequest) => {
     const user = await kit.requireUser(req);
-    return talk.prepare(user, await readTurnRequest(req, user));
+    return talk.prepare(user, await readTurnRequest(kit, req, user));
   };
 
   // The whole turn in one answer: partner, corrections and both voices (mobile app)

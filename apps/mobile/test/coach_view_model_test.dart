@@ -26,7 +26,7 @@ void main() {
   Future<void> speak() async {
     await coach.toggleMicrophone();
     app.recorder.hear(pcm(1000));
-    app.recorder.hear(silence(1000));
+    app.recorder.hear(silence(1600));
     await settle();
   }
 
@@ -51,7 +51,7 @@ void main() {
       expect(coach.micLevel.value, greaterThan(0.5));
       expect(app.server.coachTurns, isEmpty);
 
-      app.recorder.hear(silence(900));
+      app.recorder.hear(silence(1500));
       await settle();
       expect(app.recorder.isRecording, isFalse);
 
@@ -61,7 +61,7 @@ void main() {
       expect(sent.file.headers, contains('audio/wav'));
       expect(sent.file.bytes.sublist(44, 44 + speech.length), pcm(2300));
       expect(sent.fields, {
-        'activeSpeechSec': '4', // 2.3 s of speech and 0.9 s of silence, rounded up
+        'activeSpeechSec': '3', // 2.3 s of speech and 0.9 s of silence, rounded up
         'conversationContext': 'daily_life',
         'targetAccent': 'US',
         'uiLang': 'uz_latn',

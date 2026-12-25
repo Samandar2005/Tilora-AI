@@ -142,6 +142,7 @@ class AppViewModel extends ChangeNotifier {
 
   void _onSessionChanged() {
     final user = session.user;
+    settings.level = user?.level.name ?? '';
     if (isSignedIn && !_wasSignedIn && user != null) {
       if (settings.unsaved) {
         unawaited(_saveSettings());

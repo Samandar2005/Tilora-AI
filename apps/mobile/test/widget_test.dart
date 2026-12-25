@@ -103,7 +103,7 @@ void main() {
     await tap(tester, button(Tr.micStart));
     app.recorder
       ..hear(pcm(1500))
-      ..hear(silence(1000));
+      ..hear(silence(1600));
     await pumps(tester);
   }
 
@@ -123,7 +123,7 @@ void main() {
       app.recorder.hear(pcm(1500));
       await pumps(tester);
       expect(text(Tr.micHearing), findsOneWidget);
-      app.recorder.hear(silence(1000));
+      app.recorder.hear(silence(1600));
       await pumps(tester);
 
       expect(app.server.coachTurns.single.file.bytes, hasLength(greaterThan(44 + 1500 * 32)));

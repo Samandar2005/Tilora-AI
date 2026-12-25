@@ -28,6 +28,9 @@ class AppSettings extends ChangeNotifier {
   UiLang get uiLang => _uiLang;
   AccentTarget get accent => _accent;
 
+  /// The learner's level, "B1", or empty when nobody is signed in. Not kept on the phone.
+  String level = '';
+
   /// Light, dark, or whatever the phone is set to.
   ThemeMode get themeMode => _themeMode;
 

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import '../../../../data/services/tilora_api_service.dart';
 import '../../../../domain/json_reader.dart';
 import '../../../../domain/models/coach_turn.dart';
+import '../../../../domain/use_cases/clip_upload.dart';
 import '../../../../domain/use_cases/speech_capture.dart';
 import '../../../core/speaking_view_model.dart';
 
@@ -82,6 +83,9 @@ class CoachViewModel extends SpeakingViewModel {
     _topic = CoachTopic.daily;
     return startOver();
   }
+
+  @override
+  ClipUpload newUpload() => ClipUpload(_api.sendClipPiece);
 
   @override
   Future<void> deliver({

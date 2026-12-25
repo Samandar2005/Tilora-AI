@@ -254,7 +254,10 @@ export function createBot(options: {
 
   const speak = async (chatId: number, user: UserRecord, text: string) => {
     try {
-      const { audioBuffer } = await kit.synthesize({ text, targetAccent: user.targetAccent });
+      const { audioBuffer } = await kit.speakTo(user.id, {
+        text,
+        targetAccent: user.targetAccent,
+      });
       const status = await api.sendVoice(chatId, await toVoice(audioBuffer), {
         caption: text.slice(0, 1000),
       });

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import '../../../../data/services/tilora_api_service.dart';
 import '../../../../domain/models/scene.dart';
+import '../../../../domain/use_cases/clip_upload.dart';
 import '../../../../domain/use_cases/speech_capture.dart';
 import '../../../core/speaking_view_model.dart';
 
@@ -70,6 +71,9 @@ class SceneViewModel extends SpeakingViewModel {
     _goalsDone = const [];
     _lines = [if (scene.opening.isNotEmpty) ChatLine(fromLearner: false, text: scene.opening)];
   }
+
+  @override
+  ClipUpload newUpload() => ClipUpload(_api.sendClipPiece);
 
   @override
   Future<void> deliver({

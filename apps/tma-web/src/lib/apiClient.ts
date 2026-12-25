@@ -1,3 +1,4 @@
+import { ClipUpload, type SentClip, type SpokenClip } from './clipUpload.ts';
 import type {
   AccentAnalyzeResponse,
   AccentTarget,
@@ -468,26 +469,76 @@ export async function sendRoleplayTurn(params: {
   );
 }
 
+/** The way of a clip to the server while it is being spoken. */
+export const newClipUpload = (token: string): ClipUpload =>
+  new ClipUpload(async (id, index, sound) => {
+    await send(
+      '/api/v1/clips',
+      {
+        method: 'POST',
+        body: sound,
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Clip-Id': id,
+          'X-Clip-Piece': String(index),
+        },
+      },
+      token,
+    );
+  });
+
+/**
+ * Sends a request about a clip. A clip that was sent while it was spoken is only named; if the
+ * server does not have all of it after all, the sound itself follows.
+ */
+async function sendWithClip(
+  path: string,
+  { blob, sent }: SpokenClip,
+  fields: Record<string, string | undefined>,
+  token: string,
+): Promise<Response> {
+  const post = (sound: SentClip | Blob) => {
+    const form = new FormData();
+    if (sound instanceof Blob) form.append('audio', sound, 'clip.wav');
+    else {
+      form.append('clipId', sound.id);
+      form.append('clipPieces', String(sound.pieces));
+    }
+    for (const [name, value] of Object.entries(fields)) if (value) form.append(name, value);
+    return send(path, { method: 'POST', body: form }, token);
+  };
+  const there = await sent;
+  if (!there) return post(blob);
+  return post(there).catch((err: unknown) => {
+    if (err instanceof ApiError && err.code === 'CLIP_INCOMPLETE') return post(blob);
+    throw err;
+  });
+}
+
 export async function sendRoleplayVoiceTurn(params: {
   token: string;
   scenarioSlug: string;
   history: Array<{ role: 'user' | 'ai'; text: string }>;
   goalsDone: string[];
-  audioBlob: Blob;
+  clip: SpokenClip;
   activeSpeechSec: number;
   targetAccent: AccentTarget;
   uiLang: UiLang;
 }): Promise<ChatTurnResponse & { transcript: string; sttProvider: string }> {
-  const form = new FormData();
-  form.append('audio', params.audioBlob, 'roleplay.wav');
-  form.append('scenarioSlug', params.scenarioSlug);
-  form.append('historyJson', JSON.stringify(params.history));
-  form.append('goalsDone', params.goalsDone.join(','));
-  form.append('activeSpeechSec', String(params.activeSpeechSec));
-  form.append('targetAccent', params.targetAccent);
-  form.append('uiLang', params.uiLang);
-
-  return apiRequest('/api/v1/chat/voice-turn', { method: 'POST', body: form }, params.token);
+  const res = await sendWithClip(
+    '/api/v1/chat/voice-turn',
+    params.clip,
+    {
+      scenarioSlug: params.scenarioSlug,
+      historyJson: JSON.stringify(params.history),
+      goalsDone: params.goalsDone.join(','),
+      activeSpeechSec: String(params.activeSpeechSec),
+      targetAccent: params.targetAccent,
+      uiLang: params.uiLang,
+    },
+    params.token,
+  );
+  return (await res.json()) as ChatTurnResponse & { transcript: string; sttProvider: string };
 }
 
 export async function fetchChatThreads(
@@ -575,7 +626,7 @@ export async function readLines(res: Response, onLine: (line: string) => void): 
 export async function sendTalkTurn(
   params: {
     token: string;
-    audioBlob?: Blob;
+    clip?: SpokenClip;
     textInput?: string;
     threadId?: string;
     expectedText?: string;
@@ -589,9 +640,6 @@ export async function sendTalkTurn(
   },
   onEvent: (event: TalkEvent) => void,
 ): Promise<void> {
-  const form = new FormData();
-  if (params.audioBlob) form.append('audio', params.audioBlob, 'talk.wav');
-  else form.append('textInput', params.textInput?.trim() ?? '');
   const fields = {
     threadId: params.threadId,
     expectedText: params.expectedText,
@@ -603,9 +651,15 @@ export async function sendTalkTurn(
     uiLang: params.uiLang,
     optInDataset: String(params.optInDataset),
   };
-  for (const [name, value] of Object.entries(fields)) if (value) form.append(name, value);
-
-  const res = await send('/api/v1/coach/turn', { method: 'POST', body: form }, params.token);
+  const path = '/api/v1/coach/turn';
+  let res: Response;
+  if (params.clip) res = await sendWithClip(path, params.clip, fields, params.token);
+  else {
+    const form = new FormData();
+    form.append('textInput', params.textInput?.trim() ?? '');
+    for (const [name, value] of Object.entries(fields)) if (value) form.append(name, value);
+    res = await send(path, { method: 'POST', body: form }, params.token);
+  }
   await readLines(res, (line) => {
     const event = JSON.parse(line) as TalkEvent;
     if (event.type === 'error') throw new ApiError(event.status, event.error, event.message);
@@ -741,11 +795,6 @@ export function synthesizeSpeechWithMeta(params: SpeechRequest): Promise<SpeechC
   clip.catch(() => spoken.delete(key));
   if (spoken.size > CLIPS_KEPT) spoken.delete(spoken.keys().next().value ?? '');
   return clip;
-}
-
-export async function synthesizeSpeechBlob(params: SpeechRequest): Promise<Blob> {
-  const { blob } = await synthesizeSpeechWithMeta(params);
-  return blob;
 }
 
 export async function joinProWaitlist(params: {

@@ -1,13 +1,43 @@
 import type { AccentTarget, Speaker } from '../types.ts';
 import { synthesizeSpeechWithMeta } from './apiClient.ts';
+import { speechParts } from './sentences.ts';
 
 let activeAudioEl: HTMLAudioElement | null = null;
 let finishActiveAudio: (() => void) | null = null;
 
+/** Somebody's turn to be heard. Whoever comes next, or a tap on "stop", ends it. */
+interface Turn {
+  over: boolean;
+  /** Resolves when the turn is taken away. */
+  ended: Promise<void>;
+  end: () => void;
+}
+let turn: Turn | null = null;
+
+function takeTurn(): Turn {
+  stopActiveAudioPlayback();
+  const next: Turn = { over: false, ended: Promise.resolve(), end: () => undefined };
+  next.ended = new Promise((resolve) => {
+    next.end = () => {
+      next.over = true;
+      resolve();
+    };
+  });
+  turn = next;
+  return next;
+}
+
 /**
- * Stops any in-flight comparison or TTS audio playback so clips never overlap.
+ * Stops any in-flight comparison or TTS audio playback so clips never overlap. A voice that is still
+ * on its way is not played any more.
  */
 export function stopActiveAudioPlayback(): void {
+  turn?.end();
+  turn = null;
+  silence();
+}
+
+function silence(): void {
   if (finishActiveAudio) {
     finishActiveAudio();
     finishActiveAudio = null;
@@ -33,12 +63,13 @@ export function stopActiveAudioPlayback(): void {
 /**
  * Plays an in-memory object URL (without revoking it) with optional playbackRate & pitch preservation.
  */
-export function playAudioUrl(
-  url: string,
-  opts?: { playbackRate?: number },
-): Promise<void> {
+export function playAudioUrl(url: string, opts?: { playbackRate?: number }): Promise<void> {
   stopActiveAudioPlayback();
+  return startAudio(url, opts);
+}
 
+function startAudio(url: string, opts?: { playbackRate?: number }): Promise<void> {
+  silence();
   return new Promise((resolve) => {
     const audio = new Audio(url);
     const rate =
@@ -76,10 +107,7 @@ export function playAudioUrl(
 /**
  * Plays a Blob as audio in RAM and revokes its temporary object URL right after playback.
  */
-export async function playAudioBlob(
-  blob: Blob,
-  opts?: { playbackRate?: number },
-): Promise<void> {
+export async function playAudioBlob(blob: Blob, opts?: { playbackRate?: number }): Promise<void> {
   const url = URL.createObjectURL(blob);
   try {
     await playAudioUrl(url, opts);
@@ -115,10 +143,20 @@ const MEN = /guy|david|mark|george|ryan|daniel|alex|fred|google uk english male|
 export function speakBrowserText(
   text: string,
   lang: string,
+  rate?: number,
+  speaker?: Speaker,
+): Promise<void> {
+  stopActiveAudioPlayback();
+  return startBrowserVoice(text, lang, rate, speaker);
+}
+
+function startBrowserVoice(
+  text: string,
+  lang: string,
   rate = 0.96,
   speaker: Speaker = 'woman',
 ): Promise<void> {
-  stopActiveAudioPlayback();
+  silence();
 
   return new Promise((resolve) => {
     if (
@@ -155,7 +193,9 @@ export function speakBrowserText(
 }
 
 /**
- * Tries backend TTS first (with optional speed 0.6..1.6x), falling back cleanly to browser SpeechSynthesis.
+ * Reads English aloud. The voice of the first sentence is asked for on its own, so that it is heard
+ * soon; the rest is made meanwhile. Without the API's voice the browser reads. Resolves when all is
+ * said or somebody else has begun.
  */
 export async function playSpeech(params: {
   token: string;
@@ -169,19 +209,27 @@ export async function playSpeech(params: {
     typeof params.speed === 'number' && Number.isFinite(params.speed)
       ? Math.max(0.6, Math.min(1.6, params.speed))
       : 1.0;
+  const mine = takeTurn();
+  const parts = speechParts(params.text);
+  const clips = parts.map((text) => synthesizeSpeechWithMeta({ ...params, text, speed }));
+  for (const clip of clips) clip.catch(() => undefined); // looked at when its turn comes
 
-  try {
-    const { blob, speedApplied } = await synthesizeSpeechWithMeta({
-      ...params,
-      speed,
-    });
-    await playAudioBlob(blob, { playbackRate: speedApplied ? 1.0 : speed });
-  } catch {
-    await speakBrowserText(
-      params.text,
-      params.targetAccent === 'UK' ? 'en-GB' : 'en-US',
-      speed === 1.0 ? 0.96 : speed,
-      params.speaker,
-    );
-  }
+  const readAll = async () => {
+    let byBrowser = false; // two different voices in one line would be odd
+    for (const [i, text] of parts.entries()) {
+      const clip = byBrowser ? null : await clips[i].catch(() => null);
+      if (mine.over) return;
+      if (clip) {
+        const url = URL.createObjectURL(clip.blob);
+        await startAudio(url, { playbackRate: clip.speedApplied ? 1.0 : speed });
+        URL.revokeObjectURL(url);
+      } else {
+        byBrowser = true;
+        const lang = params.targetAccent === 'UK' ? 'en-GB' : 'en-US';
+        await startBrowserVoice(text, lang, speed === 1.0 ? 0.96 : speed, params.speaker);
+      }
+      if (mine.over) return;
+    }
+  };
+  await Promise.race([readAll(), mine.ended]);
 }

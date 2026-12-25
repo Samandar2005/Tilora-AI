@@ -7,7 +7,9 @@ import type { runDualVoiceCoachTurn } from '../integrations/liveVoiceCoach.js';
 import type { transcribeWithFallback } from '../integrations/sttRouter.js';
 import type { synthesizeWithFallback } from '../integrations/ttsRouter.js';
 import type { generateWithFallback } from '../integrations/zeroBudgetRouter.js';
+import type { ClipPieces } from '../services/clipPieces.js';
 import type { DailyQuotaState, QuotaGuard } from '../services/quotaGuard.js';
+import type { UsualVoice } from '../services/usualVoice.js';
 import type {
   TiloraStore,
   UserMemoryProfileRecord,
@@ -38,6 +40,10 @@ export interface RouteKit {
   recordSounds: (userId: string, sounds: RuleScore[]) => Promise<void>;
   transcribe: typeof transcribeWithFallback;
   synthesize: typeof synthesizeWithFallback;
+  /** The same for somebody who should go on hearing the voice they have heard so far. */
+  speakTo: UsualVoice['speakTo'];
+  /** Clips that arrive while they are being spoken. */
+  clips: ClipPieces;
   generate: typeof generateWithFallback;
   rateVoice: typeof rateVoice;
   measureSounds: typeof measureSounds;
@@ -76,9 +82,27 @@ export function httpError(statusCode: number, message: string, publicCode?: stri
   return Object.assign(new Error(message), { statusCode, publicCode });
 }
 
-/** Reads a multipart request with one clip and some text fields. The clip stays in memory. */
+/** The clip a request names instead of carrying it, because it was sent while it was spoken. */
+export function sentClip(
+  kit: Pick<RouteKit, 'clips'>,
+  userId: string,
+  fields: Record<string, string>,
+): Buffer | null {
+  if (!fields.clipId) return null;
+  const clip = kit.clips.take(userId, fields.clipId, Number(fields.clipPieces) || 0);
+  if (!clip) {
+    throw httpError(409, 'Ovoz to‘liq yetib kelmadi, qaytadan yuboring.', 'CLIP_INCOMPLETE');
+  }
+  return clip;
+}
+
+/**
+ * Reads a multipart request with one clip and some text fields. The clip stays in memory. `named`
+ * finds a clip that was sent before the request.
+ */
 export async function readClip(
   req: FastifyRequest,
+  named: (fields: Record<string, string>) => Buffer | null = () => null,
 ): Promise<{ audio: Buffer; mimeType: string; fields: Record<string, string> }> {
   let audio: Buffer | null = null;
   let mimeType = 'audio/wav';
@@ -93,6 +117,7 @@ export async function readClip(
       }
     }
   }
+  audio ??= named(fields);
   if (!audio || audio.byteLength === 0) throw httpError(400, 'Audio fayl topilmadi');
   return { audio, mimeType, fields };
 }

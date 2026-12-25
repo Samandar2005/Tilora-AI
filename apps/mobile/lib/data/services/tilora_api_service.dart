@@ -13,6 +13,7 @@ import '../../domain/models/review_card.dart';
 import '../../domain/models/scene.dart';
 import '../../domain/models/sound_try.dart';
 import '../../domain/models/today.dart';
+import '../../domain/use_cases/clip_upload.dart';
 import '../../domain/use_cases/speech_capture.dart';
 
 /// Why a request failed, in terms the app can explain to the learner.
@@ -29,6 +30,9 @@ enum ApiError {
   tooManyAttempts,
   noMail,
   noSpeech,
+
+  /// The server lacks a piece of a clip that was sent while it was spoken.
+  clipIncomplete,
   tooShort,
   needsPro,
   gone,
@@ -197,6 +201,46 @@ class TiloraApiService {
 
   // ---------- conversation
 
+  /// Takes one piece of a clip while it is still being spoken.
+  Future<void> sendClipPiece(String id, int index, Uint8List sound) async {
+    final response = await _response(
+      (uri) => http.Request('POST', uri)
+        ..headers.addAll({
+          'Content-Type': 'application/octet-stream',
+          'X-Clip-Id': id,
+          'X-Clip-Piece': '$index',
+        })
+        ..bodyBytes = sound,
+      '/api/v1/clips',
+      timeout: _timeout,
+    );
+    if (response.statusCode != 204) throw ApiException(_errorOf(response));
+  }
+
+  /// Runs a request about a recording: with the name of a clip the server has already, and once
+  /// more with the sound itself (`null`) when it does not have all of it after all.
+  static Future<T> _aboutClip<T>(
+    VoiceRecording? recording,
+    Future<T> Function(SentClip? clip) ask,
+  ) async {
+    final clip = await recording?.sent;
+    if (clip == null) return ask(null);
+    try {
+      return await ask(clip);
+    } on ApiException catch (e) {
+      if (e.error != ApiError.clipIncomplete) rethrow;
+      return ask(null);
+    }
+  }
+
+  static void _addClip(http.MultipartRequest request, VoiceRecording recording, SentClip? clip) {
+    if (clip == null) {
+      request.files.add(_voice(recording));
+    } else {
+      request.fields.addAll({'clipId': clip.id, 'clipPieces': '${clip.pieces}'});
+    }
+  }
+
   /// Sends one spoken ([recording]) or typed ([text]) answer and tells what happens as soon as it
   /// is known: what was heard, the partner's answer, and later the corrections. An empty [threadId]
   /// starts a new conversation.
@@ -210,21 +254,25 @@ class TiloraApiService {
     required AccentTarget accent,
     required bool optInDataset,
   }) async* {
-    final lines = _lines((uri) {
-      final request = http.MultipartRequest('POST', uri)
-        ..fields.addAll({
-          if (threadId.isNotEmpty) 'threadId': threadId,
-          'conversationContext': topic.code,
-          if (repeatTarget.isNotEmpty) 'repairTarget': repeatTarget,
-          'targetAccent': accent.code,
-          'uiLang': uiLang.code,
-          if (recording == null) 'textInput': text,
-          if (recording != null) 'activeSpeechSec': '${_seconds(recording)}',
-          if (recording != null) 'optInDataset': '$optInDataset',
-        });
-      if (recording != null) request.files.add(_voice(recording));
-      return request;
-    }, '/api/v1/coach/turn');
+    final opened = await _aboutClip(
+      recording,
+      (clip) => _openLines((uri) {
+        final request = http.MultipartRequest('POST', uri)
+          ..fields.addAll({
+            if (threadId.isNotEmpty) 'threadId': threadId,
+            'conversationContext': topic.code,
+            if (repeatTarget.isNotEmpty) 'repairTarget': repeatTarget,
+            'targetAccent': accent.code,
+            'uiLang': uiLang.code,
+            if (recording == null) 'textInput': text,
+            if (recording != null) 'activeSpeechSec': '${_seconds(recording)}',
+            if (recording != null) 'optInDataset': '$optInDataset',
+          });
+        if (recording != null) _addClip(request, recording, clip);
+        return request;
+      }, '/api/v1/coach/turn'),
+    );
+    final lines = _readLines(opened);
     await for (final line in lines) {
       switch (line['type']) {
         case 'heard':
@@ -373,19 +421,25 @@ class TiloraApiService {
         },
       );
     } else {
-      json = await _send(
-        (uri) => http.MultipartRequest('POST', uri)
-          ..fields.addAll({
-            'scenarioSlug': scene.slug,
-            'activeSpeechSec': '${_seconds(recording)}',
-            'targetAccent': accent.code,
-            'uiLang': uiLang.code,
-            'historyJson': jsonEncode(earlier),
-            'goalsDone': goalsDone.join(','),
-          })
-          ..files.add(_voice(recording)),
-        '/api/v1/chat/voice-turn',
-        timeout: _aiTimeout,
+      json = await _aboutClip(
+        recording,
+        (clip) => _send(
+          (uri) {
+            final request = http.MultipartRequest('POST', uri)
+              ..fields.addAll({
+                'scenarioSlug': scene.slug,
+                'activeSpeechSec': '${_seconds(recording)}',
+                'targetAccent': accent.code,
+                'uiLang': uiLang.code,
+                'historyJson': jsonEncode(earlier),
+                'goalsDone': goalsDone.join(','),
+              });
+            _addClip(request, recording, clip);
+            return request;
+          },
+          '/api/v1/chat/voice-turn',
+          timeout: _aiTimeout,
+        ),
       );
     }
     final raw = json.text('responseRaw');
@@ -667,15 +721,18 @@ class TiloraApiService {
     throw ApiException(_errorOf(whole));
   }
 
-  /// An answer that comes line by line, each a JSON object.
-  Stream<Map<String, Object?>> _lines(
+  /// Opens an answer that comes line by line. A refusal is thrown before the first line.
+  Future<http.StreamedResponse> _openLines(
     http.BaseRequest Function(Uri uri) build,
     String path,
-  ) async* {
+  ) async {
     final (:response, usedToken: _) = await _open(build, path, timeout: _aiTimeout);
-    if (response.statusCode != 200) {
-      throw ApiException(_errorOf(await http.Response.fromStream(response)));
-    }
+    if (response.statusCode == 200) return response;
+    throw ApiException(_errorOf(await http.Response.fromStream(response)));
+  }
+
+  /// Its lines, each a JSON object.
+  Stream<Map<String, Object?>> _readLines(http.StreamedResponse response) async* {
     final lines = response.stream
         .timeout(_aiTimeout)
         .transform(const Utf8Decoder(allowMalformed: true))
@@ -709,6 +766,7 @@ class TiloraApiService {
     (_, 'INVALID_CREDENTIALS') => ApiError.wrongLogin,
     (_, 'INVALID_PASSWORD') => ApiError.wrongPassword,
     (_, 'MAIL_NOT_CONFIGURED') => ApiError.noMail,
+    (_, 'CLIP_INCOMPLETE') => ApiError.clipIncomplete,
     (_, 'WRONG_CODE') => ApiError.wrongCode,
     (_, 'OWN_GROUP') => ApiError.ownGroup,
     (_, 'GROUP_FULL') => ApiError.groupFull,

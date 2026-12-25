@@ -1,3 +1,6 @@
+import type { ClipUpload, SpokenClip } from './clipUpload.ts';
+import { loudness, UtteranceFinder } from './utterance.ts';
+
 /**
  * Encodes Float32 PCM chunks into a standard 16-bit mono WAV Blob directly in RAM.
  */
@@ -39,7 +42,7 @@ export function encodePcmWavBytes(floatChunks: Float32Array[], sampleRate = 16_0
 }
 
 export interface ActiveMicSession {
-  stop: () => Promise<{ blob: Blob; durationSec: number }>;
+  stop: () => Promise<SpokenClip & { durationSec: number }>;
 }
 
 const SPEECH_RATE = 16_000;
@@ -81,16 +84,10 @@ export function toSpeechRate(samples: Float32Array, rate: number): Float32Array 
   return out;
 }
 
-function computeRms(samples: Float32Array): number {
-  let sum = 0;
-  for (let i = 0; i < samples.length; i += 1) {
-    sum += samples[i] * samples[i];
-  }
-  return Math.sqrt(sum / Math.max(1, samples.length));
-}
-
 /** An open microphone. It is asked for once and can then record any number of clips. */
 export interface Microphone {
+  /** Samples per second of the clips. */
+  readonly rate: number;
   /** Loudness from 0 to 1, about eight times a second, also between clips. */
   onLevel: ((level: number) => void) | null;
   /** Every piece of sound as it comes, at 16 kHz, whether a clip is being recorded or not. */
@@ -118,6 +115,7 @@ export async function openMicrophone(
   let closed = false;
 
   const mic: Microphone = {
+    rate,
     onLevel,
     onSamples: null,
     start: () => {
@@ -146,25 +144,31 @@ export async function openMicrophone(
       chunks?.push(samples);
       mic.onSamples?.(samples);
     }
-    mic.onLevel?.(Math.min(1, computeRms(channel) * 5));
+    mic.onLevel?.(Math.min(1, loudness(channel) * 5));
   };
   source.connect(processor);
   processor.connect(audioCtx.destination);
   return mic;
 }
 
-/** Records one clip and closes the microphone after it. */
+/** Records one clip and closes the microphone after it. With an `upload` it is sent meanwhile. */
 export async function startMicRecording(
   onLevel?: (level: number) => void,
+  upload?: ClipUpload,
 ): Promise<ActiveMicSession> {
   const mic = await openMicrophone(onLevel);
   const startedAt = performance.now();
+  const sending = mic.rate === SPEECH_RATE ? upload : undefined;
+  if (sending) mic.onSamples = (samples) => sending.add(samples);
   mic.start();
   return {
     stop: async () => {
       const blob = mic.stop() ?? new Blob([], { type: 'audio/wav' });
+      mic.onSamples = null;
+      const sent = sending?.finish();
       await mic.close();
-      return { blob, durationSec: Math.max(1, Math.round((performance.now() - startedAt) / 1000)) };
+      const durationSec = Math.max(1, Math.round((performance.now() - startedAt) / 1000));
+      return { blob, sent, durationSec };
     },
   };
 }
@@ -172,21 +176,22 @@ export async function startMicRecording(
 export interface HandsFreeVadController {
   pause: () => void;
   resume: () => void;
+  /** Sends what was said so far without waiting for a pause. */
   flushNow: () => boolean;
   stop: () => Promise<void>;
 }
 
 /**
- * Hands-Free Continuous VAD Recorder for Variant B Real-Time Voice Coach.
- * Automatically detects speech start & trailing silence (~1.1s), emitting clean WAV utterances.
+ * Listens to a conversation: finds out by itself when the learner starts and has finished speaking.
+ * What they say is already on its way while they say it, when `newUpload` is given.
  */
 export async function startHandsFreeVadCapture(params: {
   onLevel?: (level: number) => void;
   onSpeechStateChange?: (speaking: boolean) => void;
-  onUtteranceReady: (wavBlob: Blob, durationSec: number) => void;
-  rmsThreshold?: number;
-  silenceTimeoutMs?: number;
-  minSpeechMs?: number;
+  onUtteranceReady: (clip: SpokenClip, durationSec: number) => void;
+  /** How long a pause may be before the utterance counts as finished. */
+  pauseMs: number;
+  newUpload?: () => ClipUpload;
 }): Promise<HandsFreeVadController> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
@@ -196,84 +201,58 @@ export async function startHandsFreeVadCapture(params: {
       autoGainControl: true,
     },
   });
-
   const { audioCtx, source } = connectMicrophone(stream);
   const rate = Math.min(SPEECH_RATE, audioCtx.sampleRate);
-  const processor = audioCtx.createScriptProcessor(2048, 1, 1);
-
-  const threshold = params.rmsThreshold ?? 0.022;
-  const silenceLimit = params.silenceTimeoutMs ?? 700;
-  const minSpeech = params.minSpeechMs ?? 350;
+  const processor = audioCtx.createScriptProcessor(
+    audioCtx.sampleRate > 32_000 ? 2048 : 1024,
+    1,
+    1,
+  );
 
   let paused = false;
-  let speaking = false;
-  let speechStartMs = 0;
-  let lastVoiceMs = 0;
-  let chunks: Float32Array[] = [];
-
-  const emitBuffer = () => {
-    if (chunks.length === 0) return;
-    const durMs = performance.now() - speechStartMs;
-    const captured = chunks;
-    chunks = [];
-    speaking = false;
-    params.onSpeechStateChange?.(false);
-
-    if (durMs >= minSpeech) {
-      const wav = encodePcmWavBytes(captured, rate);
-      params.onUtteranceReady(
-        new Blob([wav.buffer as ArrayBuffer], { type: 'audio/wav' }),
-        Math.max(1, Math.round(durMs / 1000)),
-      );
-    }
+  let upload: ClipUpload | undefined;
+  const finder = new UtteranceFinder(params.pauseMs, {
+    onStart: () => {
+      if (rate === SPEECH_RATE) upload = params.newUpload?.();
+      params.onSpeechStateChange?.(true);
+    },
+    onSound: (samples) => upload?.add(samples),
+    onPause: () => upload?.flush(),
+    onEnd: (sound) => {
+      const sent = upload?.finish();
+      upload = undefined;
+      params.onSpeechStateChange?.(false);
+      const samples = sound.reduce((sum, part) => sum + part.length, 0);
+      const wav = encodePcmWavBytes(sound, rate);
+      const blob = new Blob([wav.buffer as ArrayBuffer], { type: 'audio/wav' });
+      params.onUtteranceReady({ blob, sent }, Math.max(1, Math.round(samples / rate)));
+    },
+  });
+  const forget = () => {
+    finder.reset();
+    upload = undefined;
   };
 
   processor.onaudioprocess = (event) => {
     if (paused) return;
     const channel = event.inputBuffer.getChannelData(0);
-    const rms = computeRms(channel);
-    params.onLevel?.(Math.min(1, rms * 5));
-
-    const now = performance.now();
-    if (rms >= threshold) {
-      if (!speaking) {
-        speaking = true;
-        speechStartMs = now;
-        params.onSpeechStateChange?.(true);
-      }
-      lastVoiceMs = now;
-      chunks.push(toSpeechRate(channel, audioCtx.sampleRate));
-    } else if (speaking) {
-      chunks.push(toSpeechRate(channel, audioCtx.sampleRate));
-      if (now - lastVoiceMs >= silenceLimit) {
-        emitBuffer();
-      }
-    }
+    params.onLevel?.(Math.min(1, loudness(channel) * 5));
+    finder.add(toSpeechRate(channel, audioCtx.sampleRate));
   };
-
   source.connect(processor);
   processor.connect(audioCtx.destination);
 
   return {
     pause: () => {
       paused = true;
-      speaking = false;
-      chunks = [];
+      forget();
       params.onSpeechStateChange?.(false);
     },
     resume: () => {
-      chunks = [];
-      speaking = false;
+      forget();
       paused = false;
     },
-    flushNow: () => {
-      if (chunks.length > 0) {
-        speechStartMs = Math.min(speechStartMs || performance.now(), performance.now() - minSpeech);
-        emitBuffer();
-        return true;
-      }
-      return false;
-    },
+    flushNow: () => finder.finish(),
     stop: async () => {
       paused = true;
       processor.disconnect();

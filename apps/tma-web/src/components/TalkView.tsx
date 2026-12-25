@@ -7,20 +7,20 @@ import {
   fetchChatThreads,
   readSavedThreadId,
   saveActiveThreadId,
+  newClipUpload,
   sendTalkTurn,
-  synthesizeSpeechBlob,
   synthesizeUzbekCoachSpeech,
   triggerHaptic,
 } from '../lib/apiClient.ts';
 import { averageClarity, clarityOf } from '../lib/clarity.ts';
+import type { SpokenClip } from '../lib/clipUpload.ts';
 import { errorText } from '../lib/errorText.ts';
 import { startHandsFreeVadCapture, type HandsFreeVadController } from '../lib/audioRecorder.ts';
 import { celebrate } from '../lib/motion.ts';
 import {
-  playAudioBlob,
   playAudioUrl,
   playBase64Audio,
-  speakBrowserText,
+  playSpeech,
   stopActiveAudioPlayback,
 } from '../lib/speechFallback.ts';
 import type { SolidName } from '../lib/solidNames.ts';
@@ -28,6 +28,7 @@ import { readStored, writeStored } from '../lib/storage.ts';
 import { split } from '../lib/split.tsx';
 import { useFollowEnd } from '../lib/useFollowEnd.ts';
 import { useSay } from '../lib/useSay.ts';
+import { pauseFor } from '../lib/utterance.ts';
 import type {
   AccentTarget,
   ChatThreadDetail,
@@ -137,7 +138,9 @@ export function TalkView(props: TalkViewProps) {
   const phaseRef = useRef<CoachPhase>('idle');
   phaseRef.current = phase;
   const toggleSessionRef = useRef<() => Promise<void>>(async () => {});
-  const utteranceHandlerRef = useRef<(blob: Blob, sec: number) => Promise<void>>(async () => {});
+  const utteranceHandlerRef = useRef<(clip: SpokenClip, sec: number) => Promise<void>>(
+    async () => {},
+  );
   const speakFeedbackRef = useRef(speakFeedback);
   speakFeedbackRef.current = speakFeedback;
 
@@ -318,7 +321,7 @@ export function TalkView(props: TalkViewProps) {
 
   /** Resolves to whether the learner's message got its answer. */
   const runTurn = async (input: {
-    audioBlob?: Blob;
+    clip?: SpokenClip;
     durationSec: number;
     textInput?: string;
   }): Promise<boolean> => {
@@ -341,7 +344,7 @@ export function TalkView(props: TalkViewProps) {
     const stream = sendTalkTurn(
       {
         token: props.token,
-        audioBlob: input.audioBlob,
+        clip: input.clip,
         textInput: input.textInput,
         threadId: activeThreadId ?? undefined,
         expectedText: drillText || undefined,
@@ -351,7 +354,7 @@ export function TalkView(props: TalkViewProps) {
         activeSpeechSec: input.durationSec,
         targetAccent: props.targetAccent,
         uiLang: props.uiLang,
-        optInDataset: Boolean(input.audioBlob) && optInDataset,
+        optInDataset: Boolean(input.clip) && optInDataset,
       },
       (event) => {
         if (!mountedRef.current) return;
@@ -362,8 +365,8 @@ export function TalkView(props: TalkViewProps) {
           answer = event.text;
           latestTurnRef.current = event.turnId;
           let userAudioUrl: string | undefined;
-          if (input.audioBlob) {
-            userAudioUrl = URL.createObjectURL(input.audioBlob);
+          if (input.clip) {
+            userAudioUrl = URL.createObjectURL(input.clip.blob);
             audioUrlsRef.current.add(userAudioUrl);
           }
           const turn: ChatTurnItem = {
@@ -378,7 +381,7 @@ export function TalkView(props: TalkViewProps) {
             retryTarget: '',
             intelligibilityPct: null,
             cefr: '',
-            typed: !input.audioBlob,
+            typed: !input.clip,
             pending: true,
             userAudioUrl,
           };
@@ -418,16 +421,10 @@ export function TalkView(props: TalkViewProps) {
     try {
       await answered;
       if (answer) {
-        const english: string = answer;
-        setPhase('playing_en');
-        const voice = await synthesizeSpeechBlob({
-          token: props.token,
-          text: english,
-          targetAccent: props.targetAccent,
-        }).catch(() => null);
         if (!mountedRef.current) return true;
-        if (voice) await playAudioBlob(voice);
-        else await speakBrowserText(english, props.targetAccent === 'UK' ? 'en-GB' : 'en-US');
+        setPhase('playing_en');
+        const { token, targetAccent } = props;
+        await playSpeech({ token, text: answer, targetAccent });
       }
       if (speakFeedbackRef.current) {
         await Promise.race([
@@ -465,8 +462,8 @@ export function TalkView(props: TalkViewProps) {
     }
   };
 
-  utteranceHandlerRef.current = async (audioBlob, durationSec) => {
-    await runTurn({ audioBlob, durationSec });
+  utteranceHandlerRef.current = async (clip, durationSec) => {
+    await runTurn({ clip, durationSec });
   };
 
   const toggleSession = async () => {
@@ -488,7 +485,9 @@ export function TalkView(props: TalkViewProps) {
         onSpeechStateChange: (speaking) => {
           if (!busyRef.current && activeRef.current) setPhase(speaking ? 'speaking' : 'listening');
         },
-        onUtteranceReady: (blob, sec) => void utteranceHandlerRef.current(blob, sec),
+        onUtteranceReady: (clip, sec) => void utteranceHandlerRef.current(clip, sec),
+        pauseMs: pauseFor(props.user.cefrLevel),
+        newUpload: () => newClipUpload(props.token),
       });
       activeRef.current = true;
       setPhase('listening');

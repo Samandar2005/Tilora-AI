@@ -5,6 +5,7 @@ import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import {
   ApiError,
   fetchChatThreadDetail,
+  newClipUpload,
   saveChatThread,
   sendRoleplayTurn,
   sendRoleplayVoiceTurn,
@@ -217,7 +218,7 @@ export function SceneRoom(props: {
         triggerHaptic('light');
         micRef.current = await startMicRecording((level) => {
           signal.level = level;
-        });
+        }, newClipUpload(props.token));
         setRecording(true);
       } catch {
         setErrorMsg(t.micDenied);
@@ -228,11 +229,11 @@ export function SceneRoom(props: {
     micRef.current = null;
     setRecording(false);
     if (!session) return;
-    const { blob, durationSec } = await session.stop();
+    const { durationSec, ...clip } = await session.stop();
     void runTurn(async () => {
       const res = await sendRoleplayVoiceTurn({
         ...soFar(),
-        audioBlob: blob,
+        clip,
         activeSpeechSec: durationSec,
       });
       return { ...res, heard: res.transcript };

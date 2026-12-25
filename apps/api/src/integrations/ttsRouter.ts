@@ -24,16 +24,21 @@ export type TtsProviderName =
   | 'text-fallback'
   | 'browser-tts';
 
-const ttsRamCache = new Map<string, { buffer: Buffer; mimeType: string; speedApplied: boolean }>();
+interface KeptClip {
+  buffer: Buffer;
+  mimeType: string;
+  speedApplied: boolean;
+  /** Whose voice it is. */
+  voiceOf?: TtsProviderName;
+}
+const ttsRamCache = new Map<string, KeptClip>();
 const MAX_TTS_RAM_CACHE = 120;
 
 /** The usual speaker is left out of the key, as in the files that are cached already. */
 const ramCacheKey = (accent: AccentTarget, speaker: Speaker, speed: number, text: string) =>
   `${accent}:${speaker === DEFAULT_SPEAKER ? '' : `${speaker}:`}${speed.toFixed(2)}:${text}`;
 
-function readRamTtsCache(
-  key: string,
-): { buffer: Buffer; mimeType: string; speedApplied: boolean } | undefined {
+function readRamTtsCache(key: string): KeptClip | undefined {
   return ttsRamCache.get(key);
 }
 
@@ -42,12 +47,13 @@ function writeRamTtsCache(
   buffer: Buffer,
   mimeType: string,
   speedApplied = true,
+  voiceOf?: TtsProviderName,
 ): void {
   if (ttsRamCache.size >= MAX_TTS_RAM_CACHE) {
     const oldestKey = ttsRamCache.keys().next().value;
     if (oldestKey) ttsRamCache.delete(oldestKey);
   }
-  ttsRamCache.set(key, { buffer, mimeType, speedApplied });
+  ttsRamCache.set(key, { buffer, mimeType, speedApplied, voiceOf });
 }
 
 export function clampTtsSpeed(rawSpeed?: number): number {
@@ -64,6 +70,8 @@ export function prepareSpeechText(text: string): string {
 
 export interface TtsResult {
   provider: TtsProviderName;
+  /** The service whose voice it is, also when the clip was kept from before; if it is known. */
+  voiceOf?: TtsProviderName;
   audioBuffer: Buffer;
   mimeType: string;
   speedApplied?: boolean;
@@ -398,6 +406,8 @@ export async function synthesizeWithFallback(params: {
   totalBudgetMs?: number;
   cacheStatic?: boolean;
   preferSecondaryGemini?: boolean;
+  /** The service to ask first, so that a voice stays the same during a talk. */
+  preferred?: TtsProviderName;
 }): Promise<TtsResult> {
   const targetAccent = params.targetAccent ?? 'US';
   const speaker = params.speaker ?? DEFAULT_SPEAKER;
@@ -412,6 +422,7 @@ export async function synthesizeWithFallback(params: {
   if (cachedRam) {
     return {
       provider: 'memory-cache',
+      voiceOf: cachedRam.voiceOf,
       audioBuffer: cachedRam.buffer,
       mimeType: cachedRam.mimeType,
       speedApplied: cachedRam.speedApplied,
@@ -503,7 +514,8 @@ export async function synthesizeWithFallback(params: {
   ];
 
   let lastError: unknown;
-  for (const provider of chain) {
+  const usual = chain.filter((provider) => provider.name === params.preferred);
+  for (const provider of new Set([...usual, ...chain])) {
     const remainingMs = totalBudgetMs - (performance.now() - start);
     if (remainingMs <= 500) break;
     if (audioProviderCooldown.isCoolingDown(`tts:${provider.name}`)) {
@@ -516,12 +528,13 @@ export async function synthesizeWithFallback(params: {
         provider.name,
       );
       audioProviderCooldown.clearTransientFailures(`tts:${provider.name}`);
-      writeRamTtsCache(ramKey, buffer, mimeType, provider.appliesSpeed);
+      writeRamTtsCache(ramKey, buffer, mimeType, provider.appliesSpeed, provider.name);
       if (r2Key && provider.appliesSpeed) {
         void putCachedAudioToR2(r2Key, buffer, mimeType);
       }
       return {
         provider: provider.name,
+        voiceOf: provider.name,
         audioBuffer: buffer,
         mimeType,
         speedApplied: provider.appliesSpeed,

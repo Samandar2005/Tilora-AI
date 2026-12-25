@@ -64,8 +64,11 @@ import { registerSoundRoutes } from './routes/soundRoutes.js';
 import type { Charge, RouteKit } from './routes/routeKit.js';
 import { registerGroupRoutes } from './routes/groupRoutes.js';
 import { registerLiveRoutes } from './routes/liveRoutes.js';
+import { registerClipRoutes } from './routes/clipRoutes.js';
 import { registerSceneRoutes } from './routes/sceneRoutes.js';
 import { registerTalkRoutes } from './routes/talkRoutes.js';
+import { ClipPieces } from './services/clipPieces.js';
+import { UsualVoice } from './services/usualVoice.js';
 import { registerWordRoutes } from './routes/wordRoutes.js';
 import {
   createAnonymousSessionUuid,
@@ -247,6 +250,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   await app.register(cors, {
     origin: env.TMA_ALLOWED_ORIGIN === '*' ? true : env.TMA_ALLOWED_ORIGIN.split(','),
+    methods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'],
+    maxAge: 7200, // otherwise browsers ask for permission before every single request
     exposedHeaders: [
       'X-TTS-Provider',
       'X-TTS-Latency-Ms',
@@ -424,7 +429,18 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     return deps.quotaGuard.consume(claims.sub, user?.isPro ?? claims.isPro, metric);
   };
 
+  const usualVoice = new UsualVoice(ttsFn);
+  const clips = new ClipPieces();
+  const sweeping = setInterval(() => clips.sweep(), 30_000);
+  sweeping.unref();
+  app.addHook('onClose', async () => {
+    clearInterval(sweeping);
+    clips.clear();
+  });
+
   const kit: RouteKit = {
+    speakTo: (userId, params) => usualVoice.speakTo(userId, params),
+    clips,
     store: deps.store,
     quotaGuard: deps.quotaGuard,
     requireAuth,
@@ -1085,7 +1101,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const claims = await requireAuth(req);
     const body = TtsSpeakBody.parse(req.body);
     await consumeForUser(claims, 'ttsRequestsUsed');
-    const tts = await ttsFn({
+    const tts = await usualVoice.speakTo(claims.sub, {
       text: body.text,
       targetAccent: body.targetAccent,
       speaker: body.speaker,
@@ -1317,6 +1333,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     return { memory };
   });
 
+  registerClipRoutes(app, kit);
   registerTalkRoutes(app, kit);
   registerExamRoutes(app, kit);
   registerCoachRoutes(app, kit);

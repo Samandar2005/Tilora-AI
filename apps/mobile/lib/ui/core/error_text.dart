@@ -15,6 +15,7 @@ extension ApiErrorText on ApiError {
     ApiError.dailyLimit => Tr.errorDailyLimit,
     ApiError.tooManyAttempts => Tr.errorTooManyAttempts,
     ApiError.noMail => Tr.errorNoMail,
+    ApiError.clipIncomplete => Tr.errorConnection,
     ApiError.noSpeech => Tr.errorNoSpeech,
     ApiError.tooShort => Tr.errorTooShort,
     ApiError.needsPro => Tr.onlyPro,

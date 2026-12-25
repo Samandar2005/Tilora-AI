@@ -27,6 +27,7 @@ import {
   httpError,
   parseHistoryField,
   readClip,
+  sentClip,
   type RouteKit,
 } from './routeKit.js';
 
@@ -287,7 +288,9 @@ export function registerSceneRoutes(app: FastifyInstance, kit: RouteKit): void {
 
   app.post('/api/v1/chat/voice-turn', async (req) => {
     const user = await kit.requireUser(req);
-    const { audio, mimeType, fields } = await readClip(req);
+    const { audio, mimeType, fields } = await readClip(req, (sent) =>
+      sentClip(kit, user.id, sent),
+    );
     try {
       const scene = await openScene(user, fields.scenarioSlug || 'dispatch-rate-negotiation');
       const claimed = Math.max(1, Math.min(300, Number(fields.activeSpeechSec) || 10));
@@ -406,7 +409,7 @@ export function registerSceneRoutes(app: FastifyInstance, kit: RouteKit): void {
     const replyText = typeof told === 'string' && told ? told : llm.data;
     const hints = fieldOf(llm.data, 'hints') ?? null;
 
-    const tts = await kit.synthesize({
+    const tts = await kit.speakTo(user.id, {
       text: replyText,
       targetAccent: body.targetAccent,
       speaker: scene?.speaker,
