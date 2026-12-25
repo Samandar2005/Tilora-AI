@@ -36,6 +36,7 @@ import {
   type AccentAnalysisResult,
 } from './integrations/accentAnalyzer.js';
 import { isAzureF0Configured } from './integrations/azureF0.js';
+import { openGeminiLive, type OpenLiveVoice } from './integrations/geminiLive.js';
 import {
   computeSm2ReviewUpdate,
   detectLearnedWordsUsedInText,
@@ -60,6 +61,7 @@ import { registerCoachRoutes } from './routes/coachRoutes.js';
 import { registerExamRoutes } from './routes/examRoutes.js';
 import { registerSoundRoutes } from './routes/soundRoutes.js';
 import type { Charge, RouteKit } from './routes/routeKit.js';
+import { registerLiveRoutes } from './routes/liveRoutes.js';
 import { registerSceneRoutes } from './routes/sceneRoutes.js';
 import { registerTalkRoutes } from './routes/talkRoutes.js';
 import { registerWordRoutes } from './routes/wordRoutes.js';
@@ -104,6 +106,8 @@ export interface ServerDeps {
   measureAudioFn?: typeof measureAudioSeconds;
   rateVoiceFn?: typeof rateVoice;
   measureSoundsFn?: typeof measureSounds;
+  /** Opens the voice of a live talk; by default Google's live model. */
+  openLiveVoiceFn?: OpenLiveVoice;
   /** Sends messages of the Telegram bot; by default to Telegram, with the token of the settings. */
   telegramApi?: TelegramApi;
   /** Makes a Telegram voice message of a clip; by default with ffmpeg. */
@@ -386,9 +390,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     Object.assign(new Error(message), { statusCode: 401 });
 
   /** Accepts a token only while its account exists and its session has not been ended. */
-  const requireAuth = async (req: FastifyRequest): Promise<TiloraTokenClaims> => {
-    const token = extractBearer(req);
-    if (!token) throw unauthorized('Authorization Bearer token talab qilinadi');
+  const authenticate = async (token: string): Promise<TiloraTokenClaims> => {
     let claims: TiloraTokenClaims;
     try {
       claims = verifyTiloraToken(token, env.JWT_SECRET);
@@ -399,8 +401,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     if (!account || account.sessionVersion !== (claims.sv ?? 0)) {
       throw unauthorized('Sessiya tugagan, iltimos qayta kiring.');
     }
-    req.authClaims = claims;
     return claims;
+  };
+  const requireAuth = async (req: FastifyRequest): Promise<TiloraTokenClaims> => {
+    const token = extractBearer(req);
+    if (!token) throw unauthorized('Authorization Bearer token talab qilinadi');
+    req.authClaims = await authenticate(token);
+    return req.authClaims;
   };
 
   const consumeForUser = async (
@@ -415,6 +422,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     store: deps.store,
     quotaGuard: deps.quotaGuard,
     requireAuth,
+    authenticate,
     requireUser: async (req) => {
       const claims = await requireAuth(req);
       const user = await loadUser(claims.sub);
@@ -1333,6 +1341,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   registerExamRoutes(app, kit);
   registerCoachRoutes(app, kit);
   registerSceneRoutes(app, kit);
+  registerLiveRoutes(app, kit, deps.openLiveVoiceFn ?? openGeminiLive);
   registerSoundRoutes(app, kit);
   registerWordRoutes(app, kit);
 

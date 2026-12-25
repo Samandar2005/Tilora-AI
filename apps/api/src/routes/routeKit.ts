@@ -29,6 +29,8 @@ export interface RouteKit {
   /** The learner behind the request. Their name is known to the PII filter from here on. */
   requireUser: (req: FastifyRequest) => Promise<UserRecord>;
   requireAuth: (req: FastifyRequest) => Promise<TiloraTokenClaims>;
+  /** The same for a token that did not come in a header. */
+  authenticate: (token: string) => Promise<TiloraTokenClaims>;
   /** Loads a learner and tells the PII filter whose name must not leave the server. */
   loadUser: (userId: string) => Promise<UserRecord | null>;
   /** Seconds of an uploaded clip, measured from the clip. */

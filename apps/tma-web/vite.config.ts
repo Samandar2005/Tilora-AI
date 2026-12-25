@@ -58,6 +58,7 @@ export default defineConfig(({ mode }) => {
         '/api': {
           target: apiTarget,
           changeOrigin: true,
+          ws: true, // live talks
         },
         '/health': {
           target: apiTarget,

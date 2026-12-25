@@ -93,6 +93,8 @@ function computeRms(samples: Float32Array): number {
 export interface Microphone {
   /** Loudness from 0 to 1, about eight times a second, also between clips. */
   onLevel: ((level: number) => void) | null;
+  /** Every piece of sound as it comes, at 16 kHz, whether a clip is being recorded or not. */
+  onSamples: ((samples: Float32Array) => void) | null;
   start: () => void;
   /** The clip since `start`, or `null` when nothing was recorded. */
   stop: () => Blob | null;
@@ -117,6 +119,7 @@ export async function openMicrophone(
 
   const mic: Microphone = {
     onLevel,
+    onSamples: null,
     start: () => {
       chunks = [];
     },
@@ -138,7 +141,11 @@ export async function openMicrophone(
   };
   processor.onaudioprocess = (event) => {
     const channel = event.inputBuffer.getChannelData(0);
-    chunks?.push(toSpeechRate(channel, audioCtx.sampleRate));
+    if (chunks || mic.onSamples) {
+      const samples = toSpeechRate(channel, audioCtx.sampleRate);
+      chunks?.push(samples);
+      mic.onSamples?.(samples);
+    }
     mic.onLevel?.(Math.min(1, computeRms(channel) * 5));
   };
   source.connect(processor);

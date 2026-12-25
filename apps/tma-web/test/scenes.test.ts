@@ -43,6 +43,7 @@ describe('A scene', () => {
         targetAccent: 'US',
         scenario: broker,
         savedThreadId: null,
+        quota: null,
         onSaved: nothing,
         onBack: nothing,
         onQuotaUpdated: nothing,

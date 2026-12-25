@@ -131,6 +131,7 @@ export function ScenesView(props: ScenesViewProps) {
           targetAccent={props.targetAccent}
           scenario={active}
           savedThreadId={saved.find((item) => item.contextPreset === active.slug)?.id ?? null}
+          quota={props.quota}
           onSaved={() => void refreshSaved()}
           onBack={leave}
           onDelete={

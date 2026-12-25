@@ -63,6 +63,7 @@ const EnvSchema = z.object({
   GEMINI_GEMMA_MODEL: z.string().default('gemma-4-31b-it'),
   GEMINI_TTS_MODEL: z.string().default('gemini-3.8-flash-lite-tts'),
   GEMINI_TRANSCRIBE_MODEL: z.string().default('gemini-3.5-transcribe'),
+  GEMINI_LIVE_MODEL: z.string().default('gemini-live-1'),
 
   TELEGRAM_BOT_USERNAME: z.string().default('tiloraAi_bot'),
   TELEGRAM_BOT_TOKEN: z.string().optional().default(''),
@@ -91,6 +92,9 @@ const EnvSchema = z.object({
   FREE_DAILY_VOCAB_AI: z.coerce.number().int().positive().default(40),
   FREE_DAILY_MEMORY_ANALYSES: z.coerce.number().int().positive().default(5),
   FREE_DAILY_EXAMS: z.coerce.number().int().positive().default(1),
+  /** Live talks by voice cost money for every second, so Pro has a limit as well. */
+  FREE_DAILY_LIVE_SEC: z.coerce.number().int().min(0).default(0),
+  PRO_DAILY_LIVE_SEC: z.coerce.number().int().min(0).default(360),
 
   // --- Row 1 & Row 3: Daily / Weekly Recurring Free Providers ---
   GROQ_API_KEY: z.string().optional().default(''),

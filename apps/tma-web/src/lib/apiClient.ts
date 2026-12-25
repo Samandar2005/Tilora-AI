@@ -62,6 +62,9 @@ declare global {
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
+/** Where live talks are held. */
+export const liveAddress = (): string =>
+  `${new URL(API_BASE || '/', window.location.href).origin.replace(/^http/, 'ws')}/api/v1/live`;
 const SAVED_TOKEN_KEY = 'tilora_auth_token_v1';
 
 export function saveAuthToken(token: string | null): void {

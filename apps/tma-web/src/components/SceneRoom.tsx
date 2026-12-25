@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import '../call.css';
 import '../scene.css';
 import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import {
@@ -23,6 +24,7 @@ import {
   type RoleplayTurn,
 } from '../lib/roleplay.ts';
 import { stopActiveAudioPlayback } from '../lib/speechFallback.ts';
+import { split } from '../lib/split.tsx';
 import { useFollowEnd } from '../lib/useFollowEnd.ts';
 import { useSay, type Say } from '../lib/useSay.ts';
 import type {
@@ -42,6 +44,8 @@ import { TalkSummarySheet } from './TalkSummarySheet.tsx';
 import { ListenButton } from './ui.tsx';
 import { VoiceDock } from './VoiceDock.tsx';
 
+const LiveCallView = split(() => import('./LiveCallView.tsx').then((m) => m.LiveCallView));
+
 /** One scene: who you talk to, what to get done, the talk itself, and a look back on it. */
 export function SceneRoom(props: {
   token: string;
@@ -52,6 +56,7 @@ export function SceneRoom(props: {
   savedThreadId: string | null;
   onSaved: () => void;
   onBack: () => void;
+  quota: DailyQuota | null;
   /** Only for a scene the learner made. */
   onDelete?: () => void;
   onQuotaUpdated: (q: DailyQuota) => void;
@@ -75,6 +80,7 @@ export function SceneRoom(props: {
   const signal = useSilkSignal(recording ? 'live' : sending ? 'busy' : 'idle');
   const [showHints, setShowHints] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
+  const [calling, setCalling] = useState(false);
   const [threadId, setThreadId] = useState(props.savedThreadId);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const micRef = useRef<ActiveMicSession | null>(null);
@@ -83,6 +89,7 @@ export function SceneRoom(props: {
   const feedRef = useFollowEnd(`${turns.length}:${sending}:${loading}`, turns.length > 0);
 
   useEffect(() => {
+    if (props.user.isPro) void LiveCallView.preload().catch(() => undefined);
     mountedRef.current = true;
     if (props.savedThreadId) {
       fetchChatThreadDetail(props.token, props.savedThreadId)
@@ -252,6 +259,45 @@ export function SceneRoom(props: {
   const isComplete = goals.length > 0 && !nextGoal;
   const idle = !sending && !recording;
 
+  const isExam = scenario.mode === 'IELTS' || scenario.mode === 'DTM_CEFR';
+  const call = () => {
+    const left = props.quota?.liveSecRemaining ?? 0;
+    if (!props.user.isPro && left === 0) props.onOpenWaitlist();
+    else if (left === 0) setErrorMsg(t.liveLimit);
+    else setCalling(true);
+  };
+  if (calling) {
+    return (
+      <Suspense fallback={<div className="call" />}>
+        <LiveCallView
+          token={props.token}
+          t={t}
+          targetAccent={props.targetAccent}
+          who={scenario.titleJson[uiLang]}
+          scenarioSlug={scenario.slug}
+          onQuotaUpdated={props.onQuotaUpdated}
+          onLeave={(end) => {
+            setCalling(false);
+            props.onSaved();
+            if (!end?.threadId) return;
+            const { threadId: id, turnsCount } = end;
+            void fetchChatThreadDetail(props.token, id).then(
+              (detail) => {
+                threadIdRef.current = id;
+                setThreadId(id);
+                setTurns(detail.historyJson);
+                setGoalsDone(savedGoals(detail.turnsJson, scenario));
+                setJustDone([]);
+                if (turnsCount > 1) setShowSummary(true);
+              },
+              () => undefined,
+            );
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   return (
     <section className="talk" aria-label={scenario.titleJson[uiLang]}>
       <header className="talk-head with-back">
@@ -261,6 +307,18 @@ export function SceneRoom(props: {
         <h1 className="talk-topic" style={{ letterSpacing: 0 }}>
           <span>{scenario.titleJson[uiLang]}</span>
         </h1>
+        {!isExam && (
+          <button
+            type="button"
+            className="icon-btn brand"
+            aria-label={t.liveTitle}
+            title={t.liveTitle}
+            disabled={!idle}
+            onClick={call}
+          >
+            <Icon name="phone" />
+          </button>
+        )}
         {goals.length > 0 && (
           <span
             className="stitches"

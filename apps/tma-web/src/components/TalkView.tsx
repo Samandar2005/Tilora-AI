@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import {
   ApiError,
@@ -25,6 +25,7 @@ import {
 } from '../lib/speechFallback.ts';
 import type { SolidName } from '../lib/solidNames.ts';
 import { readStored, writeStored } from '../lib/storage.ts';
+import { split } from '../lib/split.tsx';
 import { useFollowEnd } from '../lib/useFollowEnd.ts';
 import { useSay } from '../lib/useSay.ts';
 import type {
@@ -41,12 +42,15 @@ import type {
   UserVocabWord,
 } from '../types.ts';
 import { Feedback, SpokenLine } from './Feedback.tsx';
+import { LiveInvite } from './LiveInvite.tsx';
 import { Icon } from './Icon.tsx';
 import { Model } from './Model.tsx';
 import { useSilkSignal } from './Silk.tsx';
 import { TalkSummarySheet } from './TalkSummarySheet.tsx';
 import { Arriving, ListenButton, Sheet } from './ui.tsx';
 import { VoiceDock } from './VoiceDock.tsx';
+
+const LiveCallView = split(() => import('./LiveCallView.tsx').then((m) => m.LiveCallView));
 
 interface TalkViewProps {
   token: string;
@@ -120,6 +124,8 @@ export function TalkView(props: TalkViewProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [openSheet, setOpenSheet] = useState<OpenSheet>(null);
+  /** A live talk fills the screen. */
+  const [calling, setCalling] = useState(false);
   const [selectedTurnId, setSelectedTurnId] = useState<string | null>(null);
 
   const vadRef = useRef<HandsFreeVadController | null>(null);
@@ -225,6 +231,7 @@ export function TalkView(props: TalkViewProps) {
   }, [props.token, props.user.id]);
 
   useEffect(() => {
+    if (props.user.isPro) void LiveCallView.preload().catch(() => undefined);
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -565,6 +572,47 @@ export function TalkView(props: TalkViewProps) {
     />
   );
 
+  const canCall = Boolean(props.user.isPro || (props.quota?.liveSecRemaining ?? 0) > 0);
+  const call = async () => {
+    if (!canCall) {
+      props.onOpenWaitlist();
+      return;
+    }
+    if (props.quota?.liveSecRemaining === 0) {
+      setErrorMsg(t.liveLimit);
+      return;
+    }
+    activeRef.current = false;
+    await vadRef.current?.stop();
+    vadRef.current = null;
+    setPhase('idle');
+    setErrorMsg(null);
+    setCalling(true);
+  };
+  if (calling) {
+    return (
+      <Suspense fallback={<div className="call" />}>
+        <LiveCallView
+          token={props.token}
+          t={t}
+          targetAccent={props.targetAccent}
+          who={ownTopic.trim() || `Tilora · ${topicLabels[topic]}`}
+          context={ownTopic.trim() ? `${topic}: ${ownTopic.trim()}` : topic}
+          onQuotaUpdated={props.onQuotaUpdated}
+          onLeave={(end) => {
+            setCalling(false);
+            void fetchChatThreads(props.token, 'live_coach').then(setThreads, () => undefined);
+            if (!end?.threadId) return;
+            // What was said becomes the open conversation, and can be looked back on
+            void handleSelectThread(end.threadId).then(() => {
+              if (end.turnsCount > 1) setOpenSheet('summary');
+            });
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   return (
     <div className="talk-wrap">
       <section className="talk" aria-label={t.navTalk}>
@@ -572,6 +620,16 @@ export function TalkView(props: TalkViewProps) {
           <button type="button" className="talk-topic" onClick={() => setOpenSheet('settings')}>
             <span>{ownTopic.trim() || topicLabels[topic]}</span>
             <Icon name="down" size={18} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn brand"
+            aria-label={t.liveTitle}
+            title={t.liveTitle}
+            disabled={busy}
+            onClick={() => void call()}
+          >
+            <Icon name="phone" />
           </button>
           {turns.length > 1 && activeThreadId && (
             <button
@@ -613,6 +671,12 @@ export function TalkView(props: TalkViewProps) {
                 <div>
                   <h1>{t.talkPickTitle}</h1>
                   <p className="muted">{t.talkPickSub}</p>
+                  <LiveInvite
+                    t={t}
+                    isPro={canCall}
+                    secondsLeft={props.quota?.liveSecRemaining ?? null}
+                    onCall={() => void call()}
+                  />
                   <div className="topics">
                     {TOPICS.map((item) => (
                       <button
@@ -796,7 +860,7 @@ export function TalkView(props: TalkViewProps) {
           t={t}
           say={say}
           threadId={activeThreadId}
-          turnsCount={turns.length}
+          turnsCount={turns.filter((turn) => turn.heardText).length}
           clarity={averageClarity(turns)}
           againLabel={t.talkNew}
           onKept={props.onVocabUsedInChat}
@@ -920,47 +984,52 @@ function TurnView(props: {
 
   return (
     <>
-      <div className="learner" aria-current={props.isShown || undefined}>
-        <SpokenLine
-          text={turn.heardText || turn.intendedEnglish}
-          words={clarity === null ? [] : turn.words}
-        />
-        {props.isLast && mistake ? (
-          <p className="learner-fix">
-            <s lang="en">{mistake.said}</s> <b lang="en">{mistake.correct}</b>
-          </p>
-        ) : (
-          props.isLast &&
-          fix && (
+      {/* In a live talk the partner speaks first */}
+      {(turn.heardText || turn.intendedEnglish) && (
+        <div className="learner" aria-current={props.isShown || undefined}>
+          <SpokenLine
+            text={turn.heardText || turn.intendedEnglish}
+            words={clarity === null ? [] : turn.words}
+          />
+          {props.isLast && mistake ? (
             <p className="learner-fix">
-              <b lang="en">{fix.word}</b>: {fix.how_to_fix_uz}
+              <s lang="en">{mistake.said}</s> <b lang="en">{mistake.correct}</b>
             </p>
-          )
-        )}
-        {props.isLast &&
-          !mistake &&
-          !fix &&
-          turn.betterVariant &&
-          turn.betterVariant !== turn.heardText && (
-            <p className="learner-fix">
-              {t.betterTitle}: <b lang="en">{turn.betterVariant}</b>
-            </p>
-          )}
-        <div className="learner-foot">
-          {turn.pending ? (
-            <span className="learner-wait" role="status">
-              <span className="spinner" />
-              {t.analysing}
-            </span>
           ) : (
-            <span className="num">{clarity === null ? '' : t.understood(clarity)}</span>
+            props.isLast &&
+            fix && (
+              <p className="learner-fix">
+                <b lang="en">{fix.word}</b>: {fix.how_to_fix_uz}
+              </p>
+            )
           )}
-          <button type="button" onClick={props.onOpen}>
-            {t.feedbackOpen}
-            <Icon name="right" size={16} />
-          </button>
+          {props.isLast &&
+            !mistake &&
+            !fix &&
+            turn.betterVariant &&
+            turn.betterVariant !== turn.heardText && (
+              <p className="learner-fix">
+                {t.betterTitle}: <b lang="en">{turn.betterVariant}</b>
+              </p>
+            )}
+          {!turn.live && (
+            <div className="learner-foot">
+              {turn.pending ? (
+                <span className="learner-wait" role="status">
+                  <span className="spinner" />
+                  {t.analysing}
+                </span>
+              ) : (
+                <span className="num">{clarity === null ? '' : t.understood(clarity)}</span>
+              )}
+              <button type="button" onClick={props.onOpen}>
+                {t.feedbackOpen}
+                <Icon name="right" size={16} />
+              </button>
+            </div>
+          )}
         </div>
-      </div>
+      )}
       {turn.aiReply && (
         <div className={props.isLast ? 'partner' : 'partner past'}>
           <p className="read" lang="en">

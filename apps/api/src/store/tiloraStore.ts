@@ -65,6 +65,10 @@ export interface AccountAuthState {
 }
 
 export interface ChatTurnRecord {
+  /** Role-plays: goals reached by the end of the saved lines. */
+  goalsDone?: string[];
+  /** Said in a live talk, where single sentences are not analysed. */
+  live?: boolean;
   id: string;
   createdAt: string;
   heardText: string;

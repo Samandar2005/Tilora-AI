@@ -59,6 +59,8 @@ export interface DailyQuota {
   accentTestsRemaining: number;
   voiceSecRemaining: number;
   examsRemaining: number;
+  /** Seconds of live talk left today, for Pro as well. */
+  liveSecRemaining: number;
   isPro: boolean;
 }
 
@@ -166,6 +168,8 @@ export interface Explanation {
 export interface ChatTurnItem {
   /** Role-plays: goals reached by the end of the saved lines. */
   goalsDone?: string[];
+  /** Said in a live talk, where single sentences are not analysed. */
+  live?: boolean;
   id: string;
   createdAt?: string;
   heardText: string;
@@ -290,6 +294,16 @@ export interface SentenceTry {
   word: UserVocabWord;
   quota: DailyQuota;
   userProgress: UserProgressSnapshot | null;
+}
+
+/** How a live talk ended, and where it is saved. */
+export interface LiveCallEnd {
+  reason: 'stop' | 'limit' | 'silence' | 'long' | 'elsewhere' | 'unavailable' | 'pro' | 'lost';
+  seconds: number;
+  threadId: string | null;
+  turnsCount: number;
+  goalsDone: string[];
+  quota: DailyQuota | null;
 }
 
 export type Speaker = 'woman' | 'man' | 'woman2' | 'man2';

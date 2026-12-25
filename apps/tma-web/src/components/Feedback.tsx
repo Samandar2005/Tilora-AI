@@ -75,7 +75,11 @@ export function Feedback(props: {
         ) : (
           !turn.typed && (
             <p className="small muted">
-              {clarity === null ? t.notRated : `${t.understood(clarity)}. ${t.tapWord}`}
+              {clarity !== null
+                ? `${t.understood(clarity)}. ${t.tapWord}`
+                : turn.live
+                  ? t.liveNoDetail
+                  : t.notRated}
             </p>
           )
         )}

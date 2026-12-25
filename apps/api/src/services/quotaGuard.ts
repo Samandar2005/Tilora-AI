@@ -8,6 +8,8 @@ export interface DailyQuotaState {
   accentTestsRemaining: number;
   voiceSecRemaining: number;
   examsRemaining: number;
+  /** Seconds of live talk left today, for Pro as well. */
+  liveSecRemaining: number;
   isPro: boolean;
 }
 
@@ -19,6 +21,7 @@ export const QUOTA_METRICS = [
   'vocabAiUsed',
   'memoryAnalysesUsed',
   'examsUsed',
+  'liveSecUsed',
   'refundsUsed',
 ] as const;
 
@@ -33,6 +36,7 @@ export const EMPTY_DAILY_USAGE: DailyUsage = {
   vocabAiUsed: 0,
   memoryAnalysesUsed: 0,
   examsUsed: 0,
+  liveSecUsed: 0,
   refundsUsed: 0,
 };
 
@@ -67,7 +71,8 @@ export type QuotaType =
   | 'tts_requests'
   | 'vocab_ai'
   | 'memory_analyses'
-  | 'exams';
+  | 'exams'
+  | 'live_seconds';
 
 export class QuotaExceededError extends Error {
   public readonly statusCode = 429;
@@ -80,7 +85,7 @@ export class QuotaExceededError extends Error {
   }
 }
 
-export interface FreeDailyLimits {
+export interface DailyLimits {
   freeAccentTests: number;
   freeVoiceSec: number;
   freeTextTurns: number;
@@ -88,13 +93,22 @@ export interface FreeDailyLimits {
   freeVocabAi: number;
   freeMemoryAnalyses: number;
   freeExams: number;
+  freeLiveSec: number;
+  /** The only thing that Pro does not have without a limit. */
+  proLiveSec: number;
 }
 
 type MeteredMetric = Exclude<QuotaMetric, 'refundsUsed'>;
 
 const METRIC_RULES: Record<
   MeteredMetric,
-  { limitKey: keyof FreeDailyLimits; quotaType: QuotaType; message: string }
+  {
+    limitKey: keyof DailyLimits;
+    /** Without one, Pro has no limit. */
+    proLimitKey?: keyof DailyLimits;
+    quotaType: QuotaType;
+    message: string;
+  }
 > = {
   accentTestsUsed: {
     limitKey: 'freeAccentTests',
@@ -132,6 +146,12 @@ const METRIC_RULES: Record<
     quotaType: 'exams',
     message: 'Bugungi bepul imtihon ishlatib bo‘lingan. Ertaga yangisi ochiladi.',
   },
+  liveSecUsed: {
+    limitKey: 'freeLiveSec',
+    proLimitKey: 'proLiveSec',
+    quotaType: 'live_seconds',
+    message: 'Bugungi jonli suhbat vaqti tugadi.',
+  },
 };
 
 /** Failed AI calls are given back, but only this often: broken audio must not become free calls. */
@@ -143,12 +163,12 @@ const MAX_DAILY_REFUNDS = 5;
  * pass the same check. Redis only holds a copy that the Go voice gateway reads before a turn.
  */
 export class QuotaGuard {
-  private readonly limits: FreeDailyLimits;
+  private readonly limits: DailyLimits;
 
   constructor(
     private readonly persistence: QuotaPersistenceAdapter,
     private readonly redis?: Redis | null,
-    limits: Partial<FreeDailyLimits> = {},
+    limits: Partial<DailyLimits> = {},
   ) {
     this.limits = {
       freeAccentTests: env.FREE_DAILY_ACCENT_TESTS,
@@ -158,6 +178,8 @@ export class QuotaGuard {
       freeVocabAi: env.FREE_DAILY_VOCAB_AI,
       freeMemoryAnalyses: env.FREE_DAILY_MEMORY_ANALYSES,
       freeExams: env.FREE_DAILY_EXAMS,
+      freeLiveSec: env.FREE_DAILY_LIVE_SEC,
+      proLiveSec: env.PRO_DAILY_LIVE_SEC,
       ...limits,
     };
   }
@@ -187,7 +209,8 @@ export class QuotaGuard {
     const usage = await this.persistence.incrementDailyUsage(userId, dateKey, metric, units);
 
     const rule = METRIC_RULES[metric];
-    if (!isPro && usage[metric] - units >= this.limits[rule.limitKey]) {
+    const limitKey = isPro ? rule.proLimitKey : rule.limitKey;
+    if (limitKey && usage[metric] - units >= this.limits[limitKey]) {
       await this.persistence.incrementDailyUsage(userId, dateKey, metric, -units);
       throw new QuotaExceededError(rule.quotaType, rule.message);
     }
@@ -246,6 +269,10 @@ export class QuotaGuard {
       accentTestsRemaining: isPro ? 999 : Math.max(0, this.limits.freeAccentTests - accentTestsUsed),
       voiceSecRemaining: isPro ? 999_999 : Math.max(0, this.limits.freeVoiceSec - voiceSecUsed),
       examsRemaining: isPro ? 999 : Math.max(0, this.limits.freeExams - usage.examsUsed),
+      liveSecRemaining: Math.max(
+        0,
+        (isPro ? this.limits.proLiveSec : this.limits.freeLiveSec) - usage.liveSecUsed,
+      ),
       isPro,
     };
   }

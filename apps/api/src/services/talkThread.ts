@@ -45,6 +45,82 @@ function titleOf(context: string, firstWords: string): string {
   return start ? `${topic}: ${start}` : topic;
 }
 
+const newTurn = (
+  heard: string,
+  reply: string,
+  more: Partial<ChatTurnRecord> = {},
+): ChatTurnRecord => ({
+  id: `turn_${randomUUID().slice(0, 10)}`,
+  createdAt: new Date().toISOString(),
+  heardText: heard,
+  intendedEnglish: heard,
+  betterVariant: '',
+  upgradeReasonUz: '',
+  aiReply: reply,
+  turnStatus: 'continue_chat',
+  retryTarget: '',
+  intelligibilityPct: null,
+  cefr: '',
+  ...more,
+});
+
+const linesOf = (exchanges: ReadonlyArray<{ heard: string; said: string }>) =>
+  exchanges.flatMap(({ heard, said }) => [
+    ...(heard ? [{ role: 'user' as const, text: heard }] : []),
+    ...(said ? [{ role: 'ai' as const, text: said }] : []),
+  ]);
+
+/**
+ * Saves a finished live talk as one conversation, which can be summed up and continued in writing.
+ * A scene is saved the way the scenes page does it: every line on its own.
+ */
+export async function saveExchanges(
+  store: TiloraStore,
+  params: {
+    userId: string;
+    targetAccent: AccentTarget;
+    exchanges: ReadonlyArray<{ heard: string; said: string }>;
+    /** A free talk has a topic, a role-play a scene. */
+    context?: string;
+    scene?: { slug: string; mode: string; title: string };
+    goalsDone?: string[];
+  },
+): Promise<ChatThreadRecord> {
+  const { scene, exchanges } = params;
+  const first = exchanges.find((item) => item.heard)?.heard ?? '';
+  const common = { userId: params.userId, targetAccent: params.targetAccent };
+  if (scene) {
+    const lines = linesOf(exchanges).slice(-30);
+    return store.upsertChatThread({
+      ...common,
+      kind: 'roleplay',
+      title: `${scene.mode}: ${scene.title}`.slice(0, 120),
+      contextPreset: scene.slug,
+      customContext: scene.mode,
+      historyJson: lines,
+      turnsJson: lines.map(({ role, text }, i) =>
+        newTurn(role === 'user' ? text : '', role === 'ai' ? text : '', {
+          ...(i === lines.length - 1 && params.goalsDone?.length
+            ? { goalsDone: params.goalsDone }
+            : {}),
+        }),
+      ),
+    });
+  }
+  const { preset, own } = splitContext(params.context ?? '');
+  return store.upsertChatThread({
+    ...common,
+    kind: 'live_coach',
+    title: titleOf(params.context ?? '', first),
+    contextPreset: preset,
+    customContext: own,
+    turnsJson: exchanges
+      .map(({ heard, said }) => newTurn(heard, said, { live: true }))
+      .slice(-MAX_TURNS),
+    historyJson: linesOf(exchanges).slice(-MAX_LINES),
+  });
+}
+
 /** Saves what was said and what the partner answered; the analysis follows with `completeTurn`. */
 export async function openTurn(
   store: TiloraStore,
@@ -58,21 +134,10 @@ export async function openTurn(
     typed: boolean;
   },
 ): Promise<{ thread: ChatThreadRecord; turnId: string }> {
-  const turn: ChatTurnRecord = {
-    id: `turn_${randomUUID().slice(0, 10)}`,
-    createdAt: new Date().toISOString(),
-    heardText: params.heard,
-    intendedEnglish: params.heard,
-    betterVariant: '',
-    upgradeReasonUz: '',
-    aiReply: params.answer.reply,
+  const turn = newTurn(params.heard, params.answer.reply, {
     nextReplyIdeas: params.answer.ideas,
-    turnStatus: 'continue_chat',
-    retryTarget: '',
-    intelligibilityPct: null,
-    cefr: '',
     ...(params.typed ? { typed: true } : {}),
-  };
+  });
   const save = async () => {
     const existing = params.threadId
       ? await store.getChatThread(params.userId, params.threadId)
