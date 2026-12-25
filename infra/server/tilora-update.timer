@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for a new version of Tilora every minute
+
+[Timer]
+OnBootSec=20s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

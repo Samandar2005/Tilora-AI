@@ -1,0 +1,9 @@
+[Unit]
+Description=Copy the database of Tilora
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /opt/tilora/app/infra/server/backup.sh daily
+Nice=10

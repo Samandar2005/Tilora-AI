@@ -1,0 +1,9 @@
+[Unit]
+Description=Copy the database of Tilora every night (03:00 in Tashkent)
+
+[Timer]
+OnCalendar=*-*-* 22:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

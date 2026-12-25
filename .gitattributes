@@ -1,0 +1,5 @@
+# Read by Linux, also when they were edited on Windows
+*.sh text eol=lf
+*.service text eol=lf
+*.timer text eol=lf
+Caddyfile text eol=lf

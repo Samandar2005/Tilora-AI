@@ -1,7 +1,13 @@
-# Public entrance of the server: HTTPS certificates are issued and renewed automatically.
-# API_DOMAIN must already point (DNS A record) to this server.
-{$API_DOMAIN} {
+# Public entrance of the server: the site and the API on one address, with HTTPS certificates that are
+# issued and renewed automatically. SITE_DOMAIN must already point (DNS A record) to this server.
+{$SITE_DOMAIN} {
 	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
 
 	# Only the containers talk to these, over the private Docker network
 	@internal path /api/v1/internal /api/v1/internal/*
@@ -9,11 +15,39 @@
 		respond 404
 	}
 
+	@api path /api/* /health
+	handle @api {
+		reverse_proxy api:3000 {
+			# A new version takes some seconds to start: requests wait for it instead of failing
+			lb_try_duration 25s
+			lb_try_interval 300ms
+		}
+	}
+
 	handle /ws/* {
 		reverse_proxy voice-gateway:8080
 	}
 
+	# The commit that is running here
+	handle /version.txt {
+		root * /public
+		header Cache-Control no-store
+		file_server
+	}
+
+	# Files with a hash in their name never change. One that is gone is gone: a page in its place would be
+	# kept for a year
+	handle /assets/* {
+		root * /srv
+		@there file
+		header @there Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
 	handle {
-		reverse_proxy api:3000
+		root * /srv
+		header Cache-Control no-cache
+		try_files {path} /index.html
+		file_server
 	}
 }

@@ -1,0 +1,13 @@
+# What a server image must never get, or does not need
+.env
+.env.*
+.git
+.data
+**/node_modules
+**/dist
+**/build
+**/__pycache__
+apps/mobile
+training
+training-data
+*.docx

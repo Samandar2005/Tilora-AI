@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import { loadLanguage } from './i18n/translations.ts';
+import { followNewVersions } from './lib/newVersion.ts';
 import { LANGUAGE_STORAGE_KEY, readStored } from './lib/storage.ts';
 import './fonts.css';
 import './styles.css';
@@ -27,4 +28,5 @@ async function start(): Promise<void> {
   );
 }
 
+followNewVersions();
 void start();

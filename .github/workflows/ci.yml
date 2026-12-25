@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: secret-guard
     services:
-      # Same version as production (infra/docker-compose.oracle.yml)
+      # Same version as production (infra/docker-compose.server.yml)
       postgres:
         image: postgres:16-alpine
         env:
@@ -91,13 +91,18 @@ jobs:
 
       - name: Validate docker-compose and Caddyfile
         env:
-          API_DOMAIN: api.example.test
+          SITE_DOMAIN: example.test
           POSTGRES_PASSWORD: ci-only
         run: |
           cp .env.example .env
-          docker compose -f infra/docker-compose.oracle.yml config --quiet
-          docker run --rm -e API_DOMAIN -v "$PWD/infra/caddy:/etc/caddy:ro" caddy:2-alpine \
+          docker compose -f infra/docker-compose.server.yml config --quiet
+          docker run --rm -e SITE_DOMAIN -v "$PWD/infra/caddy:/etc/caddy:ro" caddy:2-alpine \
             caddy validate --config /etc/caddy/Caddyfile
+
+      - name: Test how the server updates itself
+        run: |
+          bash infra/server/test.sh
+          python3 -m json.tool infra/azure/server.json > /dev/null
 
   kokoro-and-gateway-ci:
     name: Validate Kokoro TTS (Python) & Voice Gateway (Go)

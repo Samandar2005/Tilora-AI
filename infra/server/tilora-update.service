@@ -1,0 +1,11 @@
+[Unit]
+Description=Bring Tilora to the newest version on GitHub
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /opt/tilora/app/infra/server/update.sh
+TimeoutStartSec=45min
+Nice=10

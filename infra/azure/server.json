@@ -1,0 +1,193 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "One small server that runs all of Tilora. On its first boot it installs itself from GitHub (infra/server/setup.sh) and from then on follows the master branch."
+  },
+  "parameters": {
+    "location": {
+      "type": "string",
+      "defaultValue": "swedencentral",
+      "metadata": { "description": "Sweden is the nearest region to Uzbekistan (about 90 ms), and the speech service is there, too." }
+    },
+    "vmSize": {
+      "type": "string",
+      "defaultValue": "Standard_B2als_v2",
+      "metadata": { "description": "2 cores with 4 GB. Standard_B2ats_v2 (1 GB) is free for the first 12 months of an account. It can be changed later; the address and the data stay." }
+    },
+    "dnsLabel": {
+      "type": "string",
+      "defaultValue": "tilora",
+      "metadata": { "description": "The site will be at https://<label>.<location>.cloudapp.azure.com" }
+    },
+    "sshPublicKey": {
+      "type": "string",
+      "metadata": { "description": "The public half of the key that opens the server. There is no password." }
+    },
+    "sshFrom": {
+      "type": "string",
+      "metadata": { "description": "The only address that may sign in over SSH, for example 203.0.113.7/32. Updates do not need it." }
+    }
+  },
+  "variables": {
+    "name": "tilora",
+    "user": "tilora",
+    "domain": "[format('{0}.{1}.cloudapp.azure.com', parameters('dnsLabel'), parameters('location'))]",
+    "firstBoot": "[format('#cloud-config\nruncmd:\n  - [bash, -c, \"curl -fsSL --retry 20 --retry-delay 5 --retry-all-errors https://raw.githubusercontent.com/Samandar2005/Tilora-AI/master/infra/server/setup.sh -o /root/tilora-setup.sh && bash /root/tilora-setup.sh {0} > /var/log/tilora-setup.log 2>&1\"]\n', variables('domain'))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Network/networkSecurityGroups",
+      "apiVersion": "2023-11-01",
+      "name": "[variables('name')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "securityRules": [
+          {
+            "name": "web",
+            "properties": {
+              "priority": 100,
+              "direction": "Inbound",
+              "access": "Allow",
+              "protocol": "Tcp",
+              "sourceAddressPrefix": "*",
+              "sourcePortRange": "*",
+              "destinationAddressPrefix": "*",
+              "destinationPortRanges": ["80", "443"]
+            }
+          },
+          {
+            "name": "web-http3",
+            "properties": {
+              "priority": 110,
+              "direction": "Inbound",
+              "access": "Allow",
+              "protocol": "Udp",
+              "sourceAddressPrefix": "*",
+              "sourcePortRange": "*",
+              "destinationAddressPrefix": "*",
+              "destinationPortRange": "443"
+            }
+          },
+          {
+            "name": "ssh-owner",
+            "properties": {
+              "priority": 120,
+              "direction": "Inbound",
+              "access": "Allow",
+              "protocol": "Tcp",
+              "sourceAddressPrefix": "[parameters('sshFrom')]",
+              "sourcePortRange": "*",
+              "destinationAddressPrefix": "*",
+              "destinationPortRange": "22"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Network/virtualNetworks",
+      "apiVersion": "2023-11-01",
+      "name": "[variables('name')]",
+      "location": "[parameters('location')]",
+      "dependsOn": ["[resourceId('Microsoft.Network/networkSecurityGroups', variables('name'))]"],
+      "properties": {
+        "addressSpace": { "addressPrefixes": ["10.20.0.0/16"] },
+        "subnets": [
+          {
+            "name": "server",
+            "properties": {
+              "addressPrefix": "10.20.0.0/24",
+              "networkSecurityGroup": { "id": "[resourceId('Microsoft.Network/networkSecurityGroups', variables('name'))]" }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Network/publicIPAddresses",
+      "apiVersion": "2023-11-01",
+      "name": "[variables('name')]",
+      "location": "[parameters('location')]",
+      "sku": { "name": "Standard" },
+      "properties": {
+        "publicIPAllocationMethod": "Static",
+        "dnsSettings": { "domainNameLabel": "[parameters('dnsLabel')]" }
+      }
+    },
+    {
+      "type": "Microsoft.Network/networkInterfaces",
+      "apiVersion": "2023-11-01",
+      "name": "[variables('name')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/virtualNetworks', variables('name'))]",
+        "[resourceId('Microsoft.Network/publicIPAddresses', variables('name'))]"
+      ],
+      "properties": {
+        "ipConfigurations": [
+          {
+            "name": "main",
+            "properties": {
+              "privateIPAllocationMethod": "Dynamic",
+              "subnet": { "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', variables('name'), 'server')]" },
+              "publicIPAddress": { "id": "[resourceId('Microsoft.Network/publicIPAddresses', variables('name'))]" }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Compute/virtualMachines",
+      "apiVersion": "2024-03-01",
+      "name": "[variables('name')]",
+      "location": "[parameters('location')]",
+      "dependsOn": ["[resourceId('Microsoft.Network/networkInterfaces', variables('name'))]"],
+      "properties": {
+        "hardwareProfile": { "vmSize": "[parameters('vmSize')]" },
+        "securityProfile": {
+          "securityType": "TrustedLaunch",
+          "uefiSettings": { "secureBootEnabled": true, "vTpmEnabled": true }
+        },
+        "storageProfile": {
+          "imageReference": {
+            "publisher": "Canonical",
+            "offer": "ubuntu-24_04-lts",
+            "sku": "server",
+            "version": "latest"
+          },
+          "osDisk": {
+            "name": "tilora-disk",
+            "createOption": "FromImage",
+            "diskSizeGB": 64,
+            "managedDisk": { "storageAccountType": "Premium_LRS" }
+          }
+        },
+        "osProfile": {
+          "computerName": "[variables('name')]",
+          "adminUsername": "[variables('user')]",
+          "customData": "[base64(variables('firstBoot'))]",
+          "linuxConfiguration": {
+            "disablePasswordAuthentication": true,
+            "ssh": {
+              "publicKeys": [
+                {
+                  "path": "[format('/home/{0}/.ssh/authorized_keys', variables('user'))]",
+                  "keyData": "[parameters('sshPublicKey')]"
+                }
+              ]
+            }
+          }
+        },
+        "networkProfile": {
+          "networkInterfaces": [{ "id": "[resourceId('Microsoft.Network/networkInterfaces', variables('name'))]" }]
+        },
+        "diagnosticsProfile": { "bootDiagnostics": { "enabled": true } }
+      }
+    }
+  ],
+  "outputs": {
+    "site": { "type": "string", "value": "[format('https://{0}', variables('domain'))]" },
+    "signIn": { "type": "string", "value": "[format('ssh {0}@{1}', variables('user'), variables('domain'))]" }
+  }
+}

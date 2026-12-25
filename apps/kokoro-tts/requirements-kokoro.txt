@@ -1,0 +1,4 @@
+# Only for Kokoro's own voices, together with its weights
+kokoro-onnx==0.4.7
+soundfile==0.13.0
+numpy==2.2.2

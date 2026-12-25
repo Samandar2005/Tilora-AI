@@ -23,20 +23,22 @@
 * **Go WebSocket Voice Gateway (`apps/voice-gateway`):** Real-vaqt audio oqimi va Toshkent (`UTC+5`) bo'yicha kunlik kvota nazorati.
 * **CI/CD (`.github/workflows/`):**
   * `ci.yml` — `.env` xavfsizlik tekshiruvi (`secret-guard`), TypeScript `typecheck`/`build`, `Vitest` testlari, Python sintaksis va Go `vet`/`build`.
-  * `deploy.yml` — Docker Compose va Cloudflare Pages uchun avtomatlashtirilgan deploy pipeline.
+  * Deploy: server `master` tarmog'ini o'zi kuzatadi va yangi commitni bir necha daqiqada o'rnatadi (`infra/server/update.sh`). Ishga tushmagan versiya qaytariladi.
 
 ## Loyiha Tuzilmasi
 ```text
 ├── apps/
 │   ├── api/            # Node.js (Fastify + TypeScript + Prisma + Bot + AI Integrations)
-│   ├── tma-web/        # React + Vite Telegram Mini App (Cloudflare Pages)
+│   ├── tma-web/        # React + Vite Telegram Mini App 
 │   ├── mobile/         # Flutter 3.47+ Mobil Ilova (Android/iOS; web bilan bir xil dizayn va umumiy so'zlar; reliz va imzo: apps/mobile/README.md)
 │   ├── voice-gateway/  # Go WebSocket Audio Splitter & Redis Quota Guard
 │   └── kokoro-tts/     # Self-hosted Kokoro-82M ONNX TTS (FastAPI)
 ├── training/           # Whisper LoRA, wav2vec2 Phoneme GOP & Gemini SFT eksport quvuri
 ├── infra/
-│   ├── caddy/Caddyfile            # HTTPS proksi (sertifikat avtomatik)
-│   └── docker-compose.oracle.yml
+│   ├── azure/server.json          # Azure'da serverni ochish shabloni
+│   ├── caddy/                     # Sayt va HTTPS proksi (sertifikat avtomatik)
+│   ├── server/                    # O'rnatish, avto-yangilanish, zaxira nusxa
+│   └── docker-compose.server.yml
 └── .github/workflows/
 ```
 
@@ -72,15 +74,18 @@
    npm run training:fetch-datasets
    npm run training:export-sft
    ```
-6. Docker Compose orqali barcha servislarni ko'tarish. Avval `.env` da `JWT_SECRET`, `INTERNAL_GATEWAY_SECRET` va `POSTGRES_PASSWORD` ga alohida yangi qiymat kiriting (`openssl rand -hex 32`); ularsiz yoki `.env.example` dagi dev qiymatlar bilan servislar ishga tushmaydi. `API_DOMAIN` ga API domenini yozing: uning DNS `A` yozuvi serverga qaragan, 80 va 443 portlar ochiq bo'lsin. HTTPS sertifikatini Caddy o'zi oladi, boshqa portlar tashqariga ochilmaydi:
+6. Serverga chiqarish (Azure). [Shablonni portalda oching](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2FSamandar2005%2FTilora-AI%2Fmaster%2Finfra%2Fazure%2Fserver.json), ochiq SSH kalitingizni va IP manzilingizni kiriting. Server birinchi yoqilganda o'zini o'zi o'rnatadi: sirlarni yaratadi, saytni yig'adi, HTTPS sertifikatini oladi. Boshqa Ubuntu serverda ham shu ish bitta buyruq bilan bajariladi (domen serverga qaragan, 80 va 443 portlar ochiq bo'lsin):
    ```bash
-   docker compose --env-file .env -f infra/docker-compose.oracle.yml up -d --build
+   curl -fsSL https://raw.githubusercontent.com/Samandar2005/Tilora-AI/master/infra/server/setup.sh | sudo bash -s -- <DOMEN>
    ```
+   AI kalitlarini o'z kompyuteringizdagi `.env` dan yuboring (qiymatlar ekranga chiqmaydi), `TILORA_SERVER=tilora@<DOMEN>`:
+   ```bash
+   npm run server:keys
+   ```
+   Shundan keyin server `master` ni har daqiqada tekshiradi. Qaysi commit ishlayotgani: `https://<DOMEN>/version.txt`. Jurnal: `journalctl -u tilora-update`. Baza nusxalari: `/opt/tilora/backups`.
    Parolni email orqali tiklash uchun `SMTP_URL` va `MAIL_FROM` ni ham kiriting (istalgan SMTP xizmati). Ularsiz tiklash o'chiq turadi.
-7. Serverda Telegram botni ulash. `.env` da `TELEGRAM_WEBHOOK_SECRET` majburiy (`openssl rand -hex 32`), xuddi shu qiymatni Telegram'ga ham bering:
+7. Telegram botni ulash. Webhook sirini server o'zi yaratgan, uni serverning o'zida ishlating:
    ```bash
-   curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
-     -d "url=https://<API_DOMENI>/api/v1/bot/webhook" \
-     -d "secret_token=<TELEGRAM_WEBHOOK_SECRET>"
+   sudo bash -c 'source /opt/tilora/.env && curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
+     -d "url=https://$SITE_DOMAIN/api/v1/bot/webhook" -d "secret_token=$TELEGRAM_WEBHOOK_SECRET"'
    ```
-8. Web ilovani Cloudflare Pages'ga chiqarish (`deploy.yml`): GitHub'da `CLOUDFLARE_API_TOKEN` va `CLOUDFLARE_ACCOUNT_ID` sirlaridan tashqari `VITE_API_BASE_URL` o'zgaruvchisini (Variables) API'ning ochiq `https://` manziliga sozlang.
