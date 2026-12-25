@@ -8,6 +8,7 @@
 **/build
 **/__pycache__
 apps/mobile
+apps/*/test
 training
 training-data
 *.docx
