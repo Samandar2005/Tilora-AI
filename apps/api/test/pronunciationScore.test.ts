@@ -17,6 +17,7 @@ import {
   AzureF0QuotaTracker,
   azureQuotaTracker,
   readAzurePronunciation,
+  whenAzureIsFree,
 } from '../src/integrations/azureF0.js';
 import { audioProviderCooldown, llmProviderCooldown } from '../src/integrations/providerCooldown.js';
 import { buildApp } from '../src/server.js';
@@ -473,5 +474,28 @@ describe('Sentences of the daily test', () => {
   it('needs no special sentence when every sound is fine', () => {
     const fine = [{ ruleId: 9, attempts: 4, avgScore: 91 }];
     expect(ids('2026-12-30', fine)).toEqual(ids('2026-12-30'));
+  });
+});
+
+describe('The free tier of Azure', () => {
+  it('is asked one clip at a time, and not by a long queue', async () => {
+    let atOnce = 0;
+    let most = 0;
+    const done: number[] = [];
+    const ask = (n: number) =>
+      whenAzureIsFree(async () => {
+        atOnce += 1;
+        most = Math.max(most, atOnce);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        atOnce -= 1;
+        if (n === 2) throw new Error('refused');
+        done.push(n);
+      });
+    const answers = await Promise.allSettled([1, 2, 3, 4, 5, 6, 7].map(ask));
+    expect(most).toBe(1);
+    expect(done).toEqual([1, 3, 4, 5, 6]); // a refusal does not hold up the others
+    expect(answers[6]).toMatchObject({ status: 'rejected', reason: { status: 429 } });
+    await ask(8);
+    expect(done.at(-1)).toBe(8);
   });
 });

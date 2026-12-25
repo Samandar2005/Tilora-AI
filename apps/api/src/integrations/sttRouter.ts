@@ -2,7 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { detectAudioContainer, transcodeToWavInRam } from '../audio/ramTranscoder.js';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
-import { isAzureF0Configured } from './azureF0.js';
+import { isAzureF0Configured, whenAzureIsFree } from './azureF0.js';
 import {
   audioProviderCooldown,
   computeCooldownDurationMs,
@@ -148,19 +148,19 @@ async function transcribeWithAzureF0(
   }
 
   const url = `https://${env.AZURE_SPEECH_REGION}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${AZURE_LOCALE[language]}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(url, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Ocp-Apim-Subscription-Key': env.AZURE_SPEECH_KEY,
-        'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=16000',
-      },
-      body: new Uint8Array(wavBuf),
-    });
+    const res = await whenAzureIsFree(() =>
+      fetch(url, {
+        method: 'POST',
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: {
+          'Ocp-Apim-Subscription-Key': env.AZURE_SPEECH_KEY,
+          'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=16000',
+        },
+        body: new Uint8Array(wavBuf),
+      }),
+    );
 
     if (!res.ok) {
       throw new ProviderUnavailableError(`Azure STT HTTP ${res.status}`, { status: res.status });
@@ -169,7 +169,6 @@ async function transcribeWithAzureF0(
     const json = (await res.json()) as { DisplayText?: string };
     return json.DisplayText?.trim() ?? '';
   } finally {
-    clearTimeout(timer);
     if (shouldWipe) {
       wavBuf.fill(0);
     }

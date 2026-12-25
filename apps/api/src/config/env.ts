@@ -6,8 +6,10 @@ import { z } from 'zod';
 /**
  * Loads `.env` from either the monorepo root or current package directory.
  * Avoids throwing if environment variables are injected externally (e.g. Docker).
+ * Tests do not read it: with real keys they would call real services and use up their limits.
  */
 export function loadMonorepoEnv(): void {
+  if (process.env.VITEST === 'true') return;
   const candidates = [
     resolve(process.cwd(), '.env'),
     resolve(process.cwd(), '..', '..', '.env'),
@@ -192,6 +194,8 @@ const EnvSchema = z.object({
 
   AZURE_SPEECH_KEY: z.string().optional().default(''),
   AZURE_SPEECH_REGION: z.string().optional().default(''),
+  /** Clips Azure may listen to at the same time: one with F0, up to a hundred with S0. */
+  AZURE_SPEECH_AT_ONCE: z.coerce.number().int().positive().default(1),
   AZURE_F0_MONTHLY_LIMIT_SEC: z.coerce.number().int().positive().default(18000),
   AZURE_F0_SWITCH_THRESHOLD: z.coerce.number().min(0.1).max(1).default(0.85),
 

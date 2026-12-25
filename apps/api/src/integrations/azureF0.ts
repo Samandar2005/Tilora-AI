@@ -124,6 +124,31 @@ export function isAzureF0Configured(): boolean {
   return Boolean(env.AZURE_SPEECH_KEY.trim() && env.AZURE_SPEECH_REGION.trim());
 }
 
+/** Whoever would wait longer than for these is better served by another provider. */
+const MOST_WAITING = 5;
+const waiting: Array<() => void> = [];
+let listening = 0;
+
+/**
+ * Sends a clip to Azure when it is its turn. The free tier listens to one clip at a time and
+ * refuses every other one with 429, also those of the same learner.
+ */
+export async function whenAzureIsFree<T>(send: () => Promise<T>): Promise<T> {
+  if (listening >= env.AZURE_SPEECH_AT_ONCE) {
+    if (waiting.length >= MOST_WAITING) {
+      throw Object.assign(new Error('Azure Speech is busy'), { status: 429 });
+    }
+    await new Promise<void>((resolve) => waiting.push(resolve)); // takes over the place of another
+  } else listening += 1;
+  try {
+    return await send();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else listening -= 1;
+  }
+}
+
 /** Longest clip the short-audio REST API scores for pronunciation. */
 export const AZURE_PRONUNCIATION_MAX_SEC = 30;
 
@@ -132,7 +157,11 @@ export const AZURE_PRONUNCIATION_MAX_SEC = 30;
  * Never persists audio to disk; works strictly with in-memory Buffers.
  * Returns `null` when the clip holds no speech.
  */
-export async function assessPronunciationWithAzureF0(params: {
+export const assessPronunciationWithAzureF0 = (
+  params: Parameters<typeof assess>[0],
+): ReturnType<typeof assess> => whenAzureIsFree(() => assess(params));
+
+async function assess(params: {
   wavBuffer: Buffer;
   referenceText: string;
   /** The text is what was heard, not a sentence to read: words cannot be missing from it. */

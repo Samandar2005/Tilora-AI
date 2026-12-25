@@ -87,7 +87,7 @@
 * `apps/api/src/audio/speechRhythm.ts` — Javobdagi pauzalar va gapirish tezligini ovozning o'zidan o'lchash
 * `apps/api/src/services/spokenAnswer.ts` — Ovozli javobni matn, sur'at va tushunarlilikka aylantirish (imtihon va uy vazifasi uchun umumiy)
 * `apps/api/src/routes/routeKit.ts` — Yangi endpointlar alohida `routes/*.ts` fayllarida yoziladi, umumiy narsalarni (kirish, kvota, AI zanjirlari) shu beradi
-* `apps/api/src/integrations/azureF0.ts` & `accentAnalyzer.ts` — Azure F0 (85% chegarada Gemini Native Audio ga o'tadi). Ovozni eshitadigan xizmat bo'lmasa ball berilmaydi (`503 PRONUNCIATION_UNAVAILABLE`)
+* `apps/api/src/integrations/azureF0.ts` & `accentAnalyzer.ts` — Azure F0 (85% chegarada Gemini Native Audio ga o'tadi). Ovozni eshitadigan xizmat bo'lmasa ball berilmaydi (`503 PRONUNCIATION_UNAVAILABLE`). Bepul F0 bir vaqtda bitta ovozni tinglaydi, qolganini 429 bilan rad etadi: Azure'ga ovoz faqat `whenAzureIsFree` navbati orqali yuboriladi (`AZURE_SPEECH_AT_ONCE`)
 * `apps/api/src/integrations/sttRouter.ts`, `ttsRouter.ts`, `r2Cache.ts` — STT/TTS fallback (RAM kesh, `gemini-3.8-flash-lite-tts` <-> `gemini-3.8-flash-tts`, `401/403` cooldown) va Cloudflare R2 kesh
 * `apps/api/src/services/quotaGuard.ts`, & `accountService.ts` — Toshkent (`UTC+5`) kunlik kvota guard, akkaunt/profil/CEFR progression va faqat lokal (`APP_ENV=development` + `SEED_PRO_PASSWORD`) seed PRO akkaunt (`samandar_pro`)
 * `apps/api/src/store/tiloraStore.ts` — `PrismaTiloraStore`, `InMemoryTiloraStore` va zero-DB dev uchun diskka matnli chat/profil saqlovchi `FileBackedTiloraStore`
@@ -352,4 +352,5 @@ flutter build appbundle --release --dart-define=API_BASE_URL=https://<API_DOMENI
   * Mikrofon o'chirilganda jimlik yuboriladi: aks holda AI gap tugaganini bilmasdi. Kunlik rejadagi "suhbat" qadamini qo'ng'iroq ham bajaradi.
   * Mobil ilovada jonli suhbat hali yo'q, lekin saytdagi qo'ng'iroqning o'lchangan gaplari ko'rinadi.
   * Tekshiruvlar: API `476/476` (18 tasi Postgres 16 da), TMA `159/159`, `flutter analyze` 0, `flutter test` `173/173`, `stress:50` `50/50`; brauzerda to'rt xil ekranda, 4 tilda, kunduzgi/tungi mavzuda, internetni uzib, "o'lik" qilib va Google'ni uzib sinaldi (soxta Google bilan).
+  * Keyin: Azure kaliti haqiqiy so'rov bilan tekshirildi (ovoz va talaffuz o'lchovi ishlaydi). Testlar `.env` ni o'qimaydi, aks holda haqiqiy kalitlar limitini sarflardi. API testlari `477/477`.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.
