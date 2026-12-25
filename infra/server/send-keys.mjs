@@ -54,7 +54,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   ssh.stdin.end(`${[...keys.values()].join('\n')}\n`);
   ssh.on('close', (code) => {
-    console.log(code === 0 ? 'Tayyor.' : `Yuborilmadi (${code}).`);
+    if (code === 0) console.log('Tayyor.');
+    else if (code !== 255) console.log(`Yuborilmadi (${code}).`);
+    else {
+      console.log(
+        'Serverga ulanib bo‘lmadi. Internet manzilingiz o‘zgargan bo‘lsa, Azure portalida ruxsat bering: tilora serveri -> Networking -> ssh-owner.',
+      );
+    }
     process.exit(code ?? 1);
   });
 }
