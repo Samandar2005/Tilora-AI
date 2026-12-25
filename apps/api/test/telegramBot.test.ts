@@ -151,8 +151,9 @@ describe('What the bot says', () => {
         expect(text).not.toMatch(/[<&]/); // sent as HTML
       }
     }
-    expect(BOT_COPY.uz_latn.remind(0, 0)).not.toContain('kutmoqda');
-    expect(BOT_COPY.en.remind(1, 2)).toContain('1 word and 2 mistakes');
+    expect(BOT_COPY.uz_latn.remind(0, 0, 0)).not.toContain('kutmoqda');
+    expect(BOT_COPY.uz_latn.remind(0, 0, 1)).toContain('1 ta uy vazifasi');
+    expect(BOT_COPY.en.remind(1, 2, 0)).toContain('1 word, 2 mistakes');
   });
 
   it('escapes what the learner said', () => {

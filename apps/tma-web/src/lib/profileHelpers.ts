@@ -71,6 +71,10 @@ export function dayText(iso: string, uiLang: UiLang): string {
   return names.date(day.getUTCDate(), month, day.getUTCFullYear());
 }
 
+/** "28-dekabr" for "2026-12-28": enough for a day that is near. */
+export const nearDayText = (dateKey: string, uiLang: UiLang): string =>
+  dayText(`${dateKey}T07:00:00Z`, uiLang).replace(/,?\s\d{4}(\sг\.)?$/, '');
+
 /** "dushanba" or "Du" for a day like "2026-12-25". */
 export function weekdayText(dateKey: string, uiLang: UiLang, length: 'long' | 'short'): string {
   const day = new Date(`${dateKey}T00:00:00Z`);

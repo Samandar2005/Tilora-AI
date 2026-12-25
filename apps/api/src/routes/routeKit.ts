@@ -18,7 +18,7 @@ import type {
 /** What a request was charged, to be given back when the work fails. */
 export interface Charge {
   quota: DailyQuotaState;
-  metric: 'accentTestsUsed' | 'voiceSecUsed' | 'textTurnsUsed';
+  metric: 'accentTestsUsed' | 'voiceSecUsed' | 'textTurnsUsed' | 'vocabAiUsed';
   amount: number;
 }
 

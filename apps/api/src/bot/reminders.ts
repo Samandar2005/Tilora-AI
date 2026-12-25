@@ -1,4 +1,5 @@
 import { isVocabWordDueToday } from '../domain/vocabEngine.js';
+import { countOpenHomework } from '../services/homework.js';
 import { getTashkentDateKey } from '../services/quotaGuard.js';
 import type { TiloraStore } from '../store/tiloraStore.js';
 import { BOT_COPY } from './botCopy.js';
@@ -44,9 +45,10 @@ export async function sendDueReminders(params: {
   for (const user of learners) {
     if (user.telegramId === null || !(await store.claimReminder(user.id, todayKey))) continue;
     if (user.lastActiveDate === todayKey) continue;
-    const [words, mistakes] = await Promise.all([
+    const [words, mistakes, homework] = await Promise.all([
       store.listVocabWords(user.id),
       store.listMistakes(user.id),
+      countOpenHomework(store, user.id),
     ]);
     const due = (list: Array<Parameters<typeof isVocabWordDueToday>[0]>) =>
       list.filter((item) => isVocabWordDueToday(item, todayKey)).length;
@@ -55,7 +57,7 @@ export async function sendDueReminders(params: {
     const status = await api
       .call('sendMessage', {
         chat_id: Number(user.telegramId),
-        text: copy.remind(due(words), due(mistakes)),
+        text: copy.remind(due(words), due(mistakes), homework),
         reply_markup: {
           inline_keyboard: [
             [{ text: copy.quizBtn, callback_data: 'quiz:next' }],

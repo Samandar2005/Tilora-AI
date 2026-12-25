@@ -11,6 +11,7 @@ import type { RouteKit } from '../routes/routeKit.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import type { ChatThreadRecord, UserRecord } from '../store/tiloraStore.js';
 import { applyUserTurnProgression } from './accountService.js';
+import { creditHomework, isGivenScene } from './homework.js';
 import { QuotaExceededError, type DailyQuotaState } from './quotaGuard.js';
 import { findScene } from './sceneBook.js';
 import { saveExchanges } from './talkThread.js';
@@ -181,6 +182,10 @@ export async function startLiveTalk(params: {
     const said = talk.list.filter((it) => it.heard);
     if (said.length === 0) return { thread: null, goalsDone: [] };
     const goalsDone = scene ? await judgeGoals(kit, scene, talk.list).catch(() => []) : [];
+    if (scene && goalsDone.length > 0) {
+      const score = (goalsDone.length / scene.goals.length) * 100;
+      await creditHomework(store, user.id, { kind: 'scene', slug: scene.slug, score });
+    }
     const thread = await saveExchanges(store, {
       userId: user.id,
       targetAccent: request.targetAccent,
@@ -231,7 +236,12 @@ export async function startLiveTalk(params: {
     stop: AsyncResource.bind(stop),
   };
 
-  if (scene && !user.isPro && !scene.isFreeTier) {
+  if (
+    scene &&
+    !user.isPro &&
+    !scene.isFreeTier &&
+    !(await isGivenScene(store, user.id, scene.slug))
+  ) {
     await stop('pro');
     return live;
   }

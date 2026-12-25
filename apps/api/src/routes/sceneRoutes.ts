@@ -18,6 +18,7 @@ import {
 } from '../prompts/tiloraPrompts.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import { applyUserTurnProgression } from '../services/accountService.js';
+import { creditHomework, isGivenScene } from '../services/homework.js';
 import type { DailyQuotaState } from '../services/quotaGuard.js';
 import { findScene } from '../services/sceneBook.js';
 import type { UserRecord, UserVocabWordRecord } from '../store/tiloraStore.js';
@@ -78,7 +79,9 @@ export function registerSceneRoutes(app: FastifyInstance, kit: RouteKit): void {
   const openScene = async (user: UserRecord, slug: string): Promise<Scene> => {
     const scene = await findScene(store, user.id, slug);
     if (!scene) throw httpError(404, `Ssenariy topilmadi: ${slug}`);
-    if (!user.isPro && !scene.isFreeTier) {
+    const isOpen =
+      user.isPro || scene.isFreeTier || (await isGivenScene(store, user.id, scene.slug));
+    if (!isOpen) {
       throw httpError(403, 'Bu ssenariy Pro obunasida ochiladi.');
     }
     return scene;
@@ -162,6 +165,10 @@ export function registerSceneRoutes(app: FastifyInstance, kit: RouteKit): void {
       activeSpeechSec: seconds,
       feedbackJson: params.feedbackJson,
     });
+    if (goalsDone.length > 0) {
+      const score = (goalsDone.length / scene.goals.length) * 100;
+      await creditHomework(store, user.id, { kind: 'scene', slug: scene.slug, score });
+    }
     const usedWords = await kit.recordVocabUsage(user.id, said, allWords);
     const userProgress = await applyUserTurnProgression(store, user.id, {
       estimatedCefr: readCefr(llm.data, said),

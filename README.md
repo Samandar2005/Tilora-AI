@@ -9,6 +9,7 @@
 * **Jonli Suhbat:** Suhbatdosh darhol javob beradi, tahlil oqim bilan keyinroq keladi; har bir tuzatishga "Nega?" deb so'rash, suhbat xulosasi va iboralarni lug'atga saqlash.
 * **Shaxsiy Ustoz:** Xatolar daftari (takrorlash jadvali bilan), har kimga alohida kunlik reja, 3 daqiqalik daraja testi, haftalik hisobot va AI eslab qolgan ma'lumotlarni tuzatish yoki o'chirish.
 * **Jonli Suhbat (Pro):** Telefondagidek uzluksiz ovozli suhbat: AI gapini istalgan payt bo'lish mumkin, aytilganlar matnda ko'rinadi, oxirida xulosa chiqadi (Gemini Live, WebSocket).
+* **O'qituvchi Paneli:** Guruh kodi bilan qo'shilish, uy vazifasi (ovozli javob, vaziyat, so'zlar, tovush, sinov imtihoni), avtomatik baho va Excel hisobot.
 * **Vaziyatlar va O'z Vaziyati:** Broker, konsul, mijoz yoki shifokor bilan rolli suhbat: har bir rolning o'z ovozi, belgilanib boradigan maqsadlar, foydali iboralar va yakuniy xulosa. O'quvchi oldida turgan suhbatni yozsa, AI undan yangi vaziyat tuzadi.
 * **Tovush Kursi va Ohang:** 12 ta qiyin tovushning har biriga 5 bosqichli kurs (eshitish, farqlash, so'z, gap, suhbat), diktor ortidan takrorlab ikki ohangni chiziqda solishtirish hamda o'z so'zi bilan tuzilgan gapni tekshirish.
 * **Telegram Bot:** Ovozli xabarga ovoz bilan javob, xatoni tuzatish va sababini tushuntirish, tugmali so'z testi hamda o'quvchi o'zi tanlagan soatda kunlik eslatma. Suhbat va so'zlar ilova bilan umumiy.

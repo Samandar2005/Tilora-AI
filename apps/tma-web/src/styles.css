@@ -320,6 +320,10 @@ svg {
   grid-template-columns: 1fr 1fr;
 }
 
+.seg.wrap button:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
 .field {
   display: grid;
   gap: 6px;
@@ -329,6 +333,7 @@ svg {
 
 .field input,
 .field select,
+.field textarea,
 .text-input {
   width: 100%;
   min-height: 46px;
@@ -346,8 +351,21 @@ svg {
   opacity: 0.85;
 }
 
+.field textarea {
+  padding: 11px 13px;
+  font-family: inherit;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.field textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.85;
+}
+
 .field input:focus,
 .field select:focus,
+.field textarea:focus,
 .text-input:focus {
   outline: none;
   border-color: var(--brand-text);
@@ -610,6 +628,11 @@ svg {
   background: var(--brand-soft);
   transform: translateX(calc(var(--at) * (100vw - 20px) / 5));
   transition: transform 0.46s var(--spring);
+}
+
+/* On a page that is not in the bar nothing is chosen */
+.tabbar[data-elsewhere]::before {
+  opacity: 0;
 }
 
 .tabbar button {
@@ -926,6 +949,11 @@ button.row:active {
 .row.is-done strong {
   font-weight: 500;
   color: var(--muted);
+}
+
+/* A teacher's way to the groups, right under the greeting card */
+.teacher-row {
+  margin-top: 18px;
 }
 
 .today-pair {

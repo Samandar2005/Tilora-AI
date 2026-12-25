@@ -1,0 +1,424 @@
+/* ==========================================================================
+   Groups of a teacher, and homework of a student
+   ========================================================================== */
+
+.teacher .page-head h1 {
+  flex: 1;
+}
+
+.teacher .page-head > .icon-btn:first-child {
+  margin-left: -10px;
+}
+
+.teacher > .seg.scroll {
+  margin-bottom: 14px;
+}
+
+.group-new {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+/* ---------- the code, big enough for a classroom ---------- */
+
+.group-code {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  padding: 18px 18px 30px;
+  border-radius: 26px;
+  overflow: hidden;
+  background: var(--window);
+  color: #ffffff;
+}
+
+.group-code::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 14px;
+  background: var(--weave) center / 40px 14px repeat-x;
+}
+
+.group-code p,
+.group-code span {
+  font-size: 14px;
+  color: #dfe4ff;
+}
+
+.group-code strong {
+  display: block;
+  margin: 2px 0 4px;
+  font-size: clamp(38px, 12vw, 56px);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.group-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.group-code .btn {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+@media (hover: hover) {
+  .group-code .btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.26);
+  }
+}
+
+.group-bar {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 14px;
+}
+
+.group-empty {
+  padding: 26px 4px;
+  text-align: center;
+}
+
+.teacher .rows {
+  margin-top: 14px;
+}
+
+.group-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 22px 0 0 -10px;
+}
+
+.group-foot .btn.danger {
+  margin-left: 10px;
+}
+
+/* ---------- students: a table, and on narrow screens a card for each ---------- */
+
+.students {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+}
+
+.students th button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 44px;
+  font-weight: 600;
+  text-align: left;
+}
+
+/* The whole row opens the student */
+.students tbody tr {
+  position: relative;
+}
+
+.students th button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+@media (max-width: 999px) {
+  .students,
+  .students tbody {
+    display: block;
+  }
+
+  .students thead {
+    display: none;
+  }
+
+  .students tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 14px;
+    padding: 12px 16px 14px;
+    border-radius: var(--r-l);
+    background: var(--surface);
+    box-shadow: var(--lift);
+  }
+
+  .students tr + tr {
+    margin-top: 10px;
+  }
+
+  .students th {
+    grid-column: 1 / -1;
+    padding-right: 96px;
+  }
+
+  .students td {
+    font-size: 15px;
+  }
+
+  .students td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  /* The level and the average stand next to the name */
+  .students td:not([data-label]) {
+    position: absolute;
+    top: 12px;
+    right: 14px;
+    display: grid;
+    align-items: center;
+    height: 44px;
+  }
+
+  .students th + td:not([data-label]) {
+    right: 68px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+}
+
+@media (min-width: 1000px) {
+  .students {
+    border-radius: var(--r-l);
+    background: var(--surface);
+    box-shadow: var(--lift);
+  }
+
+  .students :is(th, td) {
+    padding: 9px 12px;
+    border-top: 1px solid var(--line);
+    vertical-align: middle;
+  }
+
+  .students thead th {
+    padding: 14px 12px 10px;
+    border-top: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .students :is(th, td):first-child {
+    padding-left: 18px;
+  }
+
+  .students tbody tr:hover {
+    background: color-mix(in srgb, var(--surface) 94%, var(--brand-text));
+  }
+}
+
+.mark {
+  display: inline-grid;
+  place-items: center;
+  min-width: 42px;
+  height: 30px;
+  padding: 0 8px;
+  flex: none;
+  border-radius: 9px;
+  background: var(--sunk);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.mark.strong {
+  background: var(--strong-soft);
+  color: var(--strong);
+}
+
+.mark.mid {
+  background: var(--mid-soft);
+  color: var(--mid);
+}
+
+.mark.weak {
+  background: var(--weak-soft);
+  color: var(--weak);
+}
+
+.mark.none {
+  background: none;
+  color: var(--muted);
+}
+
+.result-list {
+  display: grid;
+}
+
+.result-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 52px;
+  padding: 8px 0;
+}
+
+.result-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+:is(.result-list, .answer) small {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* ---------- answers and marks ---------- */
+
+.answer {
+  padding: 0 14px;
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--lift);
+}
+
+.answer + .answer {
+  margin-top: -10px;
+}
+
+.answer summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.answer summary::-webkit-details-marker {
+  display: none;
+}
+
+.answer summary > span:first-child {
+  flex: 1;
+}
+
+.answer summary > svg {
+  color: var(--muted);
+  transition: transform 0.2s;
+}
+
+.answer[open] summary > svg {
+  transform: rotate(180deg);
+}
+
+.answer[open] {
+  padding-bottom: 14px;
+}
+
+.answer > * + * {
+  margin-top: 10px;
+}
+
+.answer .read {
+  font-size: 18px;
+  line-height: 1.45;
+}
+
+.answer s {
+  color: var(--muted);
+  text-decoration-color: var(--weak);
+}
+
+.marks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.marks li {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--sunk);
+}
+
+.marks b {
+  font-size: 16px;
+}
+
+.marks span {
+  font-size: 13.5px;
+  line-height: 1.25;
+  color: var(--muted);
+}
+
+.homework-said {
+  padding-left: 14px;
+  border-left: 3px solid var(--line);
+  font-size: 18px;
+  line-height: 1.45;
+}
+
+.homework-question .read {
+  font-size: 23px;
+  line-height: 1.35;
+}
+
+.homework-score {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.homework-score > .num {
+  font-size: 54px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+/* ---------- joining a group, in the profile ---------- */
+
+.group-mine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.group-mine small {
+  display: block;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.group-consent {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--r);
+  background: var(--brand-soft);
+}
+
+@media (min-width: 640px) {
+  .group-bar {
+    grid-template-columns: minmax(0, 360px) auto;
+    justify-content: space-between;
+  }
+}
+
+@media (min-width: 1000px) {
+  .group-code {
+    grid-template-columns: 1fr auto;
+    align-items: end;
+    padding: 24px 26px 36px;
+  }
+}

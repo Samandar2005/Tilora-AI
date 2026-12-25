@@ -501,6 +501,101 @@ export interface WeekReport {
   clarityBefore: number | null;
 }
 
+/** What a teacher can give. Every kind is marked by the app itself, 0-100. */
+export type HomeworkTask =
+  | { kind: 'speak'; question: string }
+  | { kind: 'scene'; slug: string }
+  | { kind: 'sound'; ruleId: number }
+  | { kind: 'exam'; exam: 'MULTILEVEL' | 'IELTS' }
+  | { kind: 'words'; words: Array<{ word: string; meaning: string }> };
+/** A list of words is sent as it was typed; the server adds the meanings. */
+export type HomeworkTaskInput =
+  Exclude<HomeworkTask, { kind: 'words' }> | { kind: 'words'; words: string[] };
+
+/** A marked spoken answer. */
+export interface SpokenHomework {
+  transcript: string;
+  /** Out of ten. */
+  marks: { content: number; grammar: number; vocabulary: number };
+  clarityPct: number | null;
+  mistakes: SpottedMistake[];
+  comment: string;
+}
+
+export interface HomeworkResult {
+  /** The best one so far. */
+  score: number;
+  detail: SpokenHomework | null;
+  attempts: number;
+  submittedAt: string;
+}
+
+export interface GivenHomework {
+  id: string;
+  groupId: string;
+  title: string;
+  task: HomeworkTask;
+  note: string;
+  dueDate: string;
+  doneCount: number;
+}
+
+/** Homework as the student sees it. */
+export interface HomeworkItem extends Omit<GivenHomework, 'doneCount'> {
+  groupName: string;
+  teacherName: string;
+  isLate: boolean;
+  result: HomeworkResult | null;
+}
+
+export interface HomeworkAnswer extends HomeworkResult {
+  userId: string;
+  name: string;
+}
+
+export interface HomeworkTry {
+  score: number;
+  detail: SpokenHomework;
+  result: HomeworkResult;
+  quota: DailyQuota;
+  userProgress: UserProgressSnapshot | null;
+}
+
+/** A group the user has joined. */
+export interface LearningGroup {
+  id: string;
+  name: string;
+  teacherName: string;
+}
+
+/** A group the user teaches. */
+export interface TeachingGroup {
+  id: string;
+  name: string;
+  code: string;
+  /** Opens the bot with the invitation; `null` without a bot. */
+  inviteLink: string | null;
+  studentsCount?: number;
+}
+
+export interface StudentRow {
+  userId: string;
+  name: string;
+  cefrLevel: string;
+  weekMinutes: number;
+  lastActiveDate: string | null;
+  clarityPct: number | null;
+  weakRuleId: number | null;
+  results: Record<string, { score: number; submittedAt: string; isLate: boolean }>;
+  average: number | null;
+}
+
+export interface GroupDetail {
+  group: TeachingGroup;
+  students: StudentRow[];
+  homework: GivenHomework[];
+}
+
 export interface UsedLearnedWordChip {
   id: string;
   word: string;

@@ -448,6 +448,56 @@ describe.each([
       expect((await after.getUserById(stays.id))?.id).toBe(stays.id);
     });
 
+    it('keeps groups, their members and the best result of each homework', async () => {
+      const [teacher, first, second] = [await createAccount(), await createAccount(), await createAccount()];
+      const code = `C${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+      const group = await store.createGroup(teacher.id, 'B2 kechki', code);
+      expect(await store.getGroupByCode(code)).toEqual(group);
+      expect(await store.getGroupByCode('NOBODY')).toBeNull();
+      await store.addMember(group.id, first.id);
+      await store.addMember(group.id, second.id);
+      await store.addMember(group.id, first.id);
+      expect((await store.listMembers(group.id)).map((user) => user.id)).toEqual([first.id, second.id]);
+      expect(await store.listGroups(teacher.id)).toMatchObject([{ id: group.id, studentsCount: 2 }]);
+      expect(await store.listMemberships(first.id)).toMatchObject([
+        { id: group.id, name: 'B2 kechki', teacherName: teacher.displayName },
+      ]);
+      expect((await store.updateGroup(group.id, { name: 'C1' })).name).toBe('C1');
+
+      const later = await store.createHomework({
+        groupId: group.id, task: { kind: 'sound', ruleId: 1 }, note: '', dueDate: '2027-01-09',
+      }); // prettier-ignore
+      const sooner = await store.createHomework({
+        groupId: group.id, task: { kind: 'speak', question: 'Why?' }, note: 'x', dueDate: '2027-01-02',
+      }); // prettier-ignore
+      expect((await store.listHomework([group.id])).map((it) => it.id)).toEqual([sooner.id, later.id]);
+      expect(await store.listHomework([])).toEqual([]);
+      expect(await store.getHomework(sooner.id)).toEqual(sooner);
+
+      const detail = {
+        transcript: 'Because.', marks: { content: 5, grammar: 5, vocabulary: 5 },
+        clarityPct: null, mistakes: [], comment: 'ok',
+      }; // prettier-ignore
+      const save = (score: number, userId = first.id) =>
+        store.saveHomeworkResult({ homeworkId: sooner.id, userId, score, detail: { ...detail, comment: `${score}` } });
+      expect(await save(60)).toMatchObject({ score: 60, attempts: 1 });
+      expect(await save(40)).toMatchObject({ score: 60, attempts: 2, detail: { comment: '60' } });
+      expect(await save(90)).toMatchObject({ score: 90, attempts: 3, detail: { comment: '90' } });
+      await save(10, second.id);
+
+      const reopened = opened.reopen();
+      expect(await reopened.listHomeworkResults([sooner.id, later.id])).toHaveLength(2);
+      expect(await reopened.listHomeworkResults([sooner.id], first.id)).toMatchObject([{ score: 90 }]);
+      expect(await store.removeMember(group.id, second.id)).toBe(true);
+      expect(await store.removeMember(group.id, second.id)).toBe(false);
+      await store.deleteUser(first.id); // takes the membership and the results along
+      expect(await store.listMembers(group.id)).toEqual([]);
+      await store.deleteHomework(later.id);
+      await store.deleteUser(teacher.id);
+      expect(await store.getGroup(group.id)).toBeNull();
+      expect(await store.getHomework(sooner.id)).toBeNull();
+    });
+
     it('keeps scenes for their owner only, newest first', async () => {
       const [mine, other] = [await createAccount(), await createAccount()];
       const scene = {

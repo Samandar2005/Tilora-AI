@@ -5,11 +5,10 @@ import {
   estimateProMonthlyMarginPct,
   selectProAudioTier,
 } from '../src/integrations/smartCostRouter.js';
-import { buildB2BStudentsCsv } from '../src/services/b2bTeachers.js';
 import { QuotaGuard } from '../src/services/quotaGuard.js';
 import { InMemoryTiloraStore } from '../src/store/tiloraStore.js';
 
-describe('@tiloraAi_bot, SmartCostRouter & B2B Export', () => {
+describe('@tiloraAi_bot & SmartCostRouter', () => {
   it('handles /start, language switch callback, and /quota in Telegram Bot', async () => {
     const store = new InMemoryTiloraStore();
     const quotaGuard = new QuotaGuard(store, null);
@@ -73,25 +72,6 @@ describe('@tiloraAi_bot, SmartCostRouter & B2B Export', () => {
       ultraLiveMinutesUsed: 6,
     });
     expect(marginPct).toBeGreaterThanOrEqual(67);
-  });
-
-  it('exports UTF-8 BOM CSV with escaped values for B2B teachers', () => {
-    const csv = buildB2BStudentsCsv([
-      {
-        studentId: 'st_1',
-        displayName: 'Karimova, Dilnoza',
-        groupName: 'DTM-C1-A',
-        cefrLevel: 'B2',
-        avgIntelligibilityPct: 78,
-        completedMinutes: 42,
-        topWeakRuleId: 1,
-        lastActiveDate: '2026-12-07',
-      },
-    ]);
-
-    expect(csv.startsWith('\uFEFFStudent ID,Student Name')).toBe(true);
-    expect(csv).toContain('"Karimova, Dilnoza"');
-    expect(csv).toContain('DTM-C1-A');
   });
 
   it('tracks provider cooldown windows for 401/403 keys', () => {

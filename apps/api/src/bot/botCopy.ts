@@ -37,7 +37,13 @@ export interface BotCopy {
   remindOff: string;
   remindStop: string;
   /** Words and mistakes that wait today. */
-  remind: (words: number, mistakes: number) => string;
+  remind: (words: number, mistakes: number, homework: number) => string;
+
+  /** An invitation to a teacher's group: joining means being seen by them. */
+  invite: (teacher: string, group: string) => string;
+  joinBtn: string;
+  joined: (group: string) => string;
+  inviteGone: string;
 
   commands: Record<'talk' | 'quiz' | 'remind' | 'limit' | 'sounds' | 'help', string>;
 }
@@ -85,8 +91,14 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     remindSet: (h) => `Kelishdik, har kuni soat ${hour(h)} da eslataman.`,
     remindOff: 'Eslatma o‘chirildi.',
     remindStop: 'Eslatmani o‘chirish',
-    remind: (words, mistakes) =>
-      `Bugungi mashq vaqti keldi.${words + mistakes > 0 ? `\n\nSizni kutmoqda: ${[words > 0 && `${words} ta so‘z`, mistakes > 0 && `${mistakes} ta xato`].filter(Boolean).join(' va ')}.` : ''}\n\nInglizcha bitta ovozli xabar yuboring: kuningiz qanday o‘tyapti?`,
+    remind: (words, mistakes, homework) =>
+      `Bugungi mashq vaqti keldi.${words + mistakes + homework > 0 ? `\n\nSizni kutmoqda: ${[homework > 0 && `${homework} ta uy vazifasi`, words > 0 && `${words} ta so‘z`, mistakes > 0 && `${mistakes} ta xato`].filter(Boolean).join(', ')}.` : ''}\n\nInglizcha bitta ovozli xabar yuboring: kuningiz qanday o‘tyapti?`,
+    invite: (teacher, group) =>
+      `${teacher} sizni “${group}” guruhiga taklif qilyapti.\n\nQo‘shilsangiz, ustoz ismingiz, darajangiz, mashq vaqtingiz va uy vazifalaringiz natijasini ko‘radi. Suhbatlaringizni ko‘rmaydi. Guruhdan istalgan payt chiqasiz.`,
+    joinBtn: 'Guruhga qo‘shilish',
+    joined: (group) =>
+      `“${group}” guruhiga qo‘shildingiz. Uy vazifalari ilovaning “Bugun” sahifasida chiqadi.`,
+    inviteGone: 'Bu taklif endi ishlamaydi. Ustozingizdan yangi kod so‘rang.',
     commands: {
       talk: 'Yangi suhbat',
       quiz: 'So‘z testi',
@@ -135,8 +147,14 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     remindSet: (h) => `Келишдик, ҳар куни соат ${hour(h)} да эслатаман.`,
     remindOff: 'Эслатма ўчирилди.',
     remindStop: 'Эслатмани ўчириш',
-    remind: (words, mistakes) =>
-      `Бугунги машқ вақти келди.${words + mistakes > 0 ? `\n\nСизни кутмоқда: ${[words > 0 && `${words} та сўз`, mistakes > 0 && `${mistakes} та хато`].filter(Boolean).join(' ва ')}.` : ''}\n\nИнглизча битта овозли хабар юборинг: кунингиз қандай ўтяпти?`,
+    remind: (words, mistakes, homework) =>
+      `Бугунги машқ вақти келди.${words + mistakes + homework > 0 ? `\n\nСизни кутмоқда: ${[homework > 0 && `${homework} та уй вазифаси`, words > 0 && `${words} та сўз`, mistakes > 0 && `${mistakes} та хато`].filter(Boolean).join(', ')}.` : ''}\n\nИнглизча битта овозли хабар юборинг: кунингиз қандай ўтяпти?`,
+    invite: (teacher, group) =>
+      `${teacher} сизни “${group}” гуруҳига таклиф қиляпти.\n\nҚўшилсангиз, устоз исмингиз, даражангиз, машқ вақтингиз ва уй вазифаларингиз натижасини кўради. Суҳбатларингизни кўрмайди. Гуруҳдан исталган пайт чиқасиз.`,
+    joinBtn: 'Гуруҳга қўшилиш',
+    joined: (group) =>
+      `“${group}” гуруҳига қўшилдингиз. Уй вазифалари илованинг “Бугун” саҳифасида чиқади.`,
+    inviteGone: 'Бу таклиф энди ишламайди. Устозингиздан янги код сўранг.',
     commands: {
       talk: 'Янги суҳбат',
       quiz: 'Сўз тести',
@@ -185,8 +203,14 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     remindSet: (h) => `Договорились, буду напоминать каждый день в ${hour(h)}.`,
     remindOff: 'Напоминание отключено.',
     remindStop: 'Отключить напоминание',
-    remind: (words, mistakes) =>
-      `Пора позаниматься.${words + mistakes > 0 ? `\n\nВас ждут: ${[words > 0 && `слов: ${words}`, mistakes > 0 && `ошибок: ${mistakes}`].filter(Boolean).join(', ')}.` : ''}\n\nПришлите одно голосовое на английском: как проходит ваш день?`,
+    remind: (words, mistakes, homework) =>
+      `Пора позаниматься.${words + mistakes + homework > 0 ? `\n\nВас ждут: ${[homework > 0 && `домашних заданий: ${homework}`, words > 0 && `слов: ${words}`, mistakes > 0 && `ошибок: ${mistakes}`].filter(Boolean).join(', ')}.` : ''}\n\nПришлите одно голосовое на английском: как проходит ваш день?`,
+    invite: (teacher, group) =>
+      `${teacher} приглашает вас в группу “${group}”.\n\nПосле вступления преподаватель увидит ваше имя, уровень, время занятий и результаты домашних заданий. Ваши разговоры он не увидит. Выйти из группы можно в любой момент.`,
+    joinBtn: 'Вступить в группу',
+    joined: (group) =>
+      `Вы в группе “${group}”. Домашние задания появятся в приложении на странице “Сегодня”.`,
+    inviteGone: 'Это приглашение больше не действует. Попросите у преподавателя новый код.',
     commands: {
       talk: 'Новый разговор',
       quiz: 'Тест по словам',
@@ -235,8 +259,14 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     remindSet: (h) => `Agreed, I will remind you every day at ${hour(h)}.`,
     remindOff: 'The reminder is off.',
     remindStop: 'Stop reminding me',
-    remind: (words, mistakes) =>
-      `Time to practise.${words + mistakes > 0 ? `\n\nWaiting for you: ${[words > 0 && `${words} word${words === 1 ? '' : 's'}`, mistakes > 0 && `${mistakes} mistake${mistakes === 1 ? '' : 's'}`].filter(Boolean).join(' and ')}.` : ''}\n\nSend one voice message in English: how is your day going?`,
+    remind: (words, mistakes, homework) =>
+      `Time to practise.${words + mistakes + homework > 0 ? `\n\nWaiting for you: ${[homework > 0 && `homework (${homework})`, words > 0 && `${words} word${words === 1 ? '' : 's'}`, mistakes > 0 && `${mistakes} mistake${mistakes === 1 ? '' : 's'}`].filter(Boolean).join(', ')}.` : ''}\n\nSend one voice message in English: how is your day going?`,
+    invite: (teacher, group) =>
+      `${teacher} invites you to the group “${group}”.\n\nIf you join, the teacher sees your name, level, practice time and homework results. Your talks are not shown. You can leave at any time.`,
+    joinBtn: 'Join the group',
+    joined: (group) =>
+      `You are in the group “${group}”. Homework appears on the Today page of the app.`,
+    inviteGone: 'This invitation no longer works. Ask your teacher for a new code.',
     commands: {
       talk: 'New talk',
       quiz: 'Word quiz',

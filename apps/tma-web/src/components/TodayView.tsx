@@ -9,14 +9,18 @@ import type {
   DailyVocabPayload,
   DayPlan,
   ExamKind,
+  HomeworkItem,
   PhonemeStat,
   PhoneticRule,
   PlanStep,
+  ScenarioItem,
+  TeachingGroup,
   UiLang,
   UserProfile,
   WeekReport,
 } from '../types.ts';
 import { CountUp } from './CountUp.tsx';
+import { HomeworkList } from './HomeworkList.tsx';
 import { Icon } from './Icon.tsx';
 import { Model, type Subject } from './Model.tsx';
 import { Silk } from './Silk.tsx';
@@ -137,6 +141,11 @@ export function TodayView(props: {
   vocab: DailyVocabPayload | null;
   rules: PhoneticRule[];
   stats: PhonemeStat[];
+  scenarios: ScenarioItem[];
+  /** Homework of the student's groups. */
+  homework: HomeworkItem[];
+  /** The groups of a teacher. */
+  teaching: TeachingGroup[];
   accountButton: ReactNode;
   /** The page is on screen again: what was done elsewhere has to be ticked off. */
   onShown: () => void;
@@ -146,6 +155,8 @@ export function TodayView(props: {
   onOpenExam: (kind: ExamKind) => void;
   onPickGoal: (goal: string) => void;
   onPickDay: (examDate: string | null) => void;
+  onOpenHomework: (item: HomeworkItem) => void;
+  onOpenTeacher: () => void;
 }) {
   const t = TRANSLATIONS[props.uiLang];
   const { user } = props;
@@ -274,6 +285,33 @@ export function TodayView(props: {
           </span>
         </div>
       </button>
+
+      {props.teaching.length > 0 && (
+        <div className="rows teacher-row">
+          <button type="button" className="row" onClick={props.onOpenTeacher}>
+            <span className="plan-thing">
+              <Model subject={{ solid: 'cap' }} />
+            </span>
+            <span className="row-main">
+              <strong>{t.teacherTitle}</strong>
+              <span>
+                {t.teacherStudents(
+                  props.teaching.reduce((sum, group) => sum + (group.studentsCount ?? 0), 0),
+                )}
+              </span>
+            </span>
+            <Icon name="right" />
+          </button>
+        </div>
+      )}
+
+      <HomeworkList
+        homework={props.homework}
+        scenarios={props.scenarios}
+        t={t}
+        uiLang={props.uiLang}
+        onOpen={props.onOpenHomework}
+      />
 
       {askGoal && (
         <section className="block section">

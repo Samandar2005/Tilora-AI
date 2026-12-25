@@ -61,6 +61,7 @@ import { registerCoachRoutes } from './routes/coachRoutes.js';
 import { registerExamRoutes } from './routes/examRoutes.js';
 import { registerSoundRoutes } from './routes/soundRoutes.js';
 import type { Charge, RouteKit } from './routes/routeKit.js';
+import { registerGroupRoutes } from './routes/groupRoutes.js';
 import { registerLiveRoutes } from './routes/liveRoutes.js';
 import { registerSceneRoutes } from './routes/sceneRoutes.js';
 import { registerTalkRoutes } from './routes/talkRoutes.js';
@@ -76,7 +77,6 @@ import {
   serializePublicUser,
 } from './services/accountService.js';
 import { AttemptLimiter } from './services/attemptLimiter.js';
-import { buildB2BStudentsCsv, type StudentSpeakingRow } from './services/b2bTeachers.js';
 import { ensureDailyWords } from './services/dailyWords.js';
 import { buildPasswordResetMail, createMailer, type SendMail } from './services/mailer.js';
 import {
@@ -246,7 +246,12 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   await app.register(cors, {
     origin: env.TMA_ALLOWED_ORIGIN === '*' ? true : env.TMA_ALLOWED_ORIGIN.split(','),
-    exposedHeaders: ['X-TTS-Provider', 'X-TTS-Latency-Ms', 'X-TTS-Speed-Applied'],
+    exposedHeaders: [
+      'X-TTS-Provider',
+      'X-TTS-Latency-Ms',
+      'X-TTS-Speed-Applied',
+      'Content-Disposition', // the name of a report
+    ],
   });
   await app.register(multipart, {
     limits: { fileSize: 5 * 1024 * 1024, files: 1 },
@@ -1128,35 +1133,6 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     return { ok: true };
   });
 
-  // 11) Tilora Teachers B2B CSV/Excel Export Endpoint
-  app.post('/api/v1/b2b/export.csv', async (req, reply) => {
-    await requireAuth(req);
-    const body = z
-      .object({
-        rows: z
-          .array(
-            z.object({
-              studentId: z.string(),
-              displayName: z.string(),
-              groupName: z.string(),
-              cefrLevel: z.string(),
-              avgIntelligibilityPct: z.number(),
-              completedMinutes: z.number(),
-              topWeakRuleId: z.number().int().min(1).max(12).nullable(),
-              lastActiveDate: z.string(),
-            }),
-          )
-          .min(1)
-          .max(500),
-      })
-      .parse(req.body);
-
-    const csv = buildB2BStudentsCsv(body.rows as StudentSpeakingRow[]);
-    reply.header('Content-Type', 'text/csv; charset=utf-8');
-    reply.header('Content-Disposition', 'attachment; filename="tilora-b2b-report.csv"');
-    return csv;
-  });
-
   // 12) Daily Personalized Vocabulary (~10 words/day) + 10 Context Sentences + Chat Loop
   app.get('/api/v1/vocab/daily', async (req) => {
     const claims = await requireAuth(req);
@@ -1340,6 +1316,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   registerTalkRoutes(app, kit);
   registerExamRoutes(app, kit);
   registerCoachRoutes(app, kit);
+  registerGroupRoutes(app, kit);
   registerSceneRoutes(app, kit);
   registerLiveRoutes(app, kit, deps.openLiveVoiceFn ?? openGeminiLive);
   registerSoundRoutes(app, kit);

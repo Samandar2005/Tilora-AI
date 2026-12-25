@@ -25,8 +25,21 @@ import { Model } from './Model.tsx';
 import { ListenButton, Segmented } from './ui.tsx';
 import { WordSentence } from './WordSentence.tsx';
 
+export type ReviewStart = 'words' | 'mistakes' | { only: string[] };
 type Filter = 'today' | 'due' | 'all' | 'mastered';
 const SENTENCES_PER_WORD = 10;
+
+/** The cards of a homework: those still to be learned, or all of them for another round. */
+export function pickCards(
+  only: readonly string[],
+  due: readonly UserVocabWord[],
+  all: readonly UserVocabWord[],
+): UserVocabWord[] {
+  const wanted = new Set(only.map((word) => word.toLowerCase()));
+  const isWanted = (item: UserVocabWord) => wanted.has(item.word.toLowerCase());
+  const open = due.filter(isWanted);
+  return open.length > 0 ? open : all.filter(isWanted);
+}
 
 function withWord(vocab: DailyVocabPayload, word: UserVocabWord): DailyVocabPayload {
   const patch = (list: UserVocabWord[]) => list.map((w) => (w.id === word.id ? word : w));
@@ -56,8 +69,8 @@ export function WordsView(props: {
   uiLang: UiLang;
   targetAccent: AccentTarget;
   vocab: DailyVocabPayload | null;
-  /** Opens this deck as soon as it has arrived. */
-  startReview: 'words' | 'mistakes' | null;
+  /** Opens this deck as soon as it has arrived; `only` holds the words of a homework. */
+  startReview: ReviewStart | null;
   onReviewStarted: () => void;
   accountButton: ReactNode;
   onVocabUpdated: (next: DailyVocabPayload) => void;
@@ -69,7 +82,9 @@ export function WordsView(props: {
   const t = TRANSLATIONS[props.uiLang];
   const say = useSay(props.token, props.targetAccent);
   const { vocab } = props;
-  const [tab, setTab] = useState<'words' | 'mistakes'>(props.startReview ?? 'words');
+  const [tab, setTab] = useState<'words' | 'mistakes'>(
+    props.startReview === 'mistakes' ? 'mistakes' : 'words',
+  );
   const [reviewingMistakes, setReviewingMistakes] = useState(false);
   const [filter, setFilter] = useState<Filter>('today');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -94,8 +109,10 @@ export function WordsView(props: {
     : (vocab.dueWords ?? vocab.allWords.filter((w) => isVocabWordDueOnDate(w, vocab.dateKey)));
 
   useEffect(() => {
-    if (props.startReview !== 'words' || !vocab) return;
-    if (dueWords.length > 0) setDeck(dueWords);
+    const start = props.startReview;
+    if (!start || start === 'mistakes' || !vocab) return;
+    const cards = start === 'words' ? dueWords : pickCards(start.only, dueWords, vocab.allWords);
+    if (cards.length > 0) setDeck(cards);
     props.onReviewStarted();
   }, [props.startReview, vocab]);
 

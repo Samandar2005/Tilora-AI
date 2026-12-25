@@ -7,10 +7,12 @@ import type {
   AccentTarget,
   DailyQuota,
   LearnerMemoryProfile,
+  LearningGroup,
   UiLang,
   UserProfile,
 } from '../types.ts';
 import { LoginForm, RegisterForm, type AuthSession } from './AuthForms.tsx';
+import { GroupsSection } from './GroupsSection.tsx';
 import { Icon } from './Icon.tsx';
 import { MemorySection } from './MemorySection.tsx';
 import { SecuritySection } from './SecuritySection.tsx';
@@ -36,6 +38,8 @@ export function AccountSheet(props: {
   theme: 'light' | 'dark';
   memory: LearnerMemoryProfile | null;
   authMode: AuthMode;
+  groups: LearningGroup[];
+  isTeacher: boolean;
   onClose: () => void;
   onPreferences: (next: Preferences) => void;
   onThemeChange: (theme: 'light' | 'dark') => void;
@@ -44,6 +48,8 @@ export function AccountSheet(props: {
   onMemoryUpdated: (memory: LearnerMemoryProfile | null) => void;
   onOpenWaitlist: () => void;
   onTestLevel: () => void;
+  onGroupsChanged: () => void;
+  onOpenTeacher: () => void;
   onLogout: () => void;
   onSessionReplaced: (session: AuthSession) => void;
   onDeleted: () => void;
@@ -196,6 +202,15 @@ export function AccountSheet(props: {
           t={t}
           memory={props.memory}
           onMemoryUpdated={props.onMemoryUpdated}
+        />
+
+        <GroupsSection
+          token={props.token}
+          t={t}
+          groups={props.groups}
+          isTeacher={props.isTeacher}
+          onChanged={props.onGroupsChanged}
+          onOpenTeacher={props.onOpenTeacher}
         />
       </div>
 

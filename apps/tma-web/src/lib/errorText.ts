@@ -17,6 +17,15 @@ export function errorText(err: unknown, t: TranslationPack): string {
     ANSWER_TOO_SHORT: t.errTooShort,
     SCENE_REFUSED: t.errScene,
     ANSWER_TOO_LONG: t.errTooLong,
+    WRONG_CODE: t.errWrongCode,
+    GROUP_NOT_FOUND: t.errGroupGone,
+    HOMEWORK_NOT_FOUND: t.errGroupGone,
+    OWN_GROUP: t.errOwnGroup,
+    GROUP_FULL: t.errGroupFull,
+    TOO_MANY_GROUPS: t.errGroupLimit,
+    TOO_MUCH_HOMEWORK: t.errGroupLimit,
+    NO_ATTEMPTS_LEFT: t.errNoAttempts,
+    HOMEWORK_CLOSED: t.errHomeworkClosed,
   };
   if (known[err.code]) return known[err.code];
   if (err.status === 409) return t.errTaken;

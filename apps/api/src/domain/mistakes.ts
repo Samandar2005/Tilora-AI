@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Where the learner made a mistake. */
-export type MistakeSource = 'talk' | 'exam' | 'scene' | 'sentence';
+export type MistakeSource = 'talk' | 'exam' | 'scene' | 'sentence' | 'homework';
 
 export interface SpottedMistake {
   /** The learner's own words. */

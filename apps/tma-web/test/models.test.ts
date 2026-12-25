@@ -4,13 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SCENARIO_SEEDS } from '../../api/src/domain/scenarios.ts';
 import { UZBEK_L1_RULES } from '../../api/src/domain/phonetics.ts';
 import { CountUp } from '../src/components/CountUp.tsx';
-import { thingOf } from '../src/components/ScenesView.tsx';
 import { SoundsView } from '../src/components/SoundsView.tsx';
 import { loadLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
 import { celebrate, flightOf, heldAt, throwCard } from '../src/lib/motion.ts';
 import { poseCount } from '../src/lib/mouth.ts';
 import { PAIRS, soundName } from '../src/lib/soundName.ts';
 import { MAX_PARTS, SOLIDS } from '../src/lib/solids.ts';
+import { thingOf } from '../src/lib/things.ts';
 import type { PhoneticRule, ScenarioItem, UiLang } from '../src/types.ts';
 
 await Promise.all((['uz_cyrl', 'ru', 'en'] as const).map(loadLanguage));

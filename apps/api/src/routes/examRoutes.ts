@@ -1,14 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { isSilentWav, transcodeToWavInRam } from '../audio/ramTranscoder.js';
-import { countWords, firstSeconds, measureRhythm } from '../audio/speechRhythm.js';
-import { pickExamSet, type ExamTask } from '../domain/exams.js';
-import { PronunciationUnavailableError } from '../integrations/accentAnalyzer.js';
-import { averageClarity, gradeExam, type ExamAnswer } from '../integrations/examGrader.js';
-import { NoSpeechError } from '../integrations/sttRouter.js';
+import { countWords } from '../audio/speechRhythm.js';
+import { pickExamSet } from '../domain/exams.js';
+import { averageClarity, gradeExam } from '../integrations/examGrader.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import { applyUserTurnProgression } from '../services/accountService.js';
+import { creditHomework } from '../services/homework.js';
 import { noteMistakes } from '../services/mistakeNotebook.js';
+import { readSpokenAnswer } from '../services/spokenAnswer.js';
 import type {
   ExamAttemptRecord,
   ExamAttemptSummary,
@@ -22,61 +21,11 @@ const RESUME_MS = 3 * 60 * 60 * 1000;
 const FREE_LEVEL_TEST_MS = 7 * 24 * 60 * 60 * 1000;
 /** Recording and network never stop at exactly the same moment. */
 const EXTRA_ANSWER_SEC = 10;
-/** Azure scores clips of up to 30 s; the cut falls into a pause before that. */
-const LISTENED_SEC = 28;
 
 const canContinue = (attempt: ExamAttemptSummary, now = Date.now()) =>
   !attempt.finishedAt && now - Date.parse(attempt.startedAt) < RESUME_MS;
 
 export function registerExamRoutes(app: FastifyInstance, kit: RouteKit): void {
-  /** Turns a clip into text and measurements. The clip itself is wiped by the caller. */
-  const readAnswer = async (
-    user: UserRecord,
-    task: ExamTask,
-    audio: Buffer,
-    mimeType: string,
-    seconds: number,
-  ): Promise<ExamAnswer> => {
-    const silent = { taskId: task.id, transcript: '', seconds, rhythm: null, clarityPct: null };
-    if (isSilentWav(audio)) return silent;
-    const sessionUuid = createAnonymousSessionUuid();
-    const { transcript } = await kit.transcribe({ audioBuffer: audio, mimeType, sessionUuid });
-    if (!transcript.trim()) return silent;
-
-    const wav = await transcodeToWavInRam(audio, mimeType).catch(() => null);
-    if (!wav) return { ...silent, transcript };
-    let sample: Buffer | null = null;
-    try {
-      const answer = { ...silent, transcript, rhythm: measureRhythm(wav.wavBuffer, transcript) };
-      if (!task.rateVoice || countWords(transcript) < 5) return answer;
-      sample = firstSeconds(wav.wavBuffer, LISTENED_SEC);
-      const isWhole = sample.byteLength === wav.wavBuffer.byteLength;
-      const said = isWhole
-        ? transcript
-        : (await kit.transcribe({ audioBuffer: sample, mimeType: 'audio/wav', sessionUuid }))
-            .transcript;
-      const voice = await kit.rateVoice({
-        wav: sample,
-        said,
-        question: task.question,
-        targetAccent: user.targetAccent,
-        uiLang: user.uiLang,
-        sessionUuid,
-      });
-      await kit.recordSounds(user.id, voice.sounds);
-      return { ...answer, clarityPct: voice.score };
-    } catch (err) {
-      // The words are safe; without a listener the exam is marked without pronunciation
-      if (!(err instanceof PronunciationUnavailableError) && !(err instanceof NoSpeechError)) {
-        console.warn('[Exam] Talaffuz o‘lchanmadi:', err instanceof Error ? err.message : err);
-      }
-      return { ...silent, transcript, rhythm: measureRhythm(wav.wavBuffer, transcript) };
-    } finally {
-      sample?.fill(0);
-      if (wav.wavBuffer !== audio) wav.wavBuffer.fill(0);
-    }
-  };
-
   const loadAttempt = async (userId: string, id: string): Promise<ExamAttemptRecord> => {
     const attempt = await kit.store.getExamAttempt(userId, id);
     if (!attempt) throw httpError(404, 'Imtihon topilmadi.', 'EXAM_NOT_FOUND');
@@ -148,7 +97,17 @@ export function registerExamRoutes(app: FastifyInstance, kit: RouteKit): void {
       if (seconds > task.answerSec + EXTRA_ANSWER_SEC) {
         throw httpError(413, 'Javob ajratilgan vaqtdan uzun.', 'ANSWER_TOO_LONG');
       }
-      const answer = await readAnswer(user, task, audio, mimeType, seconds);
+      const answer = {
+        taskId: task.id,
+        seconds,
+        ...(await readSpokenAnswer(kit, {
+          user,
+          question: task.question,
+          rateVoice: Boolean(task.rateVoice),
+          audio,
+          mimeType,
+        })),
+      };
       await kit.store.saveExamAnswer(user.id, attempt.id, answer);
       return { heard: Boolean(answer.transcript), answered: attempt.answers.length + 1 };
     } finally {
@@ -181,6 +140,11 @@ export function registerExamRoutes(app: FastifyInstance, kit: RouteKit): void {
     });
     await noteMistakes(kit.store, user.id, report.mistakes, 'exam');
     const isLevelTest = attempt.kind === 'LEVEL';
+    if (!isLevelTest) {
+      const highest = attempt.kind === 'IELTS' ? 9 : 75;
+      const score = (report.score / highest) * 100;
+      await creditHomework(kit.store, user.id, { kind: 'exam', exam: attempt.kind, score });
+    }
     if (isLevelTest) {
       await kit.store.updateUserProfile(user.id, { levelTestedAt: new Date().toISOString() });
     }

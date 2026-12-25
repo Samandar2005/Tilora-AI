@@ -12,6 +12,7 @@ import {
 } from '../lib/apiClient.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import { errorText } from '../lib/errorText.ts';
+import { thingOf } from '../lib/things.ts';
 import { celebrate } from '../lib/motion.ts';
 import {
   isPhraseUsed,
@@ -38,7 +39,6 @@ import type {
 import { KeepPhrase } from './Correction.tsx';
 import { Icon } from './Icon.tsx';
 import { Model } from './Model.tsx';
-import { thingOf } from './ScenesView.tsx';
 import { useSilkSignal } from './Silk.tsx';
 import { TalkSummarySheet } from './TalkSummarySheet.tsx';
 import { ListenButton } from './ui.tsx';

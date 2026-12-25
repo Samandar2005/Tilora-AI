@@ -115,6 +115,9 @@ function today(uiLang: UiLang, over: Partial<ComponentProps<typeof TodayView>> =
       vocab: vocab(4),
       rules: [rule],
       stats: [{ ruleId: 1, attempts: 3, avgScore: 58 }],
+      scenarios: [],
+      homework: [],
+      teaching: [],
       accountButton: null,
       onShown: nothing,
       onTalk: nothing,
@@ -375,7 +378,7 @@ describe('Practice screens', () => {
   });
 
   it('locks Pro scenes for free learners only', () => {
-    const scenes = (isPro: boolean) =>
+    const scenes = (isPro: boolean, givenScenes: string[] = []) =>
       renderToStaticMarkup(
         createElement(ScenesView, {
           ...common,
@@ -384,6 +387,9 @@ describe('Practice screens', () => {
           quota,
           startExam: null,
           onExamOpened: nothing,
+          givenScenes,
+          startScene: null,
+          onSceneOpened: nothing,
           scenarios: [scene('free', true), scene('paid', false)],
           ownScenes: [],
           onOwnScenes: nothing,
@@ -394,6 +400,7 @@ describe('Practice screens', () => {
       );
     expect(scenes(false).match(/Pro<\/span>/g)).toHaveLength(1);
     expect(scenes(true)).not.toMatch(/Pro<\/span>/);
+    expect(scenes(false, ['paid'])).not.toMatch(/Pro<\/span>/); // a teacher gave it
   });
 
   it('gives every icon-only button a name', () => {

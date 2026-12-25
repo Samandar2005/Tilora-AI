@@ -4,11 +4,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { SCENARIO_SEEDS } from '../../api/src/domain/scenarios.ts';
 import { SCENE_THINGS, sceneOfCatalog, sceneOfOwn } from '../../api/src/domain/scenes.ts';
 import { SceneRoom } from '../src/components/SceneRoom.tsx';
-import { ScenesView, thingOf } from '../src/components/ScenesView.tsx';
+import { ScenesView } from '../src/components/ScenesView.tsx';
 import { loadLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
 import { isPhraseUsed, openingOf, savedGoals, toSavedRoleplay } from '../src/lib/roleplay.ts';
 import { SOLID_NAMES } from '../src/lib/solidNames.ts';
 import { SOLIDS } from '../src/lib/solids.ts';
+import { thingOf } from '../src/lib/things.ts';
 import type { ScenarioItem, UserProfile } from '../src/types.ts';
 
 await Promise.all((['uz_cyrl', 'ru', 'en'] as const).map(loadLanguage));
@@ -113,6 +114,9 @@ describe('The scenes page', () => {
           quota: null,
           startExam: null,
           onExamOpened: nothing,
+          givenScenes: [],
+          startScene: null,
+          onSceneOpened: nothing,
           accountButton: null,
           onQuotaUpdated: nothing,
           onProgressUpdated: nothing,

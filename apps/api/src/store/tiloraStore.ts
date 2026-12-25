@@ -16,6 +16,13 @@ import { mistakeKey, type MistakeSource, type SpottedMistake } from '../domain/m
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { SCENARIO_SEEDS } from '../domain/scenarios.js';
 import { addSoundScore } from '../domain/sounds.js';
+import type {
+  GroupRecord,
+  HomeworkRecord,
+  HomeworkResultRecord,
+  HomeworkTask,
+  SpokenHomework,
+} from '../domain/homework.js';
 import type { OwnSceneRecord, ScenarioRecord } from '../domain/scenes.js';
 import type { CourseBest, SoundCourseRecord } from '../domain/soundCourse.js';
 import type { Activity } from '../domain/weekReport.js';
@@ -401,6 +408,31 @@ export interface TiloraStore extends QuotaPersistenceAdapter {
   ): Promise<UserRecord[]>;
   /** Marks today's reminder as sent. Only the first caller of a day gets `true`. */
   claimReminder(userId: string, todayKey: string): Promise<boolean>;
+  /** A teacher's groups, oldest first. */
+  listGroups(teacherId: string): Promise<Array<GroupRecord & { studentsCount: number }>>;
+  getGroup(id: string): Promise<GroupRecord | null>;
+  getGroupByCode(code: string): Promise<GroupRecord | null>;
+  createGroup(teacherId: string, name: string, code: string): Promise<GroupRecord>;
+  updateGroup(id: string, patch: { name?: string; code?: string }): Promise<GroupRecord>;
+  deleteGroup(id: string): Promise<void>;
+  listMembers(groupId: string): Promise<UserRecord[]>;
+  /** Groups a student has joined. */
+  listMemberships(userId: string): Promise<Array<GroupRecord & { teacherName: string }>>;
+  addMember(groupId: string, userId: string): Promise<void>;
+  removeMember(groupId: string, userId: string): Promise<boolean>;
+  /** Homework of some groups, by its last day. */
+  listHomework(groupIds: readonly string[]): Promise<HomeworkRecord[]>;
+  getHomework(id: string): Promise<HomeworkRecord | null>;
+  createHomework(input: Omit<HomeworkRecord, 'id' | 'createdAt'>): Promise<HomeworkRecord>;
+  deleteHomework(id: string): Promise<void>;
+  listHomeworkResults(
+    homeworkIds: readonly string[],
+    userId?: string,
+  ): Promise<HomeworkResultRecord[]>;
+  /** Counts an attempt and keeps the best one. Returns what is kept. */
+  saveHomeworkResult(
+    input: Pick<HomeworkResultRecord, 'homeworkId' | 'userId' | 'score' | 'detail'>,
+  ): Promise<HomeworkResultRecord>;
   /** Scenes the learner made, newest first. */
   listOwnScenes(userId: string): Promise<OwnSceneRecord[]>;
   getOwnScene(userId: string, id: string): Promise<OwnSceneRecord | null>;
@@ -453,6 +485,50 @@ function oldestFirst<T extends { status: string; createdAt: string }>(rows: T[])
 /**
  * PostgreSQL-backed store via Prisma Client.
  */
+const groupOf = (row: {
+  id: string;
+  teacherId: string;
+  name: string;
+  code: string;
+  createdAt: Date;
+}): GroupRecord => ({
+  id: row.id,
+  teacherId: row.teacherId,
+  name: row.name,
+  code: row.code,
+  createdAt: row.createdAt.toISOString(),
+});
+const homeworkOf = (row: {
+  id: string;
+  groupId: string;
+  taskJson: Prisma.JsonValue;
+  note: string;
+  dueDate: string;
+  createdAt: Date;
+}): HomeworkRecord => ({
+  id: row.id,
+  groupId: row.groupId,
+  task: row.taskJson as unknown as HomeworkTask,
+  note: row.note,
+  dueDate: row.dueDate,
+  createdAt: row.createdAt.toISOString(),
+});
+const resultOf = (row: {
+  homeworkId: string;
+  userId: string;
+  score: number;
+  detailJson: Prisma.JsonValue;
+  attempts: number;
+  submittedAt: Date;
+}): HomeworkResultRecord => ({
+  homeworkId: row.homeworkId,
+  userId: row.userId,
+  score: row.score,
+  detail: row.detailJson as unknown as SpokenHomework | null,
+  attempts: row.attempts,
+  submittedAt: row.submittedAt.toISOString(),
+});
+
 export class PrismaTiloraStore implements TiloraStore {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -1101,6 +1177,129 @@ export class PrismaTiloraStore implements TiloraStore {
     return (await this.getDailyPlan(userId, dateKey)) ?? steps;
   }
 
+  public async listGroups(teacherId: string) {
+    const rows = await this.prisma.studyGroup.findMany({
+      where: { teacherId },
+      orderBy: { createdAt: 'asc' },
+      include: { _count: { select: { members: true } } },
+    });
+    return rows.map(({ _count, ...row }) => ({ ...groupOf(row), studentsCount: _count.members }));
+  }
+
+  public async getGroup(id: string): Promise<GroupRecord | null> {
+    const row = await this.prisma.studyGroup.findUnique({ where: { id } });
+    return row && groupOf(row);
+  }
+
+  public async getGroupByCode(code: string): Promise<GroupRecord | null> {
+    const row = await this.prisma.studyGroup.findUnique({ where: { code } });
+    return row && groupOf(row);
+  }
+
+  public async createGroup(teacherId: string, name: string, code: string): Promise<GroupRecord> {
+    return groupOf(await this.prisma.studyGroup.create({ data: { teacherId, name, code } }));
+  }
+
+  public async updateGroup(id: string, patch: { name?: string; code?: string }) {
+    return groupOf(await this.prisma.studyGroup.update({ where: { id }, data: patch }));
+  }
+
+  public async deleteGroup(id: string): Promise<void> {
+    await this.prisma.studyGroup.deleteMany({ where: { id } });
+  }
+
+  public async listMembers(groupId: string): Promise<UserRecord[]> {
+    const rows = await this.prisma.groupMember.findMany({
+      where: { groupId },
+      orderBy: { joinedAt: 'asc' },
+      include: { user: true },
+    });
+    return rows.map((row) => this.mapUser(row.user, false));
+  }
+
+  public async listMemberships(userId: string) {
+    const rows = await this.prisma.groupMember.findMany({
+      where: { userId },
+      orderBy: { joinedAt: 'asc' },
+      include: { group: { include: { teacher: { select: { displayName: true } } } } },
+    });
+    return rows.map(({ group: { teacher, ...group } }) => ({
+      ...groupOf(group),
+      teacherName: teacher.displayName,
+    }));
+  }
+
+  public async addMember(groupId: string, userId: string): Promise<void> {
+    await this.prisma.groupMember.createMany({
+      data: [{ groupId, userId }],
+      skipDuplicates: true,
+    });
+  }
+
+  public async removeMember(groupId: string, userId: string): Promise<boolean> {
+    return (await this.prisma.groupMember.deleteMany({ where: { groupId, userId } })).count > 0;
+  }
+
+  public async listHomework(groupIds: readonly string[]): Promise<HomeworkRecord[]> {
+    if (groupIds.length === 0) return [];
+    const rows = await this.prisma.homework.findMany({
+      where: { groupId: { in: [...groupIds] } },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+    });
+    return rows.map(homeworkOf);
+  }
+
+  public async getHomework(id: string): Promise<HomeworkRecord | null> {
+    const row = await this.prisma.homework.findUnique({ where: { id } });
+    return row && homeworkOf(row);
+  }
+
+  public async createHomework(
+    input: Omit<HomeworkRecord, 'id' | 'createdAt'>,
+  ): Promise<HomeworkRecord> {
+    const { task, ...data } = input;
+    return homeworkOf(
+      await this.prisma.homework.create({
+        data: { ...data, taskJson: task as unknown as Prisma.InputJsonValue },
+      }),
+    );
+  }
+
+  public async deleteHomework(id: string): Promise<void> {
+    await this.prisma.homework.deleteMany({ where: { id } });
+  }
+
+  public async listHomeworkResults(
+    homeworkIds: readonly string[],
+    userId?: string,
+  ): Promise<HomeworkResultRecord[]> {
+    if (homeworkIds.length === 0) return [];
+    const rows = await this.prisma.homeworkResult.findMany({
+      where: { homeworkId: { in: [...homeworkIds] }, userId },
+    });
+    return rows.map(resultOf);
+  }
+
+  public async saveHomeworkResult(
+    input: Pick<HomeworkResultRecord, 'homeworkId' | 'userId' | 'score' | 'detail'>,
+  ): Promise<HomeworkResultRecord> {
+    const { homeworkId, userId, score, detail } = input;
+    const where = { homeworkId_userId: { homeworkId, userId } };
+    const detailJson = (detail ?? undefined) as Prisma.InputJsonValue | undefined;
+    const row = await this.prisma.homeworkResult.upsert({
+      where,
+      create: { homeworkId, userId, score, detailJson },
+      update: { attempts: { increment: 1 } },
+    });
+    if (row.attempts === 1 || row.score >= score) return resultOf(row);
+    // Only a better one replaces it, also when two arrive together
+    await this.prisma.homeworkResult.updateMany({
+      where: { homeworkId, userId, score: { lt: score } },
+      data: { score, detailJson, submittedAt: new Date() },
+    });
+    return resultOf(await this.prisma.homeworkResult.findUniqueOrThrow({ where }));
+  }
+
   public async listOwnScenes(userId: string): Promise<OwnSceneRecord[]> {
     const rows = await this.prisma.ownScene.findMany({
       where: { userId },
@@ -1519,6 +1718,10 @@ export class InMemoryTiloraStore implements TiloraStore {
   protected readonly remindedOn = new Map<string, string>();
   protected readonly courses = new Map<string, SoundCourseRecord[]>();
   protected ownScenes: Array<OwnSceneRecord & { userId: string }> = [];
+  protected groups: GroupRecord[] = [];
+  protected members: Array<{ groupId: string; userId: string }> = [];
+  protected homework: HomeworkRecord[] = [];
+  protected homeworkResults: HomeworkResultRecord[] = [];
   protected readonly waitlist = new Map<
     string,
     { id: string; desiredPlan: string; note?: string }
@@ -1779,6 +1982,11 @@ export class InMemoryTiloraStore implements TiloraStore {
     this.phonemeStats.delete(userId);
     this.courses.delete(userId);
     this.ownScenes = this.ownScenes.filter((own) => own.userId !== userId);
+    for (const group of this.groups.filter((item) => item.teacherId === userId)) {
+      await this.deleteGroup(group.id);
+    }
+    this.members = this.members.filter((member) => member.userId !== userId);
+    this.homeworkResults = this.homeworkResults.filter((item) => item.userId !== userId);
     this.memoryProfiles.delete(userId);
     this.waitlist.delete(userId);
     for (const [id, thread] of this.chatThreads) {
@@ -2200,6 +2408,148 @@ export class InMemoryTiloraStore implements TiloraStore {
     return this.plans.get(key) ?? steps;
   }
 
+  public async listGroups(teacherId: string) {
+    return this.groups
+      .filter((group) => group.teacherId === teacherId)
+      .map((group) => ({
+        ...group,
+        studentsCount: this.members.filter((member) => member.groupId === group.id).length,
+      }));
+  }
+
+  public async getGroup(id: string): Promise<GroupRecord | null> {
+    const group = this.groups.find((item) => item.id === id);
+    return group ? { ...group } : null;
+  }
+
+  public async getGroupByCode(code: string): Promise<GroupRecord | null> {
+    const group = this.groups.find((item) => item.code === code);
+    return group ? { ...group } : null;
+  }
+
+  public async createGroup(teacherId: string, name: string, code: string): Promise<GroupRecord> {
+    const group = {
+      id: `grp_${randomUUID().slice(0, 12)}`,
+      teacherId,
+      name,
+      code,
+      createdAt: new Date().toISOString(),
+    };
+    this.groups.push(group);
+    this.onMutated();
+    return { ...group };
+  }
+
+  public async updateGroup(id: string, patch: { name?: string; code?: string }) {
+    const group = this.groups.find((item) => item.id === id);
+    if (!group) throw new Error('No such group');
+    group.name = patch.name ?? group.name;
+    group.code = patch.code ?? group.code;
+    this.onMutated();
+    return { ...group };
+  }
+
+  public async deleteGroup(id: string): Promise<void> {
+    const given = this.homework.filter((item) => item.groupId === id).map((item) => item.id);
+    this.groups = this.groups.filter((group) => group.id !== id);
+    this.members = this.members.filter((member) => member.groupId !== id);
+    this.homework = this.homework.filter((item) => item.groupId !== id);
+    this.homeworkResults = this.homeworkResults.filter((it) => !given.includes(it.homeworkId));
+    this.onMutated();
+  }
+
+  public async listMembers(groupId: string): Promise<UserRecord[]> {
+    return this.members.flatMap((member) => {
+      const user = member.groupId === groupId ? this.users.get(member.userId) : undefined;
+      return user ? [{ ...user }] : [];
+    });
+  }
+
+  public async listMemberships(userId: string) {
+    return this.members.flatMap((member) => {
+      const group =
+        member.userId === userId && this.groups.find((item) => item.id === member.groupId);
+      if (!group) return [];
+      return [{ ...group, teacherName: this.users.get(group.teacherId)?.displayName ?? '' }];
+    });
+  }
+
+  public async addMember(groupId: string, userId: string): Promise<void> {
+    if (this.members.some((it) => it.groupId === groupId && it.userId === userId)) return;
+    this.members.push({ groupId, userId });
+    this.onMutated();
+  }
+
+  public async removeMember(groupId: string, userId: string): Promise<boolean> {
+    const before = this.members.length;
+    this.members = this.members.filter((it) => it.groupId !== groupId || it.userId !== userId);
+    this.onMutated();
+    return this.members.length < before;
+  }
+
+  public async listHomework(groupIds: readonly string[]): Promise<HomeworkRecord[]> {
+    return structuredClone(
+      this.homework
+        .filter((item) => groupIds.includes(item.groupId))
+        .sort(
+          (a, b) => a.dueDate.localeCompare(b.dueDate) || a.createdAt.localeCompare(b.createdAt),
+        ),
+    );
+  }
+
+  public async getHomework(id: string): Promise<HomeworkRecord | null> {
+    return structuredClone(this.homework.find((item) => item.id === id) ?? null);
+  }
+
+  public async createHomework(
+    input: Omit<HomeworkRecord, 'id' | 'createdAt'>,
+  ): Promise<HomeworkRecord> {
+    const homework = {
+      ...structuredClone(input),
+      id: `hw_${randomUUID().slice(0, 12)}`,
+      createdAt: new Date().toISOString(),
+    };
+    this.homework.push(homework);
+    this.onMutated();
+    return structuredClone(homework);
+  }
+
+  public async deleteHomework(id: string): Promise<void> {
+    this.homework = this.homework.filter((item) => item.id !== id);
+    this.homeworkResults = this.homeworkResults.filter((item) => item.homeworkId !== id);
+    this.onMutated();
+  }
+
+  public async listHomeworkResults(
+    homeworkIds: readonly string[],
+    userId?: string,
+  ): Promise<HomeworkResultRecord[]> {
+    return structuredClone(
+      this.homeworkResults.filter(
+        (item) =>
+          homeworkIds.includes(item.homeworkId) && (userId === undefined || item.userId === userId),
+      ),
+    );
+  }
+
+  public async saveHomeworkResult(
+    input: Pick<HomeworkResultRecord, 'homeworkId' | 'userId' | 'score' | 'detail'>,
+  ): Promise<HomeworkResultRecord> {
+    let result = this.homeworkResults.find(
+      (item) => item.homeworkId === input.homeworkId && item.userId === input.userId,
+    );
+    const submittedAt = new Date().toISOString();
+    if (!result) {
+      result = { ...structuredClone(input), attempts: 1, submittedAt };
+      this.homeworkResults.push(result);
+    } else {
+      result.attempts += 1;
+      if (input.score > result.score) Object.assign(result, structuredClone(input), { submittedAt });
+    }
+    this.onMutated();
+    return structuredClone(result);
+  }
+
   public async listOwnScenes(userId: string): Promise<OwnSceneRecord[]> {
     return structuredClone(this.ownScenes.filter((own) => own.userId === userId)).reverse();
   }
@@ -2353,6 +2703,10 @@ interface PersistedSnapshot {
   plans?: Array<[string, PlanStep[]]>;
   courses?: Array<[string, SoundCourseRecord[]]>;
   ownScenes?: Array<OwnSceneRecord & { userId: string }>;
+  groups?: GroupRecord[];
+  members?: Array<{ groupId: string; userId: string }>;
+  homework?: HomeworkRecord[];
+  homeworkResults?: HomeworkResultRecord[];
   /** Without what was said: only when, how long and how clear. */
   sessions?: Array<ConversationSessionInput & { id: string; createdAt: string }>;
   waitlist: Array<[string, { id: string; desiredPlan: string; note?: string }]>;
@@ -2437,6 +2791,10 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
         this.courses.set(uid, courses);
       }
       this.ownScenes = data.ownScenes ?? [];
+      this.groups = data.groups ?? [];
+      this.members = data.members ?? [];
+      this.homework = data.homework ?? [];
+      this.homeworkResults = data.homeworkResults ?? [];
       this.sessions.push(...(data.sessions ?? []));
       for (const [uid, wl] of data.waitlist ?? []) {
         this.waitlist.set(uid, wl);
@@ -2465,6 +2823,10 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
       plans: Array.from(this.plans.entries()),
       courses: Array.from(this.courses.entries()),
       ownScenes: this.ownScenes,
+      groups: this.groups,
+      members: this.members,
+      homework: this.homework,
+      homeworkResults: this.homeworkResults,
       sessions: this.sessions.map(({ feedbackJson: _feedback, ...session }) => session),
       waitlist: Array.from(this.waitlist.entries()),
     };

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { isSilentWav, transcodeToWavInRam } from '../audio/ramTranscoder.js';
 import { countWords, firstSeconds } from '../audio/speechRhythm.js';
 import {
+  COURSE_STEPS,
   getSoundCourse,
   isPassed,
   passedSteps,
@@ -17,6 +18,7 @@ import {
 import { NoSpeechError } from '../integrations/sttRouter.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import { applyUserTurnProgression } from '../services/accountService.js';
+import { creditHomework } from '../services/homework.js';
 import type { TiloraStore } from '../store/tiloraStore.js';
 import { httpError, readClip, type Charge, type RouteKit } from './routeKit.js';
 
@@ -48,7 +50,10 @@ async function saveResult(
   const before = (await store.listSoundCourses(userId)).find((item) => item.ruleId === ruleId);
   const best = withResult(before?.best ?? {}, step, score);
   await store.saveSoundCourse(userId, ruleId, best);
-  return showProgress(best);
+  const progress = showProgress(best);
+  const done = (progress.passed.length / COURSE_STEPS.length) * 100;
+  if (done > 0) await creditHomework(store, userId, { kind: 'sound', ruleId, score: done });
+  return progress;
 }
 
 /** The course of a sound: hearing it, telling it apart, then saying it in words, sentences and talk. */

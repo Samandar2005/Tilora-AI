@@ -7,6 +7,7 @@ import { explainCorrection } from '../integrations/talkPartner.js';
 import type { RouteKit } from '../routes/routeKit.js';
 import { createAnonymousSessionUuid, runWithPiiVault } from '../security/piiFilter.js';
 import { ensureDailyWords } from '../services/dailyWords.js';
+import { readInvitation } from '../services/groups.js';
 import { QuotaExceededError, type QuotaGuard } from '../services/quotaGuard.js';
 import { createTalk, type TalkEvent, type TurnRequest } from '../services/talkTurn.js';
 import { inThreadOrder } from '../services/talkThread.js';
@@ -136,6 +137,25 @@ export async function handleTelegramUpdate(
     await store.updateUserProfile((await learnerOf(store, from)).id, { uiLang: lang });
     const copy = BOT_COPY[lang];
     return say(`${copy.langUpdated}\n\n${copy.welcome}`, mainKeyboard(lang, deps.tmaWebUrl));
+  }
+
+  // A link of a teacher: "/start join_ABC234". Nobody is added before they have agreed.
+  const invited = /^\/start(?:@\w+)?\s+join_(\w{4,12})$/.exec(query ? '' : asked)?.[1];
+  const agreed = query && asked.startsWith('join|') ? asked.slice(5) : null;
+  if (invited || agreed) {
+    const user = await learnerOf(store, from);
+    const copy = BOT_COPY[user.uiLang];
+    const invitation = await readInvitation(store, user.id, invited ?? agreed ?? '');
+    if (!invitation.ok) return say(copy.inviteGone);
+    const { group, teacherName } = invitation;
+    if (invited) {
+      return say(
+        copy.invite(teacherName, group.name),
+        keyboard([{ text: copy.joinBtn, callback_data: `join|${group.code}` }]),
+      );
+    }
+    await store.addMember(group.id, user.id);
+    return say(copy.joined(group.name), keyboard(appButton(copy, deps.tmaWebUrl)));
   }
 
   // "/start@tiloraAi_bot ref" is the command "/start"

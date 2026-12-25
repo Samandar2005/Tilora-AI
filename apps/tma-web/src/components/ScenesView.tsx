@@ -4,7 +4,7 @@ import { deleteScene, fetchChatThreads, fetchExam, fetchExams } from '../lib/api
 import { moveTo } from '../lib/motion.ts';
 import { dayText } from '../lib/profileHelpers.ts';
 import { split } from '../lib/split.tsx';
-import { SOLID_NAMES, type SolidName } from '../lib/solidNames.ts';
+import { thingOf } from '../lib/things.ts';
 import type {
   AccentTarget,
   ChatThreadSummary,
@@ -39,35 +39,22 @@ interface ScenesViewProps {
   /** An exam asked for on another page. */
   startExam: ExamKind | null;
   onExamOpened: () => void;
+  /** Scenes a teacher has given: they are open without Pro. */
+  givenScenes: string[];
+  /** One of them, asked for on another page. */
+  startScene: string | null;
+  onSceneOpened: () => void;
   accountButton: ReactNode;
   onQuotaUpdated: (q: DailyQuota) => void;
   onProgressUpdated: (p: UserProgressSnapshot) => void;
   onOpenWaitlist: () => void;
 }
 
-const THINGS: Record<string, SolidName> = {
-  'ielts-part1-hometown': 'mic',
-  'ielts-part2-cuecard-tech': 'cue',
-  'ielts-part3-education': 'cap',
-  'dtm-b2-picture-city': 'frames',
-  'dtm-c1-problem-monologue': 'scales',
-  'dispatch-rate-negotiation': 'truck',
-  'dispatch-detention-layover': 'warehouse',
-  'dispatch-dot-breakdown': 'cone',
-  'visa-us-f1-student': 'passport',
-  'visa-us-j1-wat': 'plane',
-  'it-swe-interview': 'laptop',
-  'it-upwork-client-pricing': 'coins',
-  'tourism-samarkand-guide': 'registan',
-  'free-talk-daily': 'piyola',
-};
-export const thingOf = (scenario: ScenarioItem): SolidName =>
-  SOLID_NAMES.find((name) => name === scenario.thing) ?? THINGS[scenario.slug] ?? 'bubbles';
-
 export function ScenesView(props: ScenesViewProps) {
   const t = TRANSLATIONS[props.uiLang];
   const [saved, setSaved] = useState<ChatThreadSummary[]>([]);
-  const [active, setActive] = useState<ScenarioItem | null>(null);
+  const sceneOf = (slug: string | null) => props.scenarios.find((item) => item.slug === slug);
+  const [active, setActive] = useState<ScenarioItem | null>(sceneOf(props.startScene) ?? null);
   /** The one card whose thing moves: there is one 3D canvas, and one place to look at. */
   const [liveSlug, setLiveSlug] = useState<string | null>(null);
   const [examKind, setExamKind] = useState<ExamKind | null>(props.startExam);
@@ -90,6 +77,13 @@ export function ScenesView(props: ScenesViewProps) {
     setExamKind(props.startExam);
     props.onExamOpened();
   }, [props.startExam]);
+
+  useEffect(() => {
+    const asked = sceneOf(props.startScene);
+    if (!asked) return;
+    setActive(asked);
+    props.onSceneOpened();
+  }, [props.startScene, props.scenarios]);
 
   if (examKind || report) {
     const leave = () => {
@@ -158,6 +152,7 @@ export function ScenesView(props: ScenesViewProps) {
   const strip = {
     uiLang: props.uiLang,
     isPro: props.user.isPro,
+    given: props.givenScenes,
     liveSlug,
     onLook: setLiveSlug,
     onOpen: open,
@@ -327,6 +322,7 @@ function SceneStrip(props: {
   items: ScenarioItem[];
   uiLang: UiLang;
   isPro: boolean;
+  given: string[];
   liveSlug: string | null;
   onLook: (slug: string) => void;
   onOpen: (item: ScenarioItem) => void;
@@ -371,7 +367,7 @@ function SceneStrip(props: {
   return (
     <div ref={stripRef} className="scene-strip">
       {props.items.map((item) => {
-        const locked = !props.isPro && !item.isFreeTier;
+        const locked = !props.isPro && !item.isFreeTier && !props.given.includes(item.slug);
         return (
           <button
             key={item.slug}

@@ -5,12 +5,15 @@ import { BrandMark } from './components/BrandMark.tsx';
 import { Icon, type IconName } from './components/Icon.tsx';
 import { TodayView } from './components/TodayView.tsx';
 import { Avatar } from './components/ui.tsx';
+import type { ReviewStart } from './components/WordsView.tsx';
 import { loadLanguage, TRANSLATIONS } from './i18n/translations.ts';
 import {
   authenticateDevAccount,
   authenticateSession,
   fetchDailyVocab,
   fetchDayPlan,
+  fetchGroups,
+  fetchHomework,
   fetchLearnerMemory,
   fetchPhoneticsAndRules,
   fetchScenarios,
@@ -32,17 +35,21 @@ import type {
   DayPlan,
   DiagnosticSentence,
   ExamKind,
+  HomeworkItem,
   LearnerMemoryProfile,
+  LearningGroup,
   PhonemeStat,
   PhoneticRule,
   ScenarioItem,
+  TeachingGroup,
   UiLang,
   UserProfile,
   UserProgressSnapshot,
   WeekReport,
 } from './types.ts';
 
-type Tab = 'today' | 'talk' | 'words' | 'sound' | 'scenes';
+/** `teach` is not in the navigation bar: it is there for teachers only. */
+type Tab = 'today' | 'talk' | 'words' | 'sound' | 'scenes' | 'teach';
 type Theme = 'light' | 'dark';
 type AuthMode = 'telegram' | 'dev_preview' | 'local';
 
@@ -51,12 +58,22 @@ const TalkView = split(() => import('./components/TalkView.tsx').then((m) => m.T
 const WordsView = split(() => import('./components/WordsView.tsx').then((m) => m.WordsView));
 const SoundsView = split(() => import('./components/SoundsView.tsx').then((m) => m.SoundsView));
 const ScenesView = split(() => import('./components/ScenesView.tsx').then((m) => m.ScenesView));
+const TeacherView = split(() => import('./components/TeacherView.tsx').then((m) => m.TeacherView));
+const HomeworkSpeak = split(() =>
+  import('./components/HomeworkSpeak.tsx').then((m) => m.HomeworkSpeak),
+);
 const AccountSheet = split(() =>
   import('./components/AccountSheet.tsx').then((m) => m.AccountSheet),
 );
 const ProSheet = split(() => import('./components/ProSheet.tsx').then((m) => m.ProSheet));
 const StorySheet = split(() => import('./components/StorySheet.tsx').then((m) => m.StorySheet));
-const SCREENS = { talk: TalkView, words: WordsView, sound: SoundsView, scenes: ScenesView };
+const SCREENS = {
+  talk: TalkView,
+  words: WordsView,
+  sound: SoundsView,
+  scenes: ScenesView,
+  teach: TeacherView,
+};
 
 const THEME_STORAGE_KEY = 'tilora_theme_v1';
 const THEME_BACKGROUND: Record<Theme, string> = { light: '#F3F4FA', dark: '#0B0E22' };
@@ -112,10 +129,18 @@ export function App() {
     null,
   );
   const [startTopic, setStartTopic] = useState<string | null>(null);
-  const [startReview, setStartReview] = useState<'words' | 'mistakes' | null>(null);
+  const [startReview, setStartReview] = useState<ReviewStart | null>(null);
+  const [startScene, setStartScene] = useState<string | null>(null);
   const [startExam, setStartExam] = useState<ExamKind | null>(null);
   const [plan, setPlan] = useState<DayPlan | null | undefined>(undefined);
   const [week, setWeek] = useState<WeekReport | null>(null);
+  const [groups, setGroups] = useState<{ teaching: TeachingGroup[]; learning: LearningGroup[] }>({
+    teaching: [],
+    learning: [],
+  });
+  const [homework, setHomework] = useState<HomeworkItem[]>([]);
+  /** The question that is being answered. */
+  const [speaking, setSpeaking] = useState<HomeworkItem | null>(null);
   const [focusRuleId, setFocusRuleId] = useState<number | null>(null);
   const [storyResult, setStoryResult] = useState<AccentAnalysisResult | null>(null);
   const [sheet, setSheet] = useState<'account' | 'pro' | null>(null);
@@ -155,7 +180,20 @@ export function App() {
       () => undefined,
     );
 
+  const refreshGroups = (activeToken: string) => fetchGroups(activeToken).then(setGroups);
+  /** Words given as homework arrive together with it, so the deck is loaded again after them. */
+  const refreshHomework = (activeToken: string) =>
+    void fetchHomework(activeToken).then(
+      (list) => {
+        setHomework(list);
+        if (list.some((item) => item.task.kind === 'words' && !item.result)) {
+          refreshVocab(activeToken);
+        }
+      },
+      () => undefined,
+    );
   const refreshToday = (activeToken: string) => {
+    refreshHomework(activeToken);
     void fetchDayPlan(activeToken).then(setPlan, () => setPlan((prev) => prev ?? null));
     void fetchWeekReport(activeToken).then(setWeek, () => undefined);
   };
@@ -174,6 +212,8 @@ export function App() {
         setMemory(null);
         setPlan(undefined);
         setWeek(null);
+        setGroups({ teaching: [], learning: [] });
+        setHomework([]);
         setBooting(false);
       };
       // After signing in, the curtain turns into the ribbon; the first screen just appears
@@ -183,6 +223,7 @@ export function App() {
       // The page is usable already: each of these fills in its own part when it arrives
       refreshVocab(session.token);
       refreshMemory(session.token);
+      void refreshGroups(session.token).catch(() => undefined);
       const [phonetics, scenes] = await Promise.all([
         fetchPhoneticsAndRules(session.token),
         fetchScenarios(session.token),
@@ -304,6 +345,23 @@ export function App() {
       () => undefined,
     );
   };
+  const openHomework = (item: HomeworkItem) => {
+    const { task } = item;
+    if (task.kind === 'speak') setSpeaking(item);
+    else if (task.kind === 'exam') openExam(task.exam);
+    else if (task.kind === 'sound') void go('sound', task.ruleId);
+    else if (task.kind === 'scene') {
+      setStartScene(task.slug);
+      void go('scenes');
+    } else {
+      setStartReview({ only: task.words.map((item) => item.word) });
+      void go('words');
+    }
+  };
+  const openTeacher = () => {
+    setSheet(null);
+    void go('teach');
+  };
   const openExam = (kind: ExamKind) => {
     setSheet(null);
     setStartExam(kind);
@@ -371,6 +429,7 @@ export function App() {
     { tab: 'sound', label: t.navSound, icon: 'sound' },
     { tab: 'scenes', label: t.navScenes, icon: 'scenes' },
   ];
+  const isTeacher = groups.teaching.length > 0;
   const openWaitlist = () => setSheet('pro');
   const accountButton = (
     <button
@@ -402,6 +461,17 @@ export function App() {
               {item.label}
             </button>
           ))}
+          {isTeacher && (
+            <button
+              type="button"
+              className="rail-teacher"
+              aria-current={tab === 'teach' ? 'page' : undefined}
+              onClick={openTeacher}
+            >
+              <Icon name="group" size={22} />
+              {t.teacherTitle}
+            </button>
+          )}
         </nav>
         <div className="rail-foot">
           {quota && !quota.isPro && (
@@ -438,8 +508,13 @@ export function App() {
               vocab={vocab}
               rules={rules}
               stats={stats}
+              scenarios={scenarios}
+              homework={homework}
+              teaching={groups.teaching}
               accountButton={accountButton}
               onShown={() => refreshToday(token)}
+              onOpenHomework={openHomework}
+              onOpenTeacher={openTeacher}
               onTalk={() => void go('talk')}
               onReview={(deck) => {
                 setStartReview(deck);
@@ -530,10 +605,26 @@ export function App() {
               quota={quota}
               startExam={startExam}
               onExamOpened={() => setStartExam(null)}
+              givenScenes={homework.flatMap(({ task }) =>
+                task.kind === 'scene' ? [task.slug] : [],
+              )}
+              startScene={startScene}
+              onSceneOpened={() => setStartScene(null)}
               accountButton={accountButton}
               onQuotaUpdated={setQuota}
               onProgressUpdated={applyProgress}
               onOpenWaitlist={openWaitlist}
+            />
+          )}
+          {tab === 'teach' && (
+            <TeacherView
+              token={token}
+              uiLang={uiLang}
+              groups={groups.teaching}
+              rules={rules}
+              scenarios={scenarios}
+              onGroupsChanged={() => refreshGroups(token)}
+              onBack={() => void go('today')}
             />
           )}
         </Suspense>
@@ -542,7 +633,15 @@ export function App() {
       <nav
         className="tabbar"
         aria-label="Tilora"
-        style={{ '--at': nav.findIndex((item) => item.tab === tab) } as CSSProperties}
+        data-elsewhere={tab === 'teach' || undefined}
+        style={
+          {
+            '--at': Math.max(
+              0,
+              nav.findIndex((item) => item.tab === tab),
+            ),
+          } as CSSProperties
+        }
       >
         {nav.map((item) => (
           <button
@@ -566,6 +665,18 @@ export function App() {
             onClose={() => setStoryResult(null)}
           />
         )}
+        {speaking && (
+          <HomeworkSpeak
+            token={token}
+            homework={speaking}
+            targetAccent={targetAccent}
+            t={t}
+            onClose={() => setSpeaking(null)}
+            onDone={() => refreshHomework(token)}
+            onQuotaUpdated={setQuota}
+            onProgressUpdated={applyProgress}
+          />
+        )}
         {sheet === 'pro' && (
           <ProSheet token={token} uiLang={uiLang} onClose={() => setSheet(null)} />
         )}
@@ -579,6 +690,13 @@ export function App() {
             theme={theme}
             memory={memory}
             authMode={authMode}
+            groups={groups.learning}
+            isTeacher={isTeacher}
+            onGroupsChanged={() => {
+              void refreshGroups(token).catch(() => undefined);
+              refreshHomework(token);
+            }}
+            onOpenTeacher={openTeacher}
             onClose={() => setSheet(null)}
             onPreferences={savePreferences}
             onThemeChange={changeTheme}

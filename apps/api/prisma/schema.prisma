@@ -73,6 +73,9 @@ model User {
   phonemeStats    PhonemeStat[]
   soundCourses    SoundCourse[]
   ownScenes       OwnScene[]
+  teachingGroups  StudyGroup[]          @relation("TeacherGroups")
+  memberships     GroupMember[]
+  homeworkResults HomeworkResult[]
   subscriptions   Subscription[]
   dailyQuotas     DailyQuota[]
   waitlistEntries WaitlistEntry[]
@@ -213,6 +216,59 @@ model PhonemeStat {
   updatedAt DateTime @updatedAt
 
   @@unique([userId, ruleId])
+}
+
+/// O'qituvchining guruhi; o'quvchilar kod bilan o'zlari qo'shiladi
+model StudyGroup {
+  id        String        @id @default(cuid())
+  teacherId String
+  teacher   User          @relation("TeacherGroups", fields: [teacherId], references: [id], onDelete: Cascade)
+  name      String
+  code      String        @unique
+  createdAt DateTime      @default(now())
+  members   GroupMember[]
+  homework  Homework[]
+
+  @@index([teacherId])
+}
+
+model GroupMember {
+  groupId  String
+  group    StudyGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  userId   String
+  user     User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  joinedAt DateTime   @default(now())
+
+  @@id([groupId, userId])
+  @@index([userId])
+}
+
+model Homework {
+  id        String           @id @default(cuid())
+  groupId   String
+  group     StudyGroup       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  taskJson  Json // HomeworkTask: speak | scene | sound | exam | words
+  note      String           @default("")
+  dueDate   String // "2026-12-31" (Toshkent)
+  createdAt DateTime         @default(now())
+  results   HomeworkResult[]
+
+  @@index([groupId, dueDate])
+}
+
+/// Bitta o'quvchining eng yaxshi natijasi
+model HomeworkResult {
+  homeworkId  String
+  homework    Homework @relation(fields: [homeworkId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  score       Int // 0-100
+  detailJson  Json? // Ovozli javob: matni, ballar, xatolar, izoh
+  attempts    Int      @default(1)
+  submittedAt DateTime @default(now())
+
+  @@id([homeworkId, userId])
+  @@index([userId])
 }
 
 /// O'quvchi o'zi yozgan vaziyat: AI tuzgan rol, maqsadlar va iboralar

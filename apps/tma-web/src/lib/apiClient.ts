@@ -16,7 +16,14 @@ import type {
   ExamKind,
   ExamSummary,
   Explanation,
+  GivenHomework,
+  GroupDetail,
+  HomeworkAnswer,
+  HomeworkItem,
+  HomeworkTaskInput,
+  HomeworkTry,
   LearnerMemoryProfile,
+  LearningGroup,
   MistakeNotebook,
   PhonemeStat,
   PhoneticRule,
@@ -26,6 +33,7 @@ import type {
   Speaker,
   TalkEvent,
   TalkSummary,
+  TeachingGroup,
   UiLang,
   UserProfile,
   UserProgressSnapshot,
@@ -915,6 +923,123 @@ export async function correctMemory(
   return apiRequest(
     '/api/v1/memory/profile',
     { method: 'PATCH', body: JSON.stringify(change) },
+    token,
+  );
+}
+
+const groupPath = (id: string, rest = '') => `/api/v1/groups/${encodeURIComponent(id)}${rest}`;
+
+export async function fetchGroups(
+  token: string,
+): Promise<{ teaching: TeachingGroup[]; learning: LearningGroup[] }> {
+  return apiRequest('/api/v1/groups', { method: 'GET' }, token);
+}
+
+export async function createGroup(token: string, name: string): Promise<TeachingGroup> {
+  const body = JSON.stringify({ name });
+  const res = await apiRequest<{ group: TeachingGroup }>(
+    '/api/v1/groups',
+    { method: 'POST', body },
+    token,
+  );
+  return res.group;
+}
+
+/** A new code: the old one stops working, and those who have joined stay. */
+export async function renewGroupCode(token: string, id: string): Promise<TeachingGroup> {
+  const body = JSON.stringify({ newCode: true });
+  const res = await apiRequest<{ group: TeachingGroup }>(
+    groupPath(id),
+    { method: 'PATCH', body },
+    token,
+  );
+  return res.group;
+}
+
+export async function deleteGroup(token: string, id: string): Promise<void> {
+  await apiRequest(groupPath(id), { method: 'DELETE' }, token);
+}
+
+export async function fetchGroup(token: string, id: string): Promise<GroupDetail> {
+  return apiRequest(groupPath(id), { method: 'GET' }, token);
+}
+
+export async function removeStudent(token: string, id: string, userId: string): Promise<void> {
+  const path = groupPath(id, `/students/${encodeURIComponent(userId)}`);
+  await apiRequest(path, { method: 'DELETE' }, token);
+}
+
+export async function giveHomework(
+  token: string,
+  groupId: string,
+  input: { task: HomeworkTaskInput; note: string; dueDate: string },
+): Promise<GivenHomework> {
+  const res = await apiRequest<{ homework: GivenHomework }>(
+    groupPath(groupId, '/homework'),
+    { method: 'POST', body: JSON.stringify(input) },
+    token,
+  );
+  return res.homework;
+}
+
+export async function deleteHomework(token: string, groupId: string, id: string): Promise<void> {
+  const path = groupPath(groupId, `/homework/${encodeURIComponent(id)}`);
+  await apiRequest(path, { method: 'DELETE' }, token);
+}
+
+export async function fetchHomeworkAnswers(
+  token: string,
+  groupId: string,
+  id: string,
+): Promise<HomeworkAnswer[]> {
+  const path = groupPath(groupId, `/homework/${encodeURIComponent(id)}`);
+  return (await apiRequest<{ answers: HomeworkAnswer[] }>(path, { method: 'GET' }, token)).answers;
+}
+
+/** The whole group as an Excel file. */
+export async function loadReport(
+  token: string,
+  groupId: string,
+): Promise<{ file: Blob; name: string }> {
+  const res = await send(groupPath(groupId, '/report.xlsx'), { method: 'GET' }, token);
+  const name = /filename\*=UTF-8''([^;]+)/.exec(res.headers.get('Content-Disposition') ?? '')?.[1];
+  return { file: await res.blob(), name: name ? decodeURIComponent(name) : '' };
+}
+
+/** Whose group a code belongs to. Nobody joins by looking. */
+export async function findGroup(token: string, code: string): Promise<LearningGroup> {
+  const path = `/api/v1/groups/by-code/${encodeURIComponent(code.trim())}`;
+  return (await apiRequest<{ group: LearningGroup }>(path, { method: 'GET' }, token)).group;
+}
+
+export async function joinGroup(token: string, code: string): Promise<void> {
+  const body = JSON.stringify({ code: code.trim() });
+  await apiRequest('/api/v1/groups/join', { method: 'POST', body }, token);
+}
+
+export async function leaveGroup(token: string, id: string): Promise<void> {
+  await apiRequest(groupPath(id, '/membership'), { method: 'DELETE' }, token);
+}
+
+export async function fetchHomework(token: string): Promise<HomeworkItem[]> {
+  const res = await apiRequest<{ homework: HomeworkItem[] }>(
+    '/api/v1/homework',
+    { method: 'GET' },
+    token,
+  );
+  return res.homework;
+}
+
+export async function sendHomeworkAnswer(
+  token: string,
+  id: string,
+  audio: Blob,
+): Promise<HomeworkTry> {
+  const form = new FormData();
+  form.append('audio', audio, 'homework.wav');
+  return apiRequest(
+    `/api/v1/homework/${encodeURIComponent(id)}/answer`,
+    { method: 'POST', body: form },
     token,
   );
 }
