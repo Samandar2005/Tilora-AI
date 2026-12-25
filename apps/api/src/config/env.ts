@@ -62,6 +62,8 @@ const EnvSchema = z.object({
   GEMINI_ANALYSIS_MODEL: z.string().default('gemini-4-hydrogen'),
   GEMINI_FLASH_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_FLASH_LITE_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  // Asked when the models above are busy or at their limit; it has limits of its own on the same key
+  GEMINI_SPARE_MODEL: z.string().default('gemini-3.1-flash-lite'),
   GEMINI_GEMMA_MODEL: z.string().default('gemma-4-31b-it'),
   GEMINI_TTS_MODEL: z.string().default('gemini-3.8-flash-lite-tts'),
   GEMINI_TRANSCRIBE_MODEL: z.string().default('gemini-3.5-transcribe'),

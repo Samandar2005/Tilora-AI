@@ -127,6 +127,7 @@ async function check(key: string, clip: Buffer | null): Promise<Map<string, Resu
     env.GEMINI_ANALYSIS_MODEL,
     env.GEMINI_FLASH_MODEL,
     env.GEMINI_FLASH_LITE_MODEL,
+    env.GEMINI_SPARE_MODEL,
     env.GEMINI_GEMMA_MODEL,
   ];
   const jobs: Array<[string, () => Promise<string | undefined>]> = [

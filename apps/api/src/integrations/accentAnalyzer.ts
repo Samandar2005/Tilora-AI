@@ -167,9 +167,12 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
   const { key } = getActiveGeminiKey(env);
   const geminiModels = Array.from(
     new Set(
-      [env.GEMINI_FLASH_MODEL, env.GEMINI_ANALYSIS_MODEL, env.GEMINI_FLASH_LITE_MODEL].filter(
-        Boolean,
-      ),
+      [
+        env.GEMINI_FLASH_MODEL,
+        env.GEMINI_ANALYSIS_MODEL,
+        env.GEMINI_FLASH_LITE_MODEL,
+        env.GEMINI_SPARE_MODEL,
+      ].filter(Boolean),
     ),
   ).filter((model) => !audioProviderCooldown.isCoolingDown(`accent:${model}`));
 

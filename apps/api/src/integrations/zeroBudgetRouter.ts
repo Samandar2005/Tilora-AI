@@ -106,6 +106,12 @@ export type ProviderCallFn = (ctx: {
   sessionUuid: string;
   task: CoachTask;
   cooldownTracker: ProviderCooldownMap;
+  /** Whether an answer can be used. A provider with several models asks the next one itself. */
+  isUsable?: (raw: string) => boolean;
+  /** What is left of the time of the whole chain. */
+  budgetMs: number;
+  /** Nobody is left to ask after this provider, so it is worth trying longer. */
+  isLast: boolean;
 }) => Promise<string>;
 
 export class ProviderUnavailableError extends Error {
@@ -141,6 +147,28 @@ const NETWORK_ERROR_NAMES = new Set([
 
 /** Matches Node/undici codes such as ENOTFOUND, EAI_AGAIN or UND_ERR_CONNECT_TIMEOUT. */
 const NETWORK_ERROR_CODE_RE = /^(?:E[A-Z0-9]+|EAI_[A-Z]+|UND_ERR_[A-Z_]+)$/;
+
+const UNIT_MS: Record<string, number> = { h: 3_600_000, m: 60_000, s: 1_000, ms: 1 };
+
+/** How long a service asks to wait: "Please retry in 12h2m35s", "try again in 7.66s". */
+export function askedToWaitMs(err: unknown): number | null {
+  const { responseBody, message } = (err ?? {}) as { responseBody?: string; message?: string };
+  const hint = /(?:retry|try again) in ((?:\d+(?:\.\d+)?(?:ms|h|m|s)\s*)+)/i.exec(
+    `${responseBody ?? ''} ${message ?? ''}`,
+  )?.[1];
+  if (!hint) return null;
+  const parts = [...hint.matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/gi)];
+  return Math.ceil(
+    parts.reduce((sum, [, amount, unit]) => sum + Number(amount) * UNIT_MS[unit.toLowerCase()], 0),
+  );
+}
+
+/** How long to leave a service alone: as long as it asks for, or what is usual for such a failure. */
+const restMs = (err: unknown, category: CooldownCategory): number =>
+  Math.min(24 * UNIT_MS.h, askedToWaitMs(err) ?? computeCooldownDurationMs(category));
+
+/** A limit that is over within minutes counts by the minute. */
+const SHORT_WAIT_MS = 5 * UNIT_MS.m;
 
 /**
  * Classifies a provider failure: which cooldown it deserves and whether it is a known provider-side
@@ -184,14 +212,20 @@ export function isFallbackEligibleError(err: unknown): {
       };
     }
     if (httpStatus === 429) {
+      // Google writes "check your plan and billing details" about a limit of one minute as well, but
+      // money that has run out does not come back at a certain time
+      const wait = askedToWaitMs(err);
+      const byWait = wait === null ? null : wait <= SHORT_WAIT_MS ? 'rpm_burst' : 'daily_limit';
       return {
         eligible: true,
         code: httpStatus,
-        category: mentionsCreditExhausted
-          ? 'credit_exhausted'
-          : mentionsDailyLimit
-            ? 'daily_limit'
-            : 'rpm_burst',
+        category:
+          byWait ??
+          (mentionsCreditExhausted
+            ? 'credit_exhausted'
+            : mentionsDailyLimit
+              ? 'daily_limit'
+              : 'rpm_burst'),
         shouldCooldown: true,
       };
     }
@@ -269,143 +303,154 @@ function truncateMiddle(text: string, maxChars?: number): string {
   return `${text.slice(0, head)}\n...[trimmed]...\n${text.slice(-tail)}`;
 }
 
-async function callGeminiMultiModel(ctx: Parameters<ProviderCallFn>[0]): Promise<string> {
+/** Free models are often busy for a moment. With nobody else to ask, they are asked again after this. */
+const SECOND_LOOKS_MS = [700, 1_800];
+
+type GeminiCall = Parameters<ProviderCallFn>[0];
+
+async function askGemini(ai: GoogleGenAI, model: string, ctx: GeminiCall): Promise<string> {
+  const isGemma = model.toLowerCase().includes('gemma');
+  const generateContent = async (): Promise<string> => {
+    const { text } = await ai.models.generateContent({
+      model,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text:
+                isGemma && ctx.systemInstruction
+                  ? `${ctx.systemInstruction}\n\n${ctx.prompt}`
+                  : ctx.prompt,
+            },
+          ],
+        },
+      ],
+      config: {
+        temperature: ctx.temperature,
+        ...(!isGemma && ctx.systemInstruction ? { systemInstruction: ctx.systemInstruction } : {}),
+        ...(ctx.jsonMode && !isGemma ? { responseMimeType: 'application/json' } : {}),
+      },
+    });
+    return text?.trim() ?? '';
+  };
+  if (isGemma) return generateContent();
+
+  try {
+    const { output_text } = await ai.interactions.create(
+      {
+        model,
+        input: ctx.prompt,
+        system_instruction: ctx.systemInstruction,
+        store: false, // Privacy rule (Section 6.2)
+        generation_config: { temperature: ctx.temperature },
+        ...(ctx.jsonMode
+          ? {
+              response_format: {
+                type: 'text' as const,
+                mime_type: 'application/json' as const,
+                ...(ctx.jsonSchema ? { schema: ctx.jsonSchema } : {}),
+              },
+            }
+          : {}),
+      },
+      { maxRetries: 0 },
+    );
+    return output_text?.trim() ?? '';
+  } catch (err) {
+    const { code } = isFallbackEligibleError(err);
+    if (code === 400 || code === 404) return generateContent();
+    throw err;
+  }
+}
+
+/**
+ * Several models behind one key: each is busy at other moments and has limits of its own. A rest puts
+ * a model behind the others, but while Gemini is the last to ask, no model is left out because of it.
+ */
+async function callGeminiMultiModel(ctx: GeminiCall): Promise<string> {
   const { key } = getActiveGeminiKey(env);
   if (!key) {
     throw new ProviderNotConfiguredError('gemini-flash-free');
   }
 
   const isAnalysis = ctx.task === 'long_context_analysis' || ctx.task === 'uz_feedback';
-  const candidateModels = Array.from(
-    new Set(
+  const isRealtime = !isAnalysis && ctx.task !== 'batch_vocab_uz';
+  const models = [
+    ...new Set(
       (isAnalysis
-        ? [
-            env.GEMINI_ANALYSIS_MODEL,
-            env.GEMINI_FLASH_MODEL,
-            env.GEMINI_FLASH_LITE_MODEL,
-            env.GEMINI_GEMMA_MODEL,
-          ]
-        : [env.GEMINI_FLASH_LITE_MODEL, env.GEMINI_FLASH_MODEL, env.GEMINI_GEMMA_MODEL]
-      ).filter(Boolean),
+        ? [env.GEMINI_ANALYSIS_MODEL, env.GEMINI_FLASH_MODEL, env.GEMINI_FLASH_LITE_MODEL]
+        : [env.GEMINI_FLASH_LITE_MODEL, env.GEMINI_FLASH_MODEL]
+      ).concat(env.GEMINI_SPARE_MODEL),
     ),
-  );
-
-  const activeModels = candidateModels.filter(
-    (model) => !ctx.cooldownTracker.isCoolingDown(`llm:gemini-model:${model}`),
-  );
-
-  if (activeModels.length === 0) {
-    throw new ProviderUnavailableError('All Gemini models on single key are cooling down', {
-      status: 429,
-    });
-  }
+  ].filter(Boolean);
+  const restKey = (model: string) => `llm:gemini-model:${model}`;
+  const isResting = (model: string) => ctx.cooldownTracker.isCoolingDown(restKey(model));
 
   const ai = new GoogleGenAI({
     apiKey: key,
     httpOptions: {
       apiVersion: 'v1beta',
+      // Google refuses a limit under 10 seconds; a slow model is left behind sooner, see below
       timeout: Math.max(10_000, ctx.timeoutMs),
       retryOptions: { attempts: 1 },
     },
   });
 
-  let lastErr: unknown;
-  for (let i = 0; i < activeModels.length; i += 1) {
-    const model = activeModels[i];
-    const isGemma = model.toLowerCase().includes('gemma');
+  const patienceMs = isRealtime ? ctx.timeoutMs : Math.max(10_000, ctx.timeoutMs);
+  const deadline = performance.now() + ctx.budgetMs;
+  const refused = new Set<string>(); // a limit or a closed model: asking again now changes nothing
+  let lastErr: unknown = new ProviderUnavailableError('All Gemini models are resting', {
+    status: 429,
+  });
 
-    const tryGenerateContent = async (): Promise<string> => {
-      const mergedPrompt =
-        isGemma && ctx.systemInstruction
-          ? `${ctx.systemInstruction}\n\n${ctx.prompt}`
-          : ctx.prompt;
+  const pauses = ctx.isLast ? [0, ...SECOND_LOOKS_MS] : [0];
+  for (const [round, pause] of pauses.entries()) {
+    const asked = models
+      .filter((model) => !refused.has(model) && (ctx.isLast || !isResting(model)))
+      .sort((a, b) => Number(isResting(a)) - Number(isResting(b)));
+    // Gemma is slow and seldom free, so it comes after everything else
+    const gemma = env.GEMINI_GEMMA_MODEL;
+    const isGemmasTurn = ctx.isLast ? round === pauses.length - 1 : !isRealtime;
+    if (gemma && isGemmasTurn && !isResting(gemma)) asked.push(gemma);
+    if (asked.length === 0) continue;
+    if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause));
 
-      const gen = await ai.models.generateContent({
-        model,
-        contents: [{ role: 'user', parts: [{ text: mergedPrompt }] }],
-        config: {
-          temperature: ctx.temperature,
-          ...(!isGemma && ctx.systemInstruction
-            ? { systemInstruction: ctx.systemInstruction }
-            : {}),
-          ...(ctx.jsonMode && !isGemma ? { responseMimeType: 'application/json' } : {}),
-        },
-      });
-      return gen.text?.trim() ?? '';
-    };
-
-    try {
-      let text = '';
-      if (isGemma) {
-        text = await tryGenerateContent();
-      } else {
-        try {
-          const interaction = await ai.interactions.create(
-            {
-              model,
-              input: ctx.prompt,
-              system_instruction: ctx.systemInstruction,
-              store: false, // Privacy rule (Section 6.2)
-              generation_config: {
-                temperature: ctx.temperature,
-              },
-              ...(ctx.jsonMode
-                ? {
-                    response_format: ctx.jsonSchema
-                      ? {
-                          type: 'text' as const,
-                          mime_type: 'application/json' as const,
-                          schema: ctx.jsonSchema,
-                        }
-                      : {
-                          type: 'text' as const,
-                          mime_type: 'application/json' as const,
-                        },
-                  }
-                : {}),
-            },
-            { maxRetries: 0 },
-          );
-          text = interaction.output_text?.trim() ?? '';
-        } catch (interErr) {
-          const { code } = isFallbackEligibleError(interErr);
-          if (code === 400 || code === 404) {
-            text = await tryGenerateContent();
-          } else {
-            throw interErr;
-          }
+    for (const model of asked) {
+      const leftMs = deadline - performance.now();
+      if (leftMs < 1_000) throw lastErr;
+      try {
+        const text = await withDeadline(
+          askGemini(ai, model, ctx),
+          Math.min(patienceMs, leftMs),
+          model,
+        );
+        if (!text) throw new ProviderUnavailableError(`${model} said nothing`, { status: 502 });
+        if (ctx.isUsable && !ctx.isUsable(text)) {
+          throw new ProviderUnavailableError(`${model} answered in another shape`, { status: 422 });
         }
-      }
-
-      if (!text) {
-        throw new ProviderUnavailableError(`Empty response from Gemini model ${model}`, {
-          status: 502,
-        });
-      }
-      const estimatedTokens = Math.ceil((ctx.prompt.length + text.length) / 4);
-      ctx.cooldownTracker.recordUsage('gemini-flash-free', { success: true, estimatedTokens });
-      return text;
-    } catch (err) {
-      lastErr = err;
-      const { code, category, shouldCooldown } = isFallbackEligibleError(err);
-      if (shouldCooldown && category) {
+        const estimatedTokens = Math.ceil((ctx.prompt.length + text.length) / 4);
+        ctx.cooldownTracker.recordUsage('gemini-flash-free', { success: true, estimatedTokens });
+        return text;
+      } catch (err) {
+        lastErr = err;
+        const { code, category = 'rpm_burst' } = isFallbackEligibleError(err);
+        console.warn(`[ZeroBudgetRouter] ${model} javob bermadi (${code})`);
+        // The next answer of the same model can be fine
+        if (code === 422) continue;
+        if (typeof code === 'number' && code >= 400 && code < 500) refused.add(model);
+        if (code === 400 || code === 413) continue; // about this request, not about the model
         ctx.cooldownTracker.markCooldown(
-          `llm:gemini-model:${model}`,
-          computeCooldownDurationMs(category),
+          restKey(model),
+          restMs(err, category),
           `HTTP ${code}`,
           Date.now(),
           category,
         );
       }
-      if (i === activeModels.length - 1) {
-        throw err;
-      }
     }
   }
-
-  throw lastErr instanceof Error
-    ? lastErr
-    : new ProviderUnavailableError('Gemini models unavailable', { status: 429 });
+  throw lastErr;
 }
 
 async function callSingleOpenAiCompletion(opts: {
@@ -1183,67 +1228,48 @@ export async function generateWithFallback(
     task === 'speaking_realtime' || task === 'en_roleplay' || task === 'hints_fast';
   const totalBudgetMs = options.totalBudgetMs ?? (isRealtimeTask ? 22_000 : 32_000);
 
-  for (const providerName of chainOrder) {
+  /** Why a provider is not to be asked, or `null`. */
+  const reasonToSkip = (name: LlmProviderName): RouterAttempt['status'] | 'not_meant' | null => {
+    if (options.adapters?.[name]) return null;
+    const desc = LLM_PROVIDER_REGISTRY[name];
+    if (options.preferTier === 'free_only' && desc.billingMode === 'one_time_credit') {
+      return 'not_meant';
+    }
+    // Untrusted relays/promos are opt-in: a caller that adds learner memory cannot forget to exclude them
+    const isUntrusted =
+      desc.trustTier === 'relay_untrusted' || desc.trustTier === 'promo_ephemeral';
+    if (isUntrusted && !options.allowUntrustedRelays && !options.customChain) {
+      return 'skipped_policy';
+    }
+    if (!desc.isPolicyAllowed().allowed) return 'skipped_policy';
+    if (!desc.isConfigured()) return 'skipped_unconfigured';
+    return tracker.isCoolingDown(name) ? 'skipped_cooldown' : null;
+  };
+
+  // A rest sends the request to somebody else. Where nobody else has answered, those that rest because
+  // of a limit or a busy moment are asked after all: otherwise one refusal would stop the whole app
+  const queue = chainOrder.map((name) => ({ name, isSecondLook: false }));
+  for (let i = 0; i < queue.length; i += 1) {
+    const { name: providerName, isSecondLook } = queue[i];
     const remainingBudgetMs = totalBudgetMs - (performance.now() - totalStart);
     if (remainingBudgetMs <= 500) {
       break;
     }
 
+    const skip = reasonToSkip(providerName);
+    if (skip === 'not_meant') continue;
+    if (skip && !(isSecondLook && skip === 'skipped_cooldown')) {
+      attempts.push({ provider: providerName, status: skip, durationMs: 0 });
+      const rest = skip === 'skipped_cooldown' && tracker.getEntry(providerName)?.category;
+      if (rest === 'rpm_burst' || rest === 'daily_limit') {
+        queue.push({ name: providerName, isSecondLook: true });
+      }
+      continue;
+    }
+
     const desc = LLM_PROVIDER_REGISTRY[providerName];
     const hasMockAdapter = Boolean(options.adapters?.[providerName]);
-
-    if (
-      options.preferTier === 'free_only' &&
-      desc.billingMode === 'one_time_credit' &&
-      !hasMockAdapter
-    ) {
-      continue;
-    }
-
-    // Untrusted relays/promos are opt-in: a caller that adds learner memory cannot forget to exclude them
-    if (
-      !hasMockAdapter &&
-      !options.allowUntrustedRelays &&
-      !options.customChain &&
-      (desc.trustTier === 'relay_untrusted' || desc.trustTier === 'promo_ephemeral')
-    ) {
-      attempts.push({
-        provider: providerName,
-        status: 'skipped_policy',
-        durationMs: 0,
-      });
-      continue;
-    }
-
     if (!hasMockAdapter) {
-      const policy = desc.isPolicyAllowed();
-      if (!policy.allowed) {
-        attempts.push({
-          provider: providerName,
-          status: 'skipped_policy',
-          durationMs: 0,
-        });
-        continue;
-      }
-
-      if (!desc.isConfigured()) {
-        attempts.push({
-          provider: providerName,
-          status: 'skipped_unconfigured',
-          durationMs: 0,
-        });
-        continue;
-      }
-
-      if (tracker.isCoolingDown(providerName)) {
-        attempts.push({
-          provider: providerName,
-          status: 'skipped_cooldown',
-          durationMs: 0,
-        });
-        continue;
-      }
-
       const limits = desc.getDailyLimits?.();
       if (limits && tracker.isDailyBudgetExceeded(providerName, limits)) {
         tracker.markCooldown(
@@ -1275,10 +1301,7 @@ export async function generateWithFallback(
     const adapter = options.adapters?.[providerName] ?? desc.call;
     const stepStart = performance.now();
     const baseTimeout = options.timeoutMs ?? (desc.row === 1 ? 8_000 : 12_000);
-    const effectiveTimeoutMs =
-      providerName === 'gemini-flash-free'
-        ? Math.max(10_000, baseTimeout)
-        : Math.max(1_500, Math.min(baseTimeout, remainingBudgetMs));
+    const effectiveTimeoutMs = Math.max(1_500, Math.min(baseTimeout, remainingBudgetMs));
 
     try {
       const call = adapter({
@@ -1291,6 +1314,9 @@ export async function generateWithFallback(
         sessionUuid,
         task,
         cooldownTracker: tracker,
+        isUsable: options.validateOutput,
+        budgetMs: remainingBudgetMs,
+        isLast: queue.slice(i + 1).every(({ name }) => reasonToSkip(name) !== null),
       });
       const data = await withDeadline(call, remainingBudgetMs, providerName);
 
@@ -1342,7 +1368,7 @@ export async function generateWithFallback(
         }
         tracker.markCooldown(
           providerName,
-          computeCooldownDurationMs(effectiveCategory),
+          restMs(err, effectiveCategory),
           `HTTP ${code}`,
           Date.now(),
           effectiveCategory,

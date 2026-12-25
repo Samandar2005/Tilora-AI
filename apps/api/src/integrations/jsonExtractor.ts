@@ -1,7 +1,7 @@
 /**
  * Hardened JSON extraction & repair for diverse free/open LLM outputs
  * (strips `<think>...</think>` reasoning blocks, markdown code fences,
- * trailing commas, and missing commas between adjacent objects/arrays).
+ * trailing commas, missing commas between adjacent objects/arrays, and a stray "" in an object).
  */
 export function parseJsonClean(raw: string): unknown {
   const withoutThink = raw
@@ -31,6 +31,7 @@ export function parseJsonClean(raw: string): unknown {
     const repaired = jsonSlice
       .replace(/\}\s+\{/g, '},{')
       .replace(/\]\s+\[/g, '],[')
+      .replace(/,\s*""\s*(?=[,}])/g, '')
       .replace(/,\s*([}\]])/g, '$1');
     return unwrap(JSON.parse(repaired));
   }

@@ -29,6 +29,11 @@ const PartnerSchema = z.object({
     .catch([]),
 });
 
+/** Given with the request, so the answer cannot come in another shape. It also comes sooner this way. */
+const shapeOf = (schema: z.ZodType) =>
+  z.toJSONSchema(schema, { io: 'input' }) as Record<string, unknown>;
+const PARTNER_SHAPE = shapeOf(PartnerSchema);
+
 const IDEA_LABELS: Record<UiLang, [string, string]> = {
   uz_latn: ['Oson', 'Tabiiyroq'],
   uz_cyrl: ['Осон', 'Табиийроқ'],
@@ -112,8 +117,9 @@ Output ONLY valid JSON: {"reply":"...","ideas":[{"english":"..."},{"english":"..
     'speaking_realtime',
     {
       sessionUuid: params.sessionUuid,
+      jsonSchema: PARTNER_SHAPE,
       temperature: 0.7,
-      timeoutMs: 7_000,
+      timeoutMs: 4_000, // the usual answer takes one second: after this, another model is asked
       totalBudgetMs: 14_000,
       allowUntrustedRelays: !memory,
     },
@@ -130,6 +136,7 @@ Output ONLY valid JSON: {"reply":"...","ideas":[{"english":"..."},{"english":"..
 }
 
 const OpeningSchema = PartnerSchema.omit({ reply: true }).extend({ opening: TEXT(500) });
+const OPENING_SHAPE = shapeOf(OpeningSchema);
 
 /** The first line of a new talk: the partner begins, so the learner never faces an empty page. */
 export async function beginAsPartner(params: {
@@ -180,8 +187,9 @@ Output ONLY valid JSON: {"opening":"...","ideas":[{"english":"..."},{"english":"
     'speaking_realtime',
     {
       sessionUuid: params.sessionUuid,
+      jsonSchema: OPENING_SHAPE,
       temperature: 0.9,
-      timeoutMs: 6_000,
+      timeoutMs: 4_000,
       totalBudgetMs: 9_000,
       allowUntrustedRelays: !memory && !lastTime,
     },
