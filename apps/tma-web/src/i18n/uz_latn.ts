@@ -319,6 +319,8 @@ export const uz_latn = {
   themeLabel: 'Ko‘rinish',
   themeLight: 'Kunduzgi',
   themeDark: 'Tungi',
+  reminderLabel: 'Telegramda kunlik eslatma',
+  reminderOff: 'O‘chiq',
   save: 'Saqlash',
   saved: 'Saqlandi',
   switchAccount: 'Boshqa akkauntga kirish',

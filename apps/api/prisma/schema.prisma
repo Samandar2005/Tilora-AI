@@ -61,6 +61,8 @@ model User {
   sessionsCount      Int          @default(0)
   examDate           String? // "2027-03-14": imtihon yoki suhbat sanasi, reja shunga moslanadi
   levelTestedAt      DateTime? // Oxirgi daraja testi
+  reminderHour       Int?         // Telegram eslatmasi soati (Toshkent), rozilik bilan yoqiladi
+  lastReminderDate   String?      // "2026-12-25": kuniga bittadan ko'p yuborilmaydi
   avgIntelligibility Float        @default(0)
   createdAt          DateTime     @default(now())
 
@@ -75,6 +77,8 @@ model User {
   examAttempts    ExamAttempt[]
   mistakes        LearnerMistake[]
   dailyPlans      DailyPlan[]
+
+  @@index([reminderHour])
 }
 
 model UserVocabWord {

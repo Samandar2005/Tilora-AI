@@ -8,6 +8,7 @@
 * **To'liq Sinov Imtihoni:** Milliy sertifikat (multilevel) va IELTS Speaking rasmiy tuzilishda: taymer, rasmlar, kartochka, yakuniy taxminiy ball, xatolar, gapirish tezligi va pauzalar hisoboti.
 * **Jonli Suhbat:** Suhbatdosh darhol javob beradi, tahlil oqim bilan keyinroq keladi; har bir tuzatishga "Nega?" deb so'rash, suhbat xulosasi va iboralarni lug'atga saqlash.
 * **Shaxsiy Ustoz:** Xatolar daftari (takrorlash jadvali bilan), har kimga alohida kunlik reja, 3 daqiqalik daraja testi, haftalik hisobot va AI eslab qolgan ma'lumotlarni tuzatish yoki o'chirish.
+* **Telegram Bot:** Ovozli xabarga ovoz bilan javob, xatoni tuzatish va sababini tushuntirish, tugmali so'z testi hamda o'quvchi o'zi tanlagan soatda kunlik eslatma. Suhbat va so'zlar ilova bilan umumiy.
 * **4-Qatlamli O'zbek Aksent AI O'qitish Quvuri (`training/`):** Akustik kalibratsiya matritsasi, rozilik asosidagi (opt-in) anonim dataset yig'ish, `Whisper` LoRA / `wav2vec2` CTC fonema GOP o'qitish skriptlari va Gemini SFT JSONL eksporti.
 * **4 Alifbo va Til Qo'llab-quvvatlashi:** O'zbek (Lotin va Kirill), Rus va Ingliz interfeyslari, US va UK aksent standartlari.
 * **Hyper-Localized Ssenariylar:** DTM Milliy Sertifikat, IELTS Part 1–2–3, US Freight Dispatch, Elchixona viza suhbatlari, IT intervyular va kundalik muloqot.

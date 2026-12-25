@@ -1,4 +1,5 @@
 import { env } from '../config/env.js';
+import { buildApp } from '../server.js';
 import { QuotaGuard } from '../services/quotaGuard.js';
 import { openStore } from '../store/openStore.js';
 import { startTelegramPolling } from './telegramBot.js';
@@ -12,14 +13,12 @@ async function main(): Promise<void> {
     throw new Error('TELEGRAM_BOT_TOKEN kiritilmagan');
   }
   const { store, close } = await openStore();
-  const quotaGuard = new QuotaGuard(store, null);
+  // Not listening on any port: only its bot is used
+  const app = await buildApp({ store, quotaGuard: new QuotaGuard(store, null) });
   await startTelegramPolling({
     botToken: env.TELEGRAM_BOT_TOKEN,
     botUsername: env.TELEGRAM_BOT_USERNAME,
-    store,
-    quotaGuard,
-    tmaWebUrl: env.TMA_WEB_URL,
-    allowDevPro: env.APP_ENV === 'development',
+    bot: app.tiloraBot,
     signal: controller.signal,
   });
   await close();

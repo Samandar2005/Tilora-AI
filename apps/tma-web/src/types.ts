@@ -45,6 +45,10 @@ export interface UserProfile {
   /** Day of the exam or interview the learner prepares for. */
   examDate?: string | null;
   levelTestedAt?: string | null;
+  /** Opened in Telegram, so the bot can remind them there. */
+  hasTelegram?: boolean;
+  /** Hour of the daily reminder (Tashkent time). */
+  reminderHour?: number | null;
   progress: UserProgressSnapshot;
 }
 

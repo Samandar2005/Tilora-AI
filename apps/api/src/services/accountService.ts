@@ -47,6 +47,9 @@ export interface PublicUserPayload {
   hasPassword: boolean;
   examDate: string | null;
   levelTestedAt: string | null;
+  /** Opened in Telegram, so the bot can write to them. */
+  hasTelegram: boolean;
+  reminderHour: number | null;
   progress: UserProgressSnapshot;
 }
 
@@ -94,6 +97,8 @@ export function serializePublicUser(
     hasPassword: user.hasPassword,
     examDate: user.examDate,
     levelTestedAt: user.levelTestedAt,
+    hasTelegram: user.telegramId !== null,
+    reminderHour: user.reminderHour,
     progress,
   };
 }

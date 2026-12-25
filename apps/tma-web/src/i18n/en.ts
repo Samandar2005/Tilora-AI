@@ -318,6 +318,8 @@ export const en: TranslationPack = {
   themeLabel: 'Appearance',
   themeLight: 'Light',
   themeDark: 'Dark',
+  reminderLabel: 'Daily reminder in Telegram',
+  reminderOff: 'Off',
   save: 'Save',
   saved: 'Saved',
   switchAccount: 'Use another account',

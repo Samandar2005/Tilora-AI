@@ -33,7 +33,7 @@ interface Opened {
 }
 
 function openFile(): Opened {
-  const dir = mkdtempSync(join(tmpdir(), 'tilora-contract-'));
+  const dir = mkdtempSync(join(tmpdir(), 'store-contract-'));
   const path = join(dir, 'store.json');
   return {
     store: new FileBackedTiloraStore(path),
@@ -446,6 +446,36 @@ describe.each([
       expect(await after.listVocabWords(stays.id)).toHaveLength(1);
       expect(await after.listExamAttempts(stays.id)).toHaveLength(1);
       expect((await after.getUserById(stays.id))?.id).toBe(stays.id);
+    });
+
+    it('reminds each Telegram learner at most once a day', async () => {
+      const make = async () => {
+        const user = await store.upsertTelegramUser({ telegramId: telegramId(), uiLang: 'ru' });
+        accounts.push(user.id);
+        return user;
+      };
+      const [early, late, none] = [await make(), await make(), await make()];
+      const web = await createAccount(); // has no Telegram, so nobody can write to them
+      for (const [user, reminderHour] of [
+        [early, 8],
+        [late, 21],
+        [web, 8],
+      ] as const) {
+        await store.updateUserProfile(user.id, { reminderHour });
+      }
+      const due = async (from: number, to: number) => {
+        const mine = new Set([early.id, late.id, none.id, web.id]);
+        const list = await store.listDueReminders({ from, to, todayKey: DAY }, 1000);
+        return list.map((user) => user.id).filter((id) => mine.has(id));
+      };
+      expect(await due(6, 8)).toEqual([early.id]);
+      expect(await due(9, 11)).toEqual([]);
+      expect(new Set(await due(0, 23))).toEqual(new Set([early.id, late.id]));
+      const claims = await Promise.all([1, 2, 3].map(() => store.claimReminder(early.id, DAY)));
+      expect(claims.filter(Boolean)).toHaveLength(1);
+      expect(await due(6, 8)).toEqual([]);
+      expect(await store.claimReminder(early.id, '2026-12-26')).toBe(true);
+      expect((await opened.reopen().getUserById(early.id))?.reminderHour).toBe(8);
     });
 
     it('remembers the language chosen in the Telegram bot', async () => {

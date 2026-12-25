@@ -47,7 +47,7 @@
 ---
 
 ## 4. Kataloglar va Asosiy Fayllar Xaritasi
-* `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `UserVocabWord`, `UserMemoryProfile`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`, `202612070003_vocab_and_memory`, `202612180001_daily_streak`, `202612250001_daily_usage_metrics`, `202612250002_session_version`, `202612250003_exams`, `202612250004_personal_coach`, `202612250005_talk_summary`)
+* `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `UserVocabWord`, `UserMemoryProfile`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`, `202612070003_vocab_and_memory`, `202612180001_daily_streak`, `202612250001_daily_usage_metrics`, `202612250002_session_version`, `202612250003_exams`, `202612250004_personal_coach`, `202612250005_talk_summary`, `202612250006_bot_reminders`)
 * `apps/api/src/config/env.ts` — Zod env validatsiyasi va rol bo'yicha bitta Gemini kalit tanlash
 * `apps/api/src/config/startupGuard.ts` — Ochiq dev sirlar, qisqa sir, webhook sirisiz bot yoki production build ichida `APP_ENV=development` bo'lsa serverni ishga tushirmaydi
 * `apps/api/src/auth/passwordAuth.ts` & `telegramAuth.ts` — `scrypt` parol xeshlash + Telegram `initData` HMAC-SHA256 + 30 kunlik HS256 JWT
@@ -69,7 +69,8 @@
 * `apps/api/src/integrations/liveVoiceCoach.ts` — Variant B Real-Time Ikki Ovozli Yordamchi va Suhbatdosh (`better_native_variant`, `alternative_variants`, `pinpoint_fixes`, `turn_status`, `ai_partner_reply`, `next_reply_ideas` + `MadinaNeural`/`Kore` o'zbekcha ayol ovozi va `AriaNeural`/`SoniaNeural`/`Kore` inglizcha ayol ovozi)
 * `apps/api/src/training/datasetCollector.ts` — Rozilik asosidagi (`optInDataset`) PII-tozalangan WAV + `manifest.jsonl` o'quv dataset yig'uvchisi
 * `apps/api/src/audio/ramTranscoder.ts` — WebM/OGG/MP4 -> 16kHz PCM WAV RAM-pipe transkoderi (`0 MB` disk)
-* `apps/api/src/bot/telegramBot.ts` & `runPolling.ts` — `@tiloraAi_bot` webhook va yagona long-polling dvigateli (`index.ts` da dev rejimda avto-ishlaydi)
+* `apps/api/src/bot/telegramBot.ts` (buyruqlar, ovozli va yozma suhbat, so'z testi), `botCopy.ts` (bot matnlari 4 tilda), `telegramApi.ts`, `reminders.ts` (kunlik eslatma) & `runPolling.ts` — `@tiloraAi_bot`. Webhook ham, long-polling ham bitta `app.tiloraBot` dan o'tadi (`index.ts` da dev rejimda avto-ishlaydi)
+* `apps/api/src/services/talkTurn.ts` — Suhbatning bitta navbati (web, mobil va bot uchun umumiy) & `dailyWords.ts` — kunning 10 ta so'zi, qaysi mijoz birinchi so'rasa ham bir marta
 * `apps/api/src/domain/exams.ts`, `integrations/examGrader.ts` & `routes/examRoutes.ts` — To'liq sinov imtihonlari: 6 tadan savollar to'plami, ballar hisobi, AI baholovchi va `/api/v1/exams` endpointlari
 * `apps/api/src/domain/mistakes.ts`, `dailyPlan.ts`, `weekReport.ts`, `learnerFacts.ts`, `services/mistakeNotebook.ts` & `routes/coachRoutes.ts` — Shaxsiy ustoz: xatolar daftari, kunlik reja, haftalik hisobot, AI xotirasini tahrirlash (`/api/v1/mistakes`, `/plan/today`, `/report/week`, `PATCH /memory/profile`)
 * `apps/api/src/audio/speechRhythm.ts` — Javobdagi pauzalar va gapirish tezligini ovozning o'zidan o'lchash
@@ -250,4 +251,10 @@ flutter build appbundle --release --dart-define=API_BASE_URL=https://<API_DOMENI
   * Izohni ovozda aytish endi sukut bo'yicha o'chiq va suhbatdosh javobidan keyin keladi: oldin u javobni kechiktirardi. Mobil ilova eski `/coach/live-voice-turn` dan foydalanadi, u ham ishlaydi.
   * O'lchov (soxta AI, matn 0,5 s, ovoz tahlili 2,6 s): yozma javob 0,6 s da chiqadi, ovozli navbatda javob tahlildan 1,3-1,7 s oldin keladi. Haqiqiy AI bilan hali o'lchanmagan.
   * Tekshiruvlar: API `300/300` (12 tasi Postgres 16 da), TMA `76/76`; brauzerda telefon va kompyuterda sinaldi.
+* **[Yakunlandi — haqiqiy Telegramda sinash qoldi] 28-Bosqich (Telegram Botda Ovozli Suhbat, So'z Testi va Eslatma):**
+  * Ovozli yoki yozma xabarga bot suhbatdosh bo'lib ovoz bilan javob beradi, keyin alohida xabarda xatoni tuzatadi ("Nega?" tugmasi bilan). Suhbat, xatolar, so'zlar, daraja va limitlar ilova bilan umumiy: bot suhbati ilovada ham davom etadi. 6 soatdan keyingi xabar yoki `/talk` yangi suhbat ochadi. Guruhlarda bot javob bermaydi.
+  * So'z testi (`/quiz`): avval bugun takrorlanadigan so'zlar, 4 ta tugma, natija so'zlar jadvaliga yoziladi. Ilovani ochmagan odamga ham kunning so'zlari tuziladi.
+  * Kunlik eslatma faqat o'quvchi soat tanlasa keladi (`/remind` yoki ilovadagi profil): kuniga bitta, shu kuni mashq qilganlarga yuborilmaydi, bot bloklansa o'zi o'chadi. Bir nechta server ishlasa ham ikki marta ketmaydi (`claimReminder`).
+  * Webhook darhol `200` qaytaradi, ish fonda bajariladi; bitta chatdagi xabarlar navbat bilan, takror kelgan `update_id` tashlab yuboriladi. Ovoz faqat xotirada (`ffmpeg` pipe, OGG/Opus), `ffmpeg` yoki TTS bo'lmasa javob matn bo'lib keladi.
+  * Tekshiruvlar: API `323/323` (13 tasi Postgres 16 da), TMA `76/76`; bot soxta Telegram serveri va soxta AI bilan boshidan oxirigacha sinaldi. Haqiqiy token bilan va `ffmpeg` ovozi hali sinalmagan.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

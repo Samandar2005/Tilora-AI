@@ -326,6 +326,8 @@ export const ru: TranslationPack = {
   themeLabel: 'Оформление',
   themeLight: 'Светлое',
   themeDark: 'Тёмное',
+  reminderLabel: 'Ежедневное напоминание в Telegram',
+  reminderOff: 'Отключено',
   save: 'Сохранить',
   saved: 'Сохранено',
   switchAccount: 'Войти в другой аккаунт',

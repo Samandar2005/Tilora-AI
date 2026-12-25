@@ -24,10 +24,7 @@ export interface RamTranscodeResult {
  * Detects audio container format from binary magic headers rather than trusting
  * client-supplied Content-Type headers.
  */
-export function detectAudioContainer(
-  buf: Buffer,
-  declaredMime?: string,
-): DetectedAudioContainer {
+export function detectAudioContainer(buf: Buffer, declaredMime?: string): DetectedAudioContainer {
   if (buf.byteLength >= 12) {
     const riff = buf.subarray(0, 4).toString('ascii');
     const wave = buf.subarray(8, 12).toString('ascii');
@@ -126,7 +123,7 @@ export function isSilentWav(buf: Buffer): boolean {
   const meta = parseWavHeader(buf);
   if (!meta?.isPcm || meta.bitsPerSample !== 16 || meta.dataBytes < 2) return false;
   const end = buf.byteLength - (buf.byteLength % 2);
-  for (let from = buf.byteLength - meta.dataBytes; from + 2 <= end; ) {
+  for (let from = buf.byteLength - meta.dataBytes; from + 2 <= end;) {
     const to = Math.min(end, from + SILENCE_WINDOW_SAMPLES * 2);
     let energy = 0;
     const samples = Math.floor((to - from) / 2);
@@ -146,30 +143,19 @@ export interface RamTranscodeOptions {
   runFfmpegPipe?: (input: Buffer, timeoutMs: number) => Promise<Buffer>;
 }
 
+const TO_WAV = ['-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', '-f', 'wav'];
+const TO_OGG = ['-ar', '48000', '-ac', '1', '-c:a', 'libopus', '-b:a', '32k', '-f', 'ogg'];
+
 async function execFfmpegPipe(
   input: Buffer,
   ffmpegBinary: string,
   timeoutMs: number,
+  format: string[] = TO_WAV,
 ): Promise<Buffer> {
   return new Promise<Buffer>((resolve, reject) => {
     const proc = spawn(
       ffmpegBinary,
-      [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-i',
-        'pipe:0',
-        '-ar',
-        '16000',
-        '-ac',
-        '1',
-        '-c:a',
-        'pcm_s16le',
-        '-f',
-        'wav',
-        'pipe:1',
-      ],
+      ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', ...format, 'pipe:1'],
       { stdio: ['pipe', 'pipe', 'pipe'] },
     );
 
@@ -259,6 +245,10 @@ export async function transcodeToWavInRam(
   };
 }
 
+/** Any clip as OGG/Opus, the only format Telegram shows as a voice message. In RAM as well. */
+export const transcodeToOggInRam = (input: Buffer, timeoutMs = 8000): Promise<Buffer> =>
+  execFfmpegPipe(input, 'ffmpeg', timeoutMs, TO_OGG);
+
 /** Longest audio accepted in one request. */
 export const MAX_AUDIO_TURN_SEC = 180;
 
@@ -274,7 +264,20 @@ async function decodeSecondsWithFfmpeg(input: Buffer, timeoutMs = 5000): Promise
   return new Promise<number>((resolve, reject) => {
     const proc = spawn(
       'ffmpeg',
-      ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'],
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-i',
+        'pipe:0',
+        '-ac',
+        '1',
+        '-ar',
+        '8000',
+        '-f',
+        's16le',
+        'pipe:1',
+      ],
       { stdio: ['pipe', 'pipe', 'ignore'] },
     );
     let bytes = 0;

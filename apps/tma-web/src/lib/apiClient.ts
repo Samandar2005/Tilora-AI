@@ -42,6 +42,8 @@ interface TelegramWebApp {
     impactOccurred?: (style: 'light' | 'medium' | 'heavy') => void;
     notificationOccurred?: (type: 'error' | 'success' | 'warning') => void;
   };
+  isVersionAtLeast?: (version: string) => boolean;
+  requestWriteAccess?: (done: (allowed: boolean) => void) => void;
 }
 
 declare global {
@@ -98,6 +100,13 @@ export class ApiError extends Error {
 
 export function getTelegramWebApp(): TelegramWebApp | undefined {
   return typeof window !== 'undefined' ? window.Telegram?.WebApp : undefined;
+}
+
+/** Asks Telegram whether the bot may write to the learner; somebody may have never opened its chat. */
+export function askToWrite(): Promise<boolean> {
+  const telegram = getTelegramWebApp();
+  const ask = telegram?.isVersionAtLeast?.('6.9') && telegram.requestWriteAccess;
+  return ask ? new Promise((resolve) => ask(resolve)) : Promise.resolve(true);
 }
 
 export function triggerHaptic(type: 'success' | 'warning' | 'light' = 'light'): void {
@@ -285,6 +294,7 @@ export async function updateAccountProfile(
     targetAccent?: AccentTarget;
     learningGoal?: string;
     examDate?: string | null;
+    reminderHour?: number | null;
   },
 ): Promise<{ user: UserProfile; quota: DailyQuota }> {
   return apiRequest(

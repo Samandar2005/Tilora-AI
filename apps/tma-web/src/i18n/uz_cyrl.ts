@@ -320,6 +320,8 @@ export const uz_cyrl: TranslationPack = {
   themeLabel: 'Кўриниш',
   themeLight: 'Кундузги',
   themeDark: 'Тунги',
+  reminderLabel: 'Telegram орқали кунлик эслатма',
+  reminderOff: 'Ўчиқ',
   save: 'Сақлаш',
   saved: 'Сақланди',
   switchAccount: 'Бошқа аккаунтга кириш',

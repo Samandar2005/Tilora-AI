@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../src/config/env.js';
 import { buildApp } from '../src/server.js';
 import { QuotaGuard } from '../src/services/quotaGuard.js';
@@ -10,9 +10,14 @@ afterEach(() => {
 });
 
 describe('Telegram webhook', () => {
+  const call = vi.fn(async () => 200);
   async function send(headers: Record<string, string> = {}) {
     const store = new InMemoryTiloraStore();
-    const app = await buildApp({ store, quotaGuard: new QuotaGuard(store, null) });
+    const app = await buildApp({
+      store,
+      quotaGuard: new QuotaGuard(store, null),
+      telegramApi: { call, sendVoice: async () => 200, download: async () => Buffer.alloc(0) },
+    });
     return app.inject({
       method: 'POST',
       url: '/api/v1/bot/webhook',
@@ -43,6 +48,7 @@ describe('Telegram webhook', () => {
     expect((await send(header('c'.repeat(63)))).statusCode).toBe(403);
     const ok = await send(header('c'.repeat(64)));
     expect(ok.statusCode).toBe(200);
-    expect(ok.json().actionsCount).toBe(1);
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    expect(call).toHaveBeenCalledWith('sendMessage', expect.objectContaining({ chat_id: 555 }));
   });
 });

@@ -1,19 +1,38 @@
-import type { UiLang } from '../domain/phonetics.js';
-import { UZBEK_L1_RULES } from '../domain/phonetics.js';
-import type { QuotaGuard } from '../services/quotaGuard.js';
-import type { TiloraStore } from '../store/tiloraStore.js';
+import { transcodeToOggInRam } from '../audio/ramTranscoder.js';
+import { UZBEK_L1_RULES, type UiLang } from '../domain/phonetics.js';
+import { computeSm2ReviewUpdate, isVocabWordDueToday } from '../domain/vocabEngine.js';
+import type { LiveVoiceAnalysis } from '../integrations/liveVoiceCoach.js';
+import { NoSpeechError } from '../integrations/sttRouter.js';
+import { explainCorrection } from '../integrations/talkPartner.js';
+import type { RouteKit } from '../routes/routeKit.js';
+import { createAnonymousSessionUuid, runWithPiiVault } from '../security/piiFilter.js';
+import { ensureDailyWords } from '../services/dailyWords.js';
+import { QuotaExceededError, type QuotaGuard } from '../services/quotaGuard.js';
+import { createTalk, type TalkEvent, type TurnRequest } from '../services/talkTurn.js';
+import { inThreadOrder } from '../services/talkThread.js';
+import type { TiloraStore, UserRecord, UserVocabWordRecord } from '../store/tiloraStore.js';
+import { BOT_COPY, inferLang, type BotCopy } from './botCopy.js';
+import { chooseReminderHour } from './reminders.js';
+import type { TelegramApi } from './telegramApi.js';
+
+interface TelegramPerson {
+  id: number;
+  first_name?: string;
+  language_code?: string;
+}
 
 export interface TelegramUpdate {
   update_id: number;
   message?: {
     message_id: number;
     chat: { id: number; type: string };
-    from?: { id: number; first_name?: string; language_code?: string };
+    from?: TelegramPerson;
     text?: string;
+    voice?: { file_id: string; duration: number; mime_type?: string; file_size?: number };
   };
   callback_query?: {
     id: string;
-    from: { id: number; first_name?: string; language_code?: string };
+    from: TelegramPerson;
     message?: { chat: { id: number }; message_id: number };
     data?: string;
   };
@@ -24,343 +43,523 @@ export interface BotReplyAction {
   payload: Record<string, unknown>;
 }
 
-const BOT_COPY: Record<
-  UiLang,
-  {
-    welcome: string;
-    openTmaBtn: string;
-    rulesHeader: string;
-    quotaText: (testsLeft: number, voiceLeft: number, isPro: boolean) => string;
-    waitlistText: (count: number) => string;
-    langUpdated: string;
-  }
-> = {
-  uz_latn: {
-    welcome:
-      "Assalomu alaykum! 🎙️ Tilora AI ga xush kelibsiz.\n\n«Inglizchada erkin va sof aksentda gapir»\n\nO'rnatishsiz 60 soniyalik Aksent Rentgenidan o'ting, 12 ta o'zbekcha talaffuz xatosini aniqlang va DTM/IELTS/Dispatch/Viza suhbatlarini mashq qiling:",
-    openTmaBtn: '🚀 60s Aksent Rentgenini Boshlash',
-    rulesHeader: "🎯 Top-12 O'zbekcha L1 Fonetik Xatolar:",
-    quotaText: (t, v, pro) =>
-      pro
-        ? '✨ Sizda Tilora PRO faol (cheksiz test va suhbat).'
-        : `📊 Bugungi bepul kvotangiz (Toshkent vaqti):\n• Aksent testi: ${t} ta qoldi\n• Jonli suhbat: ${v} soniya qoldi`,
-    waitlistText: (c) =>
-      `⏳ Tilora Pro Waitlist da hozirda ${c} kishi navbatda (60+ kishi to'plangach Payme/Click/Uzum yoqiladi).`,
-    langUpdated: "Interfeys tili O'zbek (Lotin) ga sozlandi.",
-  },
-  uz_cyrl: {
-    welcome:
-      'Ассалому алайкум! 🎙️ Tilora AI га хуш келибсиз.\n\n«Инглизчада эркин ва соф акцентда гапир»\n\nЎрнатишсиз 60 сониялик Акцент Рентгенидан ўтинг ва 12 та ўзбекча талаффуз хатосини аниқланг:',
-    openTmaBtn: '🚀 60с Акцент Рентгенини Бошлаш',
-    rulesHeader: '🎯 Топ-12 Ўзбекча L1 Фонетик Хатолар:',
-    quotaText: (t, v, pro) =>
-      pro
-        ? '✨ Сизда Tilora PRO фаол (чексиз тест ва суҳбат).'
-        : `📊 Бугунги бепул квотангиз:\n• Акцент тести: ${t} та қолди\n• Жонли суҳбат: ${v} сония қолди`,
-    waitlistText: (c) =>
-      `⏳ Tilora Pro Waitlist да ҳозирда ${c} киши навбатда.`,
-    langUpdated: 'Интерфейс тили Ўзбек (Кирилл) га созланди.',
-  },
-  ru: {
-    welcome:
-      'Здравствуйте! 🎙️ Добро пожаловать в Tilora AI.\n\n«Чистый английский акцент с AI»\n\nПройдите 60-секундный Рентген акцента без установки и отработайте 12 ключевых звуков, IELTS, ДТМ и US Dispatch:',
-    openTmaBtn: '🚀 Начать 60с Рентген Акцента',
-    rulesHeader: '🎯 Топ-12 фонетических ошибок:',
-    quotaText: (t, v, pro) =>
-      pro
-        ? '✨ У вас активен Tilora PRO (безлимитный доступ).'
-        : `📊 Ваш дневной лимит:\n• Тестов акцента осталось: ${t}\n• Голосовой практики осталось: ${v} сек`,
-    waitlistText: (c) => `⏳ В листе ожидания Tilora Pro сейчас ${c} человек.`,
-    langUpdated: 'Язык интерфейса изменён на Русский.',
-  },
-  en: {
-    welcome:
-      'Welcome to Tilora AI! 🎙️\n\n“Find your true English voice”\n\nRun your instant 60-second Accent X-Ray to fix Top-12 Uzbek L1 pronunciation patterns and practice IELTS, DTM, US Dispatch, and Visa interviews:',
-    openTmaBtn: '🚀 Launch 60s Accent X-Ray',
-    rulesHeader: '🎯 Top-12 Uzbek L1 Phonetic Targets:',
-    quotaText: (t, v, pro) =>
-      pro
-        ? '✨ Your Tilora PRO plan is active (unlimited access).'
-        : `📊 Remaining daily free quota:\n• Accent tests left: ${t}\n• Speaking seconds left: ${v}s`,
-    waitlistText: (c) => `⏳ ${c} users are currently on the Tilora Pro waitlist.`,
-    langUpdated: 'Interface language set to English.',
-  },
-};
+type Button = { text: string; callback_data: string } | { text: string; web_app: { url: string } };
+const keyboard = (...rows: Array<Button[] | false>) => ({
+  inline_keyboard: rows.filter((row): row is Button[] => row !== false && row.length > 0),
+});
+const appButton = (copy: BotCopy, url?: string): Button[] =>
+  url?.startsWith('https://') ? [{ text: copy.openApp, web_app: { url } }] : [];
 
-function inferLang(code?: string): UiLang {
-  if (!code) return 'uz_latn';
-  const low = code.toLowerCase();
-  if (low.startsWith('ru')) return 'ru';
-  if (low.startsWith('en')) return 'en';
-  if (low.includes('cyrl')) return 'uz_cyrl';
-  return 'uz_latn';
-}
-
-function buildMainKeyboard(lang: UiLang, tmaUrl?: string): Record<string, unknown> {
+function mainKeyboard(lang: UiLang, tmaUrl?: string) {
   const copy = BOT_COPY[lang];
-  const rows: Array<Array<Record<string, unknown>>> = [];
-
-  if (tmaUrl && tmaUrl.startsWith('https://')) {
-    rows.push([{ text: copy.openTmaBtn, web_app: { url: tmaUrl } }]);
-  }
-
-  rows.push([
-    { text: 'O‘z (Lot)', callback_data: 'lang:uz_latn' },
-    { text: 'Ўз (Кир)', callback_data: 'lang:uz_cyrl' },
-    { text: 'Рус', callback_data: 'lang:ru' },
-    { text: 'Eng', callback_data: 'lang:en' },
-  ]);
-
-  rows.push([
-    { text: '📊 Quota', callback_data: 'cmd:quota' },
-    { text: '🎯 12 Rules', callback_data: 'cmd:rules' },
-    { text: '⏳ Pro Waitlist', callback_data: 'cmd:waitlist' },
-  ]);
-
-  return { inline_keyboard: rows };
+  return keyboard(
+    appButton(copy, tmaUrl),
+    [
+      { text: copy.quizBtn, callback_data: 'quiz:next' },
+      { text: copy.remindBtn, callback_data: 'remind:ask' },
+    ],
+    [
+      { text: copy.limitBtn, callback_data: 'cmd:limit' },
+      { text: copy.soundsBtn, callback_data: 'cmd:sounds' },
+    ],
+    [
+      { text: 'O‘zbekcha', callback_data: 'lang:uz_latn' },
+      { text: 'Ўзбекча', callback_data: 'lang:uz_cyrl' },
+      { text: 'Русский', callback_data: 'lang:ru' },
+      { text: 'English', callback_data: 'lang:en' },
+    ],
+  );
 }
 
-/**
- * Pure update processor for `@tiloraAi_bot` (testable without hitting live Telegram servers).
- */
-export async function handleTelegramUpdate(
-  update: TelegramUpdate,
-  deps: { store: TiloraStore; quotaGuard: QuotaGuard; tmaWebUrl?: string; allowDevPro?: boolean },
-): Promise<BotReplyAction[]> {
-  const actions: BotReplyAction[] = [];
-
-  if (update.callback_query?.from) {
-    const cq = update.callback_query;
-    const data = cq.data ?? '';
-    const chatId = cq.message?.chat.id ?? cq.from.id;
-    const tgId = BigInt(cq.from.id);
-    const user = await deps.store.upsertTelegramUser({
-      telegramId: tgId,
-      uiLang: inferLang(cq.from.language_code),
-      displayName: cq.from.first_name,
-    });
-
-    actions.push({
-      method: 'answerCallbackQuery',
-      payload: { callback_query_id: cq.id },
-    });
-
-    if (data.startsWith('lang:')) {
-      const nextLang = data.slice(5) as UiLang;
-      if (['uz_latn', 'uz_cyrl', 'ru', 'en'].includes(nextLang)) {
-        // Saved on the account, so later bot replies and the Mini App use it too
-        await deps.store.updateUserProfile(user.id, { uiLang: nextLang });
-        actions.push({
-          method: 'sendMessage',
-          payload: {
-            chat_id: chatId,
-            text: `${BOT_COPY[nextLang].langUpdated}\n\n${BOT_COPY[nextLang].welcome}`,
-            reply_markup: buildMainKeyboard(nextLang, deps.tmaWebUrl),
-          },
-        });
-      }
-      return actions;
-    }
-
-    if (data === 'cmd:quota') {
-      const q = await deps.quotaGuard.getQuotaState(user.id, user.isPro);
-      actions.push({
-        method: 'sendMessage',
-        payload: {
-          chat_id: chatId,
-          text: BOT_COPY[user.uiLang].quotaText(
-            q.accentTestsRemaining,
-            q.voiceSecRemaining,
-            q.isPro,
-          ),
-        },
-      });
-      return actions;
-    }
-
-    if (data === 'cmd:rules') {
-      const lines = UZBEK_L1_RULES.slice(0, 6).map(
-        (r) => `${r.id}. ${r.ipa} — ${r.title[user.uiLang]}`,
-      );
-      actions.push({
-        method: 'sendMessage',
-        payload: {
-          chat_id: chatId,
-          text: `${BOT_COPY[user.uiLang].rulesHeader}\n${lines.join('\n')}`,
-        },
-      });
-      return actions;
-    }
-
-    if (data === 'cmd:waitlist') {
-      const count = await deps.store.getWaitlistCount();
-      actions.push({
-        method: 'sendMessage',
-        payload: {
-          chat_id: chatId,
-          text: BOT_COPY[user.uiLang].waitlistText(count),
-        },
-      });
-      return actions;
-    }
-  }
-
-  const msg = update.message;
-  if (!msg?.from || !msg.text) {
-    return actions;
-  }
-
-  const tgId = BigInt(msg.from.id);
-  const lang = inferLang(msg.from.language_code);
-  const user = await deps.store.upsertTelegramUser({
-    telegramId: tgId,
-    uiLang: lang,
-    displayName: msg.from.first_name,
-  });
-  const text = msg.text.trim();
-
-  if (deps.allowDevPro && text.startsWith('/devpro')) {
-    await deps.store.setUserPro?.(user.id, true);
-    const updatedUser = (await deps.store.getUserById(user.id)) ?? { ...user, isPro: true };
-    const q = await deps.quotaGuard.getQuotaState(updatedUser.id, updatedUser.isPro);
-    actions.push({
-      method: 'sendMessage',
-      payload: {
-        chat_id: msg.chat.id,
-        text: BOT_COPY[updatedUser.uiLang].quotaText(
-          q.accentTestsRemaining,
-          q.voiceSecRemaining,
-          q.isPro,
-        ),
-      },
-    });
-    return actions;
-  }
-
-  if (text.startsWith('/quota')) {
-    const q = await deps.quotaGuard.getQuotaState(user.id, user.isPro);
-    actions.push({
-      method: 'sendMessage',
-      payload: {
-        chat_id: msg.chat.id,
-        text: BOT_COPY[user.uiLang].quotaText(
-          q.accentTestsRemaining,
-          q.voiceSecRemaining,
-          q.isPro,
-        ),
-      },
-    });
-    return actions;
-  }
-
-  if (text.startsWith('/rules')) {
-    const lines = UZBEK_L1_RULES.map((r) => `${r.id}. ${r.ipa} — ${r.title[user.uiLang]}`);
-    actions.push({
-      method: 'sendMessage',
-      payload: {
-        chat_id: msg.chat.id,
-        text: `${BOT_COPY[user.uiLang].rulesHeader}\n${lines.join('\n')}`,
-      },
-    });
-    return actions;
-  }
-
-  if (text.startsWith('/waitlist')) {
-    const count = await deps.store.getWaitlistCount();
-    actions.push({
-      method: 'sendMessage',
-      payload: {
-        chat_id: msg.chat.id,
-        text: BOT_COPY[user.uiLang].waitlistText(count),
-      },
-    });
-    return actions;
-  }
-
-  // Default /start or /help welcome card
-  actions.push({
-    method: 'sendMessage',
-    payload: {
-      chat_id: msg.chat.id,
-      text: BOT_COPY[user.uiLang].welcome,
-      reply_markup: buildMainKeyboard(user.uiLang, deps.tmaWebUrl),
-    },
-  });
-  return actions;
-}
-
-export async function dispatchTelegramActions(
-  botToken: string,
-  actions: BotReplyAction[],
-): Promise<void> {
-  if (!botToken.trim()) return;
-  for (const action of actions) {
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/${action.method}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(action.payload),
-    });
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      console.warn(`[TelegramBot] ${action.method} failed (${res.status}): ${errBody}`);
-    }
-  }
-}
-
-/**
- * Starts Telegram Bot API long-polling loop sharing the provided store & quotaGuard.
- * Clears any stale webhook first and stops cleanly when `signal` aborts.
- */
-export async function startTelegramPolling(params: {
-  botToken: string;
-  botUsername: string;
+export interface BotCommandDeps {
   store: TiloraStore;
   quotaGuard: QuotaGuard;
   tmaWebUrl?: string;
   allowDevPro?: boolean;
+}
+
+const learnerOf = (store: TiloraStore, from: TelegramPerson): Promise<UserRecord> =>
+  store.upsertTelegramUser({
+    telegramId: BigInt(from.id),
+    uiLang: inferLang(from.language_code),
+    displayName: from.first_name,
+  });
+
+/** What a command or button of the start menu asks for, by either of its names. */
+const COMMANDS: Record<string, 'start' | 'limit' | 'sounds' | 'waitlist' | 'devpro'> = {
+  '/start': 'start',
+  '/help': 'start',
+  '/limit': 'limit',
+  '/quota': 'limit',
+  'cmd:limit': 'limit',
+  'cmd:quota': 'limit',
+  '/sounds': 'sounds',
+  '/rules': 'sounds',
+  'cmd:sounds': 'sounds',
+  'cmd:rules': 'sounds',
+  '/waitlist': 'waitlist',
+  'cmd:waitlist': 'waitlist',
+  '/devpro': 'devpro',
+};
+
+/**
+ * Answers commands and the start menu. They need no AI, so they are answered at once. Returns an
+ * empty list for everything else: talks, the quiz and reminders belong to `createBot`.
+ */
+export async function handleTelegramUpdate(
+  update: TelegramUpdate,
+  deps: BotCommandDeps,
+): Promise<BotReplyAction[]> {
+  const { store } = deps;
+  const query = update.callback_query;
+  const message = update.message;
+  const from = query?.from ?? message?.from;
+  const chatId = query ? (query.message?.chat.id ?? query.from.id) : message?.chat.id;
+  const asked = (query ? query.data : message?.text)?.trim() ?? '';
+  if (!from || chatId === undefined || !asked) return [];
+
+  const acknowledged: BotReplyAction[] = query
+    ? [{ method: 'answerCallbackQuery', payload: { callback_query_id: query.id } }]
+    : [];
+  const say = (text: string, reply_markup?: object): BotReplyAction[] => [
+    ...acknowledged,
+    {
+      method: 'sendMessage',
+      payload: { chat_id: chatId, text, ...(reply_markup ? { reply_markup } : {}) },
+    },
+  ];
+
+  if (query && asked.startsWith('lang:')) {
+    const lang = asked.slice(5) as UiLang;
+    if (!BOT_COPY[lang]) return acknowledged;
+    // Saved on the account, so later bot replies and the Mini App use it too
+    await store.updateUserProfile((await learnerOf(store, from)).id, { uiLang: lang });
+    const copy = BOT_COPY[lang];
+    return say(`${copy.langUpdated}\n\n${copy.welcome}`, mainKeyboard(lang, deps.tmaWebUrl));
+  }
+
+  // "/start@tiloraAi_bot ref" is the command "/start"
+  const command = COMMANDS[query ? asked : asked.split(/[\s@]/)[0].toLowerCase()];
+  if (!command) return [];
+  const user = await learnerOf(store, from);
+  const copy = BOT_COPY[user.uiLang];
+  const limit = async (isPro: boolean) => {
+    const quota = await deps.quotaGuard.getQuotaState(user.id, isPro);
+    return copy.limit(quota.accentTestsRemaining, quota.voiceSecRemaining, isPro);
+  };
+  switch (command) {
+    case 'start':
+      return say(copy.welcome, mainKeyboard(user.uiLang, deps.tmaWebUrl));
+    case 'limit':
+      return say(await limit(user.isPro));
+    case 'sounds':
+      return say(
+        [
+          copy.soundsHeader,
+          ...UZBEK_L1_RULES.map((rule) => `${rule.id}. ${rule.title[user.uiLang]}`),
+        ].join('\n'),
+        keyboard(appButton(copy, deps.tmaWebUrl)),
+      );
+    case 'waitlist':
+      return say(copy.waitlist(await store.getWaitlistCount()));
+    case 'devpro':
+      if (!deps.allowDevPro) return say(copy.welcome, mainKeyboard(user.uiLang, deps.tmaWebUrl));
+      await store.setUserPro?.(user.id, true);
+      return say(await limit(true));
+  }
+}
+
+const escapeHtml = (text: string) =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+/** Longest voice message that is taken as one turn. */
+const MAX_VOICE_SEC = 120;
+/** After this long a message begins a new talk instead of going on with the last one. */
+const SAME_TALK_MS = 6 * 60 * 60 * 1000;
+const REMINDER_HOURS = [8, 13, 19, 21];
+const QUIZ_CHOICES = 4;
+
+/** The correction that follows an answer: mistakes first, then a sound, then a better way to say it. */
+export function describeAnalysis(
+  analysis: LiveVoiceAnalysis,
+  said: string,
+  copy: BotCopy,
+): { text: string; hasMistake: boolean } {
+  const lines: string[] = [];
+  for (const mistake of analysis.mistakes) {
+    lines.push(
+      `<s>${escapeHtml(mistake.said)}</s> → <b>${escapeHtml(mistake.correct)}</b>${mistake.why ? `\n${escapeHtml(mistake.why)}` : ''}`,
+    );
+  }
+  const heardVoice = analysis.intelligibility_pct !== null;
+  const slip = heardVoice ? analysis.pinpoint_fixes[0] : undefined;
+  if (slip) {
+    lines.push(
+      `<b>${escapeHtml(slip.word)}</b> (${escapeHtml(slip.wrong_part)})\n${escapeHtml(slip.how_to_fix_uz)}`,
+    );
+  }
+  const better = analysis.better_native_variant;
+  if (analysis.mistakes.length === 0 && better && better !== said) {
+    lines.push(`${copy.better}: <b>${escapeHtml(better)}</b>`);
+  }
+  if (lines.length === 0) lines.push(copy.allGood);
+  if (heardVoice) lines.push(copy.clear(Math.round(analysis.intelligibility_pct ?? 0)));
+  return { text: lines.join('\n\n'), hasMistake: analysis.mistakes.length > 0 };
+}
+
+export interface TiloraBot {
+  /** Answers one update. Resolves when everything about it has been sent. */
+  handle(update: TelegramUpdate): Promise<void>;
+}
+
+/** The part of the bot that talks: voice messages, texts, the word quiz and reminders. */
+export function createBot(options: {
+  kit: RouteKit;
+  api: TelegramApi;
+  tmaWebUrl?: string;
+  allowDevPro?: boolean;
+  toVoice?: (audio: Buffer) => Promise<Buffer>;
+  random?: () => number;
+}): TiloraBot {
+  const { kit, api } = options;
+  const { store } = kit;
+  const talk = createTalk(kit);
+  const toVoice = options.toVoice ?? transcodeToOggInRam;
+  const random = options.random ?? Math.random;
+  /** Chats whose next message begins a new talk. */
+  const fresh = new Set<number>();
+
+  const send = (chatId: number, text: string, more: Record<string, unknown> = {}) =>
+    api.call('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', ...more });
+
+  const speak = async (chatId: number, user: UserRecord, text: string) => {
+    try {
+      const { audioBuffer } = await kit.synthesize({ text, targetAccent: user.targetAccent });
+      const status = await api.sendVoice(chatId, await toVoice(audioBuffer), {
+        caption: text.slice(0, 1000),
+      });
+      if (status < 400) return;
+    } catch (err) {
+      console.warn('[TelegramBot] Ovoz tayyorlanmadi:', err instanceof Error ? err.message : err);
+    }
+    await send(chatId, escapeHtml(text)); // the words matter more than the voice
+  };
+
+  const converse = async (
+    chatId: number,
+    user: UserRecord,
+    input: Pick<TurnRequest, 'audio' | 'textInput' | 'claimedSec'> & { mimeType?: string },
+  ) => {
+    const copy = BOT_COPY[user.uiLang];
+    const [last] = await store.listChatThreads(user.id, 'live_coach', 1);
+    const goesOn =
+      last && !fresh.has(chatId) && Date.now() - Date.parse(last.updatedAt) < SAME_TALK_MS;
+    fresh.delete(chatId);
+    const prepared = await talk.prepare(user, {
+      audio: input.audio,
+      mimeType: input.mimeType ?? 'audio/ogg',
+      textInput: input.textInput,
+      claimedSec: input.claimedSec,
+      expectedText: '',
+      threadId: goesOn ? last.id : '',
+      context: '',
+      repairTarget: '',
+      history: [],
+      targetAccent: user.targetAccent,
+      uiLang: user.uiLang,
+      optInDataset: false,
+      skipTts: true,
+    });
+
+    let heard = input.textInput;
+    let threadId = '';
+    let sending: Promise<unknown> = Promise.resolve();
+    const tell = (event: TalkEvent) => {
+      if (event.type === 'heard') heard = event.text;
+      if (event.type === 'reply') {
+        threadId = event.thread.id;
+        sending = sending.then(() => speak(chatId, user, event.text));
+      }
+      if (event.type === 'analysis' && event.analysis) {
+        const { text, hasMistake } = describeAnalysis(event.analysis, heard, copy);
+        const quote = input.audio ? `${copy.heard}: <i>${escapeHtml(heard)}</i>\n\n` : '';
+        const why = [{ text: copy.why, callback_data: `why|${threadId}|${event.turnId}` }];
+        sending = sending.then(() =>
+          send(chatId, `${quote}${text}`, hasMistake ? { reply_markup: keyboard(why) } : {}),
+        );
+      }
+    };
+    await talk.run(prepared, tell);
+    await sending;
+  };
+
+  const explain = async (chatId: number, user: UserRecord, data: string) => {
+    const [, threadId, turnId] = data.split('|');
+    const turn = (await store.getChatThread(user.id, threadId))?.turnsJson.find(
+      (t) => t.id === turnId,
+    );
+    const mistake = turn?.mistakes?.[0];
+    if (!mistake) return;
+    await kit.quotaGuard.consume(user.id, user.isPro, 'textTurnsUsed');
+    const { answer, examples } = await explainCorrection({
+      said: mistake.said,
+      better: mistake.correct,
+      question: '',
+      cefrLevel: user.cefrLevel,
+      uiLang: user.uiLang,
+      sessionUuid: createAnonymousSessionUuid(),
+      generate: kit.generate,
+    });
+    const shown = examples.map(
+      (ex) => `<b>${escapeHtml(ex.english)}</b>\n${escapeHtml(ex.meaning)}`,
+    );
+    await send(chatId, [escapeHtml(answer), ...shown].join('\n\n'));
+  };
+
+  const shuffle = <T>(list: T[]): T[] => {
+    const out = [...list];
+    for (let i = out.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(random() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  };
+
+  /** Asks for the meaning of the next word that is due. */
+  const askWord = async (chatId: number, user: UserRecord) => {
+    const copy = BOT_COPY[user.uiLang];
+    await ensureDailyWords(kit, user).catch(() => false); // the words there are will do
+    const words = (await store.listVocabWords(user.id)).filter((w) => w.meaningLocalized.trim());
+    if (words.length < QUIZ_CHOICES) return send(chatId, copy.quizEmpty);
+    const [word] = shuffle(words.filter((w) => isVocabWordDueToday(w)));
+    if (!word) return send(chatId, copy.quizDone);
+    const others = new Map<string, UserVocabWordRecord>();
+    for (const other of shuffle(words)) {
+      if (other.meaningLocalized !== word.meaningLocalized)
+        others.set(other.meaningLocalized, other);
+    }
+    const choices = shuffle([word, ...[...others.values()].slice(0, QUIZ_CHOICES - 1)]);
+    return send(
+      chatId,
+      `<b>${escapeHtml(word.word)}</b>  ${escapeHtml(word.ipa)}\n${copy.quizAsk}`,
+      {
+        reply_markup: keyboard(
+          ...choices.map((choice): Button[] => [
+            {
+              text: choice.meaningLocalized.slice(0, 60),
+              callback_data: `q|${word.id}|${choice.id}`,
+            },
+          ]),
+        ),
+      },
+    );
+  };
+
+  const answerWord = async (chatId: number, messageId: number, user: UserRecord, data: string) => {
+    const copy = BOT_COPY[user.uiLang];
+    const [, wordId, chosenId] = data.split('|');
+    const word = await store.getVocabWordById(user.id, wordId);
+    if (!word) return;
+    const isRight = wordId === chosenId;
+    // A second tap on the same question must not count twice
+    if (isVocabWordDueToday(word)) {
+      const next = computeSm2ReviewUpdate(word, isRight ? 'good' : 'hard');
+      await store.upsertVocabWord({
+        userId: user.id,
+        assignedDate: word.assignedDate,
+        word: word.word,
+        meaningLocalized: word.meaningLocalized,
+        status: next.status,
+        easeFactor: next.easeFactor,
+        intervalDays: next.intervalDays,
+        lastUsedAt: next.lastUsedAt,
+      });
+    }
+    const chosen = isRight ? null : await store.getVocabWordById(user.id, chosenId);
+    const verdict = isRight ? copy.quizRight : copy.quizWrong(chosen?.meaningLocalized ?? '');
+    await api.call('editMessageText', {
+      chat_id: chatId,
+      message_id: messageId,
+      parse_mode: 'HTML',
+      text: `<b>${escapeHtml(word.word)}</b> — ${escapeHtml(word.meaningLocalized)}\n${escapeHtml(verdict)}`,
+      reply_markup: keyboard([{ text: copy.quizNext, callback_data: 'quiz:next' }]),
+    });
+  };
+
+  const setReminder = async (chatId: number, user: UserRecord, choice: string) => {
+    const copy = BOT_COPY[user.uiLang];
+    if (choice === 'ask') {
+      const hours = REMINDER_HOURS.map((hour) => ({
+        text: `${String(hour).padStart(2, '0')}:00`,
+        callback_data: `remind:${hour}`,
+      }));
+      const off = user.reminderHour !== null && [
+        { text: copy.remindStop, callback_data: 'remind:off' },
+      ];
+      return send(chatId, copy.remindAsk, { reply_markup: keyboard(hours, off) });
+    }
+    const hour = REMINDER_HOURS.find((item) => String(item) === choice) ?? null;
+    if (hour === null) {
+      await store.updateUserProfile(user.id, { reminderHour: null });
+      return send(chatId, copy.remindOff);
+    }
+    await chooseReminderHour(store, user.id, hour);
+    return send(chatId, copy.remindSet(hour));
+  };
+
+  const answer = async (update: TelegramUpdate) => {
+    const query = update.callback_query;
+    const message = update.message;
+    const from = query?.from ?? message?.from;
+    const chatId = query ? (query.message?.chat.id ?? query.from.id) : message?.chat.id;
+    if (!from || chatId === undefined) return;
+    if (message && message.chat.type !== 'private') return; // never answers into a group
+
+    const found = await learnerOf(store, from);
+    const user = (await kit.loadUser(found.id)) ?? found;
+    const copy = BOT_COPY[user.uiLang];
+    try {
+      if (query) {
+        await api.call('answerCallbackQuery', { callback_query_id: query.id });
+        const data = query.data ?? '';
+        if (data === 'quiz:next') await askWord(chatId, user);
+        else if (data.startsWith('q|') && query.message) {
+          await answerWord(chatId, query.message.message_id, user, data);
+        } else if (data.startsWith('remind:')) await setReminder(chatId, user, data.slice(7));
+        else if (data.startsWith('why|')) await explain(chatId, user, data);
+        else if (data === 'talk:new') {
+          fresh.add(chatId);
+          await send(chatId, copy.newTalk);
+        }
+        return;
+      }
+      if (message?.voice) {
+        if (message.voice.duration > MAX_VOICE_SEC) {
+          await send(chatId, copy.tooLong);
+          return;
+        }
+        await api.call('sendChatAction', { chat_id: chatId, action: 'record_voice' });
+        await converse(chatId, user, {
+          audio: await api.download(message.voice.file_id),
+          mimeType: message.voice.mime_type,
+          textInput: '',
+          claimedSec: message.voice.duration,
+        });
+        return;
+      }
+      const text = message?.text?.trim() ?? '';
+      const command = text.split(/[\s@]/)[0].toLowerCase();
+      if (command === '/talk' || command === '/new') {
+        fresh.add(chatId);
+        await send(chatId, copy.newTalk);
+      } else if (command === '/quiz') await askWord(chatId, user);
+      else if (command === '/remind') await setReminder(chatId, user, 'ask');
+      else if (text && !text.startsWith('/')) {
+        await api.call('sendChatAction', { chat_id: chatId, action: 'typing' });
+        await converse(chatId, user, {
+          audio: null,
+          textInput: text.slice(0, 1000),
+          claimedSec: 0,
+        });
+      } else {
+        await send(chatId, copy.welcome, {
+          reply_markup: mainKeyboard(user.uiLang, options.tmaWebUrl),
+        });
+      }
+    } catch (err) {
+      if (err instanceof QuotaExceededError) {
+        await send(chatId, copy.limitReached, {
+          reply_markup: keyboard(
+            [{ text: copy.quizBtn, callback_data: 'quiz:next' }],
+            appButton(copy, options.tmaWebUrl),
+          ),
+        });
+      } else if (err instanceof NoSpeechError) {
+        await send(chatId, copy.noSpeech);
+      } else {
+        console.error('[TelegramBot]', err instanceof Error ? err.message : err);
+        await send(chatId, copy.busy);
+      }
+    }
+  };
+
+  /** Updates already taken: Telegram repeats those it got no answer for. */
+  const taken = new Set<number>();
+  return {
+    handle: async (update) => {
+      if (taken.has(update.update_id)) return;
+      taken.add(update.update_id);
+      if (taken.size > 2000) taken.delete(taken.values().next().value!);
+
+      const quick = await handleTelegramUpdate(update, {
+        store,
+        quotaGuard: kit.quotaGuard,
+        tmaWebUrl: options.tmaWebUrl,
+        allowDevPro: options.allowDevPro,
+      });
+      if (quick.length > 0) {
+        for (const action of quick) await api.call(action.method, action.payload);
+        return;
+      }
+      // One chat, one thing after another; different chats side by side
+      const chat = update.message?.chat.id ?? update.callback_query?.from.id ?? 0;
+      await inThreadOrder(`telegram:${chat}`, () => runWithPiiVault(() => answer(update)));
+    },
+  };
+}
+
+/** Fills the command menu of the bot in every language. */
+export async function publishCommands(api: TelegramApi): Promise<void> {
+  const list = (lang: UiLang) =>
+    Object.entries(BOT_COPY[lang].commands).map(([command, description]) => ({
+      command,
+      description,
+    }));
+  await api.call('setMyCommands', { commands: list('uz_latn') });
+  await api.call('setMyCommands', { commands: list('ru'), language_code: 'ru' });
+  await api.call('setMyCommands', { commands: list('en'), language_code: 'en' });
+}
+
+/** Asks Telegram for updates until `signal` aborts. Used where no public address for a webhook exists. */
+export async function startTelegramPolling(params: {
+  botToken: string;
+  botUsername: string;
+  bot: TiloraBot;
   signal: AbortSignal;
 }): Promise<void> {
   if (!params.botToken.trim()) return;
-
+  const base = `https://api.telegram.org/bot${params.botToken}`;
   try {
-    await fetch(
-      `https://api.telegram.org/bot${params.botToken}/deleteWebhook?drop_pending_updates=false`,
-      { signal: params.signal },
-    );
+    await fetch(`${base}/deleteWebhook?drop_pending_updates=false`, { signal: params.signal });
   } catch {
     // Non-fatal startup webhook clear
   }
 
   let offset = 0;
   console.log(`[@${params.botUsername}] Long-polling faollashdi (Telegramda /start yuboring).`);
-
   while (!params.signal.aborted) {
     try {
-      const res = await fetch(
-        `https://api.telegram.org/bot${params.botToken}/getUpdates?timeout=25&offset=${offset}`,
-        { signal: params.signal },
-      );
+      const res = await fetch(`${base}/getUpdates?timeout=25&offset=${offset}`, {
+        signal: params.signal,
+      });
       if (res.status === 409) {
         console.warn('[TelegramBot] 409 Conflict — boshqa polling/webhook faol, 5s kutilmoqda...');
         await new Promise((r) => setTimeout(r, 5000));
         continue;
       }
       const data = (await res.json()) as { ok: boolean; result?: TelegramUpdate[] };
-      if (data.ok && data.result) {
-        for (const update of data.result) {
-          offset = update.update_id + 1;
-          const actions = await handleTelegramUpdate(update, {
-            store: params.store,
-            quotaGuard: params.quotaGuard,
-            tmaWebUrl: params.tmaWebUrl,
-            allowDevPro: params.allowDevPro,
-          });
-          await dispatchTelegramActions(params.botToken, actions);
-        }
+      for (const update of data.result ?? []) {
+        offset = update.update_id + 1;
+        // Not awaited: a long talk in one chat must not hold up the others
+        void params.bot
+          .handle(update)
+          .catch((err: unknown) =>
+            console.error('[TelegramBot]', err instanceof Error ? err.message : err),
+          );
       }
     } catch (err) {
       if (params.signal.aborted) break;
-      console.error('[TelegramBot] Polling error:', err);
+      console.error('[TelegramBot] Polling error:', err instanceof Error ? err.message : err);
       await new Promise((r) => setTimeout(r, 2000));
     }
   }

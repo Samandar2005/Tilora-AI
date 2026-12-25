@@ -52,6 +52,8 @@ export interface UserRecord {
   /** Day of the exam or interview the learner prepares for. */
   examDate: string | null;
   levelTestedAt: string | null;
+  /** Tashkent hour of the daily Telegram reminder; `null` unless the learner asked for one. */
+  reminderHour: number | null;
 }
 
 /** What deciding on a session or a password needs to know about an account. */
@@ -166,6 +168,7 @@ export interface UserProfilePatch {
   avgIntelligibility?: number;
   examDate?: string | null;
   levelTestedAt?: string;
+  reminderHour?: number | null;
 }
 
 export interface PhonemeStatRecord {
@@ -393,6 +396,13 @@ export interface TiloraStore extends QuotaPersistenceAdapter {
   getDailyPlan(userId: string, dateKey: string): Promise<PlanStep[] | null>;
   /** Saves the first plan of a day; when two requests make one, both get the one that was saved. */
   saveDailyPlan(userId: string, dateKey: string, steps: PlanStep[]): Promise<PlanStep[]>;
+  /** Telegram learners whose reminder falls into these hours and has not gone out today. */
+  listDueReminders(
+    when: { from: number; to: number; todayKey: string },
+    limit: number,
+  ): Promise<UserRecord[]>;
+  /** Marks today's reminder as sent. Only the first caller of a day gets `true`. */
+  claimReminder(userId: string, todayKey: string): Promise<boolean>;
   /** Practice since a moment, oldest first. */
   listActivity(userId: string, since: Date): Promise<Activity[]>;
   createExamAttempt(input: {
@@ -460,6 +470,7 @@ export class PrismaTiloraStore implements TiloraStore {
       sessionVersion: number;
       examDate: string | null;
       levelTestedAt: Date | null;
+      reminderHour: number | null;
     },
     isPro: boolean,
   ): UserRecord {
@@ -486,6 +497,7 @@ export class PrismaTiloraStore implements TiloraStore {
       sessionVersion: user.sessionVersion,
       examDate: user.examDate,
       levelTestedAt: user.levelTestedAt?.toISOString() ?? null,
+      reminderHour: user.reminderHour,
     };
   }
 
@@ -755,6 +767,7 @@ export class PrismaTiloraStore implements TiloraStore {
         avgIntelligibility: patch.avgIntelligibility ?? undefined,
         examDate: patch.examDate,
         levelTestedAt: patch.levelTestedAt,
+        reminderHour: patch.reminderHour,
       },
     });
     const isPro = await this.hasActiveSubscription(userId);
@@ -1075,6 +1088,32 @@ export class PrismaTiloraStore implements TiloraStore {
       skipDuplicates: true,
     });
     return (await this.getDailyPlan(userId, dateKey)) ?? steps;
+  }
+
+  public async listDueReminders(
+    when: { from: number; to: number; todayKey: string },
+    limit: number,
+  ): Promise<UserRecord[]> {
+    const rows = await this.prisma.user.findMany({
+      where: {
+        reminderHour: { gte: when.from, lte: when.to },
+        telegramId: { not: null },
+        OR: [{ lastReminderDate: null }, { lastReminderDate: { not: when.todayKey } }],
+      },
+      take: limit,
+    });
+    return rows.map((row) => this.mapUser(row, false));
+  }
+
+  public async claimReminder(userId: string, todayKey: string): Promise<boolean> {
+    const { count } = await this.prisma.user.updateMany({
+      where: {
+        id: userId,
+        OR: [{ lastReminderDate: null }, { lastReminderDate: { not: todayKey } }],
+      },
+      data: { lastReminderDate: todayKey },
+    });
+    return count === 1;
   }
 
   public async listActivity(userId: string, since: Date): Promise<Activity[]> {
@@ -1399,6 +1438,7 @@ export class InMemoryTiloraStore implements TiloraStore {
   protected readonly exams = new Map<string, ExamAttemptRecord>();
   protected readonly mistakes = new Map<string, LearnerMistakeRecord & { userId: string }>();
   protected readonly plans = new Map<string, PlanStep[]>();
+  protected readonly remindedOn = new Map<string, string>();
   protected readonly waitlist = new Map<
     string,
     { id: string; desiredPlan: string; note?: string }
@@ -1443,6 +1483,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       sessionVersion: 0,
       examDate: null,
       levelTestedAt: null,
+      reminderHour: null,
     };
     this.users.set(user.id, user);
     this.usersByTg.set(params.telegramId, user.id);
@@ -1485,6 +1526,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       sessionVersion: 0,
       examDate: null,
       levelTestedAt: null,
+      reminderHour: null,
     };
 
     this.users.set(user.id, user);
@@ -1557,6 +1599,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       sessionVersion: 0,
       examDate: null,
       levelTestedAt: null,
+      reminderHour: null,
     };
 
     this.users.set(user.id, user);
@@ -1590,6 +1633,7 @@ export class InMemoryTiloraStore implements TiloraStore {
     if (patch.avgIntelligibility !== undefined) u.avgIntelligibility = patch.avgIntelligibility;
     if (patch.examDate !== undefined) u.examDate = patch.examDate;
     if (patch.levelTestedAt !== undefined) u.levelTestedAt = patch.levelTestedAt;
+    if (patch.reminderHour !== undefined) u.reminderHour = patch.reminderHour;
 
     this.onMutated();
     return { ...u };
@@ -2072,6 +2116,29 @@ export class InMemoryTiloraStore implements TiloraStore {
     return this.plans.get(key) ?? steps;
   }
 
+  public async listDueReminders(
+    when: { from: number; to: number; todayKey: string },
+    limit: number,
+  ): Promise<UserRecord[]> {
+    return [...this.users.values()]
+      .filter(
+        (user) =>
+          user.reminderHour !== null &&
+          user.reminderHour >= when.from &&
+          user.reminderHour <= when.to &&
+          user.telegramId !== null &&
+          this.remindedOn.get(user.id) !== when.todayKey,
+      )
+      .slice(0, limit)
+      .map((user) => ({ ...user }));
+  }
+
+  public async claimReminder(userId: string, todayKey: string): Promise<boolean> {
+    if (this.remindedOn.get(userId) === todayKey) return false;
+    this.remindedOn.set(userId, todayKey);
+    return true;
+  }
+
   public async listActivity(userId: string, since: Date): Promise<Activity[]> {
     return this.sessions
       .filter((item) => item.userId === userId && Date.parse(item.createdAt) >= since.getTime())
@@ -2200,6 +2267,7 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
           sessionVersion: u.sessionVersion ?? 0,
           examDate: u.examDate ?? null,
           levelTestedAt: u.levelTestedAt ?? null,
+          reminderHour: u.reminderHour ?? null,
         };
         this.users.set(user.id, user);
         if (user.telegramId !== null) this.usersByTg.set(user.telegramId, user.id);

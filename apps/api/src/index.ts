@@ -1,5 +1,7 @@
 import { Redis } from 'ioredis';
-import { startTelegramPolling } from './bot/telegramBot.js';
+import { startReminders } from './bot/reminders.js';
+import { createTelegramApi } from './bot/telegramApi.js';
+import { publishCommands, startTelegramPolling } from './bot/telegramBot.js';
 import { env } from './config/env.js';
 import { assertSafeServerConfig } from './config/startupGuard.js';
 import { attachCooldownRedis, llmProviderCooldown } from './integrations/providerCooldown.js';
@@ -65,8 +67,16 @@ async function bootstrap(): Promise<void> {
   await app.listen({ port: listenPort, host: env.HOST });
   console.log(`[TiloraAPI] http://${env.HOST}:${listenPort} da ishga tushdi (@${env.TELEGRAM_BOT_USERNAME})`);
 
+  const hasBot = env.TELEGRAM_BOT_TOKEN.trim().length > 0;
+  if (hasBot) {
+    const api = createTelegramApi(env.TELEGRAM_BOT_TOKEN);
+    void publishCommands(api).catch(() => undefined); // the old menu stays
+    const stopReminders = startReminders({ store, api, tmaWebUrl: env.TMA_WEB_URL });
+    botAbort.signal.addEventListener('abort', stopReminders);
+  }
+
   const shouldPollBot =
-    env.TELEGRAM_BOT_TOKEN.trim().length > 0 &&
+    hasBot &&
     (env.TELEGRAM_BOT_POLLING === 'true' ||
       (env.TELEGRAM_BOT_POLLING === 'auto' && env.APP_ENV === 'development'));
 
@@ -74,10 +84,7 @@ async function bootstrap(): Promise<void> {
     void startTelegramPolling({
       botToken: env.TELEGRAM_BOT_TOKEN,
       botUsername: env.TELEGRAM_BOT_USERNAME,
-      store,
-      quotaGuard,
-      tmaWebUrl: env.TMA_WEB_URL,
-      allowDevPro: env.APP_ENV === 'development',
+      bot: app.tiloraBot,
       signal: botAbort.signal,
     });
   }

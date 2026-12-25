@@ -1,6 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { LANG_LABELS, TRANSLATIONS } from '../i18n/translations.ts';
-import { updateAccountProfile } from '../lib/apiClient.ts';
+import { askToWrite, updateAccountProfile } from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
 import { LEARNING_GOALS, resizeImageToDataUrl } from '../lib/profileHelpers.ts';
 import type {
@@ -18,11 +18,14 @@ import { LevelScale } from './TodayView.tsx';
 import { Avatar, Segmented, Sheet } from './ui.tsx';
 
 type AuthMode = 'telegram' | 'dev_preview' | 'local';
+/** The hours the Telegram bot offers as well. */
+const REMINDER_HOURS = [8, 13, 19, 21];
 export interface Preferences {
   uiLang?: UiLang;
   targetAccent?: AccentTarget;
   learningGoal?: string;
   examDate?: string | null;
+  reminderHour?: number | null;
 }
 
 export function AccountSheet(props: {
@@ -287,6 +290,28 @@ export function AccountSheet(props: {
             ]}
           />
         </div>
+
+        {user.hasTelegram && (
+          <label className="field">
+            {t.reminderLabel}
+            <select
+              value={user.reminderHour ?? ''}
+              onChange={(e) => {
+                const reminderHour = e.target.value === '' ? null : Number(e.target.value);
+                void (reminderHour === null ? Promise.resolve(true) : askToWrite()).then(
+                  (allowed) => allowed && props.onPreferences({ reminderHour }),
+                );
+              }}
+            >
+              <option value="">{t.reminderOff}</option>
+              {REMINDER_HOURS.map((hour) => (
+                <option key={hour} value={hour}>
+                  {`${String(hour).padStart(2, '0')}:00`}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <SecuritySection
           token={props.token}

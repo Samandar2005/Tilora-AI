@@ -5,6 +5,7 @@ import type { RuleScore } from '../domain/sounds.js';
 import type { rateVoice } from '../integrations/accentAnalyzer.js';
 import type { runDualVoiceCoachTurn } from '../integrations/liveVoiceCoach.js';
 import type { transcribeWithFallback } from '../integrations/sttRouter.js';
+import type { synthesizeWithFallback } from '../integrations/ttsRouter.js';
 import type { generateWithFallback } from '../integrations/zeroBudgetRouter.js';
 import type { DailyQuotaState, QuotaGuard } from '../services/quotaGuard.js';
 import type {
@@ -28,10 +29,13 @@ export interface RouteKit {
   /** The learner behind the request. Their name is known to the PII filter from here on. */
   requireUser: (req: FastifyRequest) => Promise<UserRecord>;
   requireAuth: (req: FastifyRequest) => Promise<TiloraTokenClaims>;
+  /** Loads a learner and tells the PII filter whose name must not leave the server. */
+  loadUser: (userId: string) => Promise<UserRecord | null>;
   /** Seconds of an uploaded clip, measured from the clip. */
   measureTurnAudio: (audio: Buffer, mimeType: string, claimedSec: number) => Promise<number>;
   recordSounds: (userId: string, sounds: RuleScore[]) => Promise<void>;
   transcribe: typeof transcribeWithFallback;
+  synthesize: typeof synthesizeWithFallback;
   generate: typeof generateWithFallback;
   rateVoice: typeof rateVoice;
   coach: typeof runDualVoiceCoachTurn;

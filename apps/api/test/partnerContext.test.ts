@@ -121,7 +121,7 @@ describe('A voice the AI could not listen to', () => {
   });
 
   it('changes neither sound statistics nor the average clarity, and is not kept for training', async () => {
-    const dir = join(mkdtempSync(join(tmpdir(), 'tilora-training-')), 'samples');
+    const dir = join(mkdtempSync(join(tmpdir(), 'training-samples-')), 'samples');
     const savedDir = env.TRAINING_DATA_DIR;
     env.TRAINING_DATA_DIR = dir;
     vi.stubGlobal('fetch', async () => Response.json({ text: 'I go to work by bus yesterday' }));

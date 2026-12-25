@@ -16,11 +16,9 @@ import {
   type TiloraTokenClaims,
 } from './auth/telegramAuth.js';
 import { isSilentWav, MAX_AUDIO_TURN_SEC, measureAudioSeconds } from './audio/ramTranscoder.js';
-import {
-  dispatchTelegramActions,
-  handleTelegramUpdate,
-  type TelegramUpdate,
-} from './bot/telegramBot.js';
+import { chooseReminderHour } from './bot/reminders.js';
+import { createTelegramApi, type TelegramApi } from './bot/telegramApi.js';
+import { createBot, type TelegramUpdate, type TiloraBot } from './bot/telegramBot.js';
 import { env, getActiveGeminiKey } from './config/env.js';
 import { parseCefrEstimate, type CefrLevel } from './domain/cefrProgress.js';
 import { isExamDate } from './domain/dailyPlan.js';
@@ -82,6 +80,7 @@ import {
 } from './services/accountService.js';
 import { AttemptLimiter } from './services/attemptLimiter.js';
 import { buildB2BStudentsCsv, type StudentSpeakingRow } from './services/b2bTeachers.js';
+import { ensureDailyWords } from './services/dailyWords.js';
 import { buildPasswordResetMail, createMailer, type SendMail } from './services/mailer.js';
 import {
   getTashkentDateKey,
@@ -109,6 +108,10 @@ export interface ServerDeps {
   analyzeMemoryFn?: typeof analyzeAndUpdateLearnerMemory;
   measureAudioFn?: typeof measureAudioSeconds;
   rateVoiceFn?: typeof rateVoice;
+  /** Sends messages of the Telegram bot; by default to Telegram, with the token of the settings. */
+  telegramApi?: TelegramApi;
+  /** Makes a Telegram voice message of a clip; by default with ffmpeg. */
+  toVoiceFn?: (audio: Buffer) => Promise<Buffer>;
   /** `null` turns password recovery by email off. */
   sendMail?: SendMail | null;
 }
@@ -116,6 +119,10 @@ export interface ServerDeps {
 declare module 'fastify' {
   interface FastifyRequest {
     authClaims?: TiloraTokenClaims;
+  }
+  interface FastifyInstance {
+    /** The Telegram bot of this server, also for long polling. */
+    tiloraBot: TiloraBot;
   }
 }
 
@@ -205,6 +212,7 @@ const UpdateProfileBody = z.object({
     .refine((date) => isExamDate(date, getTashkentDateKey()), 'Sana noto‘g‘ri')
     .nullable()
     .optional(),
+  reminderHour: z.number().int().min(6).max(23).nullable().optional(),
 });
 
 const UpsertThreadBody = z.object({
@@ -445,6 +453,39 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const user = await loadUser(claims.sub);
     return deps.quotaGuard.consume(claims.sub, user?.isPro ?? claims.isPro, metric);
   };
+
+  const kit: RouteKit = {
+    store: deps.store,
+    quotaGuard: deps.quotaGuard,
+    requireAuth,
+    requireUser: async (req) => {
+      const claims = await requireAuth(req);
+      const user = await loadUser(claims.sub);
+      if (!user) throw unauthorized('Akkaunt topilmadi, iltimos qayta kiring.');
+      return user;
+    },
+    loadUser,
+    measureTurnAudio,
+    recordSounds,
+    transcribe: sttFn,
+    synthesize: ttsFn,
+    generate: llmFn,
+    rateVoice: deps.rateVoiceFn ?? rateVoice,
+    coach: dualCoachFn,
+    refundOnFailure,
+    loadPersonalization: loadChatPersonalization,
+    recordVocabUsage: recordChatVocabUsage,
+  };
+  app.decorate(
+    'tiloraBot',
+    createBot({
+      kit,
+      api: deps.telegramApi ?? createTelegramApi(env.TELEGRAM_BOT_TOKEN),
+      tmaWebUrl: env.TMA_WEB_URL,
+      allowDevPro: env.APP_ENV === 'development',
+      toVoice: deps.toVoiceFn,
+    }),
+  );
 
   app.setErrorHandler((err: Error & { statusCode?: number; publicCode?: string }, _req, reply) => {
     if (err instanceof QuotaExceededError) {
@@ -818,6 +859,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const claims = await requireAuth(req);
     const body = UpdateProfileBody.parse(req.body ?? {});
     const updated = await deps.store.updateUserProfile(claims.sub, body);
+    if (body.reminderHour) await chooseReminderHour(deps.store, claims.sub, body.reminderHour);
     if (!updated) {
       return reply.status(404).send({ error: 'ACCOUNT_NOT_FOUND', message: 'Akkaunt topilmadi.' });
     }
@@ -1490,19 +1532,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       return reply.status(403).send({ error: 'INVALID_WEBHOOK_SECRET' });
     }
 
-    const update = req.body as TelegramUpdate;
-    const actions = await handleTelegramUpdate(update, {
-      store: deps.store,
-      quotaGuard: deps.quotaGuard,
-      tmaWebUrl: env.TMA_WEB_URL,
-      allowDevPro: env.APP_ENV === 'development',
-    });
-
-    if (env.TELEGRAM_BOT_TOKEN.trim() && process.env.VITEST !== 'true') {
-      await dispatchTelegramActions(env.TELEGRAM_BOT_TOKEN, actions);
-    }
-
-    return { ok: true, actionsCount: actions.length };
+    // Answered before the work is done: Telegram repeats an update it has waited too long for
+    void app.tiloraBot
+      .handle(req.body as TelegramUpdate)
+      .catch((err: unknown) =>
+        console.error('[TelegramBot]', err instanceof Error ? err.message : err),
+      );
+    return { ok: true };
   });
 
   // 11) Tilora Teachers B2B CSV/Excel Export Endpoint
@@ -1544,48 +1580,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       })
       .parse(req.query ?? {});
 
-    const todayKey = getTashkentDateKey();
-    const existing = await deps.store.listVocabWords(claims.sub);
-    const hasDailyWords = existing.some((w) => w.assignedDate === todayKey && w.source === 'daily');
-
-    const canGenerate =
-      !hasDailyWords && user !== null
-        ? await consumeForUser(claims, 'vocabAiUsed').then(
-            () => true,
-            (err: unknown) => {
-              if (err instanceof QuotaExceededError) return false; // still show the saved words
-              throw err;
-            },
-          )
-        : false;
-
-    if (canGenerate && user) {
-      const memory = await deps.store.getLearnerMemoryProfile(claims.sub);
-      const generated = await generateDailyVocabularyBatch({
-        cefrLevel: user.cefrLevel,
-        learningGoal: user.learningGoal,
-        customTopic: query.topic,
-        uiLang: user.uiLang,
-        existingWords: existing.map((w) => w.word),
-        memoryProfile: memory,
-        count: 10,
-        generateFn: llmFn,
-      });
-      for (const item of generated) {
-        await deps.store.upsertVocabWord({
-          userId: claims.sub,
-          assignedDate: todayKey,
-          word: item.word,
-          ipa: item.ipa,
-          partOfSpeech: item.partOfSpeech,
-          cefrLevel: item.cefrLevel,
-          topic: item.topic,
-          meaningLocalized: item.meaningLocalized,
-        });
-      }
-      scheduleMemoryRefresh(claims.sub);
-    }
-
+    if (user && (await ensureDailyWords(kit, user, query.topic))) scheduleMemoryRefresh(claims.sub);
     return buildDailyVocabPayload(claims.sub);
   });
 
@@ -1755,26 +1750,6 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     return { memory };
   });
 
-  const kit: RouteKit = {
-    store: deps.store,
-    quotaGuard: deps.quotaGuard,
-    requireAuth,
-    requireUser: async (req) => {
-      const claims = await requireAuth(req);
-      const user = await loadUser(claims.sub);
-      if (!user) throw unauthorized('Akkaunt topilmadi, iltimos qayta kiring.');
-      return user;
-    },
-    measureTurnAudio,
-    recordSounds,
-    transcribe: sttFn,
-    generate: llmFn,
-    rateVoice: deps.rateVoiceFn ?? rateVoice,
-    coach: dualCoachFn,
-    refundOnFailure,
-    loadPersonalization: loadChatPersonalization,
-    recordVocabUsage: recordChatVocabUsage,
-  };
   registerTalkRoutes(app, kit);
   registerExamRoutes(app, kit);
   registerCoachRoutes(app, kit);
