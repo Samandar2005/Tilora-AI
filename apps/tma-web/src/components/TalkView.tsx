@@ -15,6 +15,7 @@ import {
 import { clarityOf } from '../lib/clarity.ts';
 import { errorText } from '../lib/errorText.ts';
 import { startHandsFreeVadCapture, type HandsFreeVadController } from '../lib/audioRecorder.ts';
+import { celebrate } from '../lib/motion.ts';
 import {
   playAudioBlob,
   playAudioUrl,
@@ -22,6 +23,7 @@ import {
   speakBrowserText,
   stopActiveAudioPlayback,
 } from '../lib/speechFallback.ts';
+import type { SolidName } from '../lib/solids.ts';
 import { readStored, writeStored } from '../lib/storage.ts';
 import { useFollowEnd } from '../lib/useFollowEnd.ts';
 import { useSay } from '../lib/useSay.ts';
@@ -39,6 +41,7 @@ import type {
 } from '../types.ts';
 import { Feedback, SpokenLine } from './Feedback.tsx';
 import { Icon } from './Icon.tsx';
+import { Model } from './Model.tsx';
 import { useSilkSignal } from './Silk.tsx';
 import { Arriving, ListenButton, Sheet } from './ui.tsx';
 import { VoiceDock } from './VoiceDock.tsx';
@@ -58,6 +61,15 @@ interface TalkViewProps {
   onProgressUpdated: (p: UserProgressSnapshot) => void;
   onOpenWaitlist: () => void;
 }
+
+const THINGS: Record<(typeof TOPICS)[number], SolidName> = {
+  daily_life: 'piyola',
+  introduction: 'bubbles',
+  work_it: 'laptop',
+  travel_visa: 'plane',
+  dispatch: 'truck',
+  ielts_dtm: 'cap',
+};
 
 type CoachPhase = 'idle' | 'listening' | 'speaking' | 'thinking' | 'playing_uz' | 'playing_en';
 
@@ -318,6 +330,9 @@ export function TalkView(props: TalkViewProps) {
       if (res.userProgress) props.onProgressUpdated(res.userProgress);
       const usedWords = res.usedLearnedWords ?? [];
       if (usedWords.length > 0) props.onVocabUsedInChat();
+      if (res.userProgress?.leveledUp || a.turn_status === 'fixed_and_continue') {
+        celebrate(document.querySelector('.stage, .composer'));
+      }
       if (res.userProgress?.leveledUp) {
         setNote(t.levelUp(res.userProgress.previousCefr, res.userProgress.currentCefr));
       } else if (a.turn_status === 'fixed_and_continue') {
@@ -533,6 +548,9 @@ export function TalkView(props: TalkViewProps) {
                           setOwnTopic('');
                         }}
                       >
+                        <span className="topic-thing">
+                          <Model subject={{ solid: THINGS[item] }} />
+                        </span>
                         {topicLabels[item]}
                       </button>
                     ))}
@@ -559,7 +577,7 @@ export function TalkView(props: TalkViewProps) {
                 />
               ))}
               {pendingText && (
-                <div className="learner">
+                <div className="learner fresh">
                   <p className="read" lang="en">
                     {pendingText}
                   </p>
@@ -803,11 +821,16 @@ function TurnView(props: {
 }) {
   const { turn, t } = props;
   const clarity = clarityOf(turn);
+  /** Spoken just now; a typed answer has been standing there while the partner was thinking. */
+  const fresh = useRef(props.isLast && !turn.typed).current;
   const fix = clarity === null ? undefined : turn.pinpointFixes?.[0];
 
   return (
     <>
-      <div className="learner" aria-current={props.isShown || undefined}>
+      <div
+        className={fresh ? 'learner fresh' : 'learner'}
+        aria-current={props.isShown || undefined}
+      >
         <SpokenLine
           text={turn.heardText || turn.intendedEnglish}
           words={clarity === null ? [] : turn.words}

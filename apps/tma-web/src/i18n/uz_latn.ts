@@ -151,6 +151,8 @@ export const uz_latn = {
   mistakeLabel: 'Ko‘p uchraydigan xato',
   heardInstead: (expected: string, heard: string) => `/${expected}/ o‘rniga /${heard}/ eshitildi`,
   notTested: 'Hali tekshirilmagan',
+  withVoice: 'Tomoq titraydi',
+  airOnly: 'Faqat havo',
 
   scenesTitle: 'Vaziyatlar',
   scenesSub: 'Haqiqiy suhbatdan oldin shu yerda mashq qiling.',

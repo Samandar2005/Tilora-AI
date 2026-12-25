@@ -153,6 +153,8 @@ export const en: TranslationPack = {
   mistakeLabel: 'Common mistake',
   heardInstead: (expected, heard) => `/${heard}/ was heard instead of /${expected}/`,
   notTested: 'Not checked yet',
+  withVoice: 'Your throat vibrates',
+  airOnly: 'Only air',
 
   scenesTitle: 'Scenes',
   scenesSub: 'Practise here before the real conversation.',

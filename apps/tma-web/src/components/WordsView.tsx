@@ -7,7 +7,7 @@ import {
   updateVocabWordStatus,
 } from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
-import { throwCard } from '../lib/motion.ts';
+import { celebrate, flightOf, heldAt, throwCard, type Flight } from '../lib/motion.ts';
 import { useSay, type Say } from '../lib/useSay.ts';
 import { isVocabWordDueOnDate, previewSm2NextIntervals } from '../lib/vocabSm2.ts';
 import type {
@@ -18,6 +18,7 @@ import type {
   VocabReviewGrade,
 } from '../types.ts';
 import { Icon } from './Icon.tsx';
+import { Model } from './Model.tsx';
 import { Silk } from './Silk.tsx';
 import { ListenButton, Segmented } from './ui.tsx';
 
@@ -153,6 +154,9 @@ export function WordsView(props: {
 
       {dueWords.length > 0 && (
         <div className="review-call">
+          <div className="review-deck">
+            <Model subject={{ solid: 'deck' }} live />
+          </div>
           <div>
             <h2>{t.reviewTitle(dueWords.length)}</h2>
             <p>{t.reviewSub}</p>
@@ -334,8 +338,12 @@ function WordRow(props: {
 
 const GRADES: VocabReviewGrade[] = ['hard', 'good', 'easy'];
 const FLIGHT_OF = { hard: 'left', good: 'up', easy: 'right' } as const;
+const GRADE_OF: Record<Flight, VocabReviewGrade> = { left: 'hard', up: 'good', right: 'easy' };
 
-/** One word at a time: recall, check, grade. Keys: Space shows the answer, 1-3 grade it. */
+/**
+ * One word at a time: recall, check, grade. A tap turns the card; a turned card can be thrown left,
+ * up or right instead of pressing a grade. Keys: Space shows the answer, 1-3 grade it.
+ */
 function Review(props: {
   deck: UserVocabWord[];
   token: string;
@@ -352,13 +360,45 @@ function Review(props: {
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const word = deck[index];
+  const hold = useRef<{ x: number; y: number; dx: number; dy: number } | null>(null);
+  const doneRef = useRef<HTMLHeadingElement | null>(null);
+  const finished = !word;
+  useEffect(() => {
+    if (finished) celebrate(doneRef.current);
+  }, [finished]);
 
-  const grade = async (value: VocabReviewGrade) => {
+  /** Moves the card with the finger and shows which grade letting go would give. */
+  const carry = (dx: number, dy: number) => {
+    const card = cardRef.current;
+    if (!card) return;
+    if (revealed) {
+      const to = flightOf(dx, dy);
+      card.style.transform = `${heldAt(dx, dy)} rotateY(180deg)`;
+      card.dataset.to = to ? GRADE_OF[to] : '';
+    } else {
+      // Before the answer is seen the card only leans towards the finger
+      card.style.transform = `rotateY(${dx / 9}deg) rotateX(${-dy / 12}deg)`;
+    }
+  };
+  const letGo = () => {
+    const card = cardRef.current;
+    const held = hold.current;
+    hold.current = null;
+    if (!card || !held) return;
+    card.classList.remove('held');
+    const to = revealed ? flightOf(held.dx, held.dy) : null;
+    if (to) void grade(GRADE_OF[to], heldAt(held.dx, held.dy));
+    card.style.transform = '';
+    card.dataset.to = '';
+    if (!revealed && Math.hypot(held.dx, held.dy) < 6) setRevealed(true);
+  };
+
+  const grade = async (value: VocabReviewGrade, from?: string) => {
     if (!word || saving) return;
     setSaving(true);
     setErrorMsg(null);
     // The card leaves while the grade is being saved, so nobody waits for the network
-    const flight = throwCard(cardRef.current, FLIGHT_OF[value]);
+    const flight = throwCard(cardRef.current, FLIGHT_OF[value], from);
     try {
       const [saved] = await Promise.all([
         reviewVocabWordSm2(props.token, word.id, value),
@@ -400,7 +440,7 @@ function Review(props: {
           <div className="hero-cloth">
             <Silk pose="ribbon" unroll />
           </div>
-          <h1>{t.reviewDoneTitle(deck.length)}</h1>
+          <h1 ref={doneRef}>{t.reviewDoneTitle(deck.length)}</h1>
           <p className="muted">{t.reviewDoneSub}</p>
         </div>
         <div className="stack">
@@ -434,9 +474,29 @@ function Review(props: {
 
       <div
         className="deck"
-        style={{ '--under': Math.min(2, deck.length - index - 1) } as CSSProperties}
+        style={{ '--under': Math.min(3, deck.length - index - 1) } as CSSProperties}
       >
-        <div key={word.id} ref={cardRef} className={revealed ? 'card turned' : 'card'}>
+        <i className="under" />
+        <div
+          key={word.id}
+          ref={cardRef}
+          className={revealed ? 'card turned' : 'card'}
+          onPointerDown={(e) => {
+            if (saving || (e.target instanceof Element && e.target.closest('button'))) return;
+            hold.current = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
+            e.currentTarget.setPointerCapture(e.pointerId);
+            e.currentTarget.classList.add('held');
+          }}
+          onPointerMove={(e) => {
+            const held = hold.current;
+            if (!held) return;
+            held.dx = e.clientX - held.x;
+            held.dy = e.clientY - held.y;
+            carry(held.dx, held.dy);
+          }}
+          onPointerUp={letGo}
+          onPointerCancel={letGo}
+        >
           <div className="flash" inert={revealed}>
             <p className="flash-word" lang="en">
               {word.word}
@@ -447,6 +507,11 @@ function Review(props: {
           <div className="flash back" inert={!revealed} aria-live="polite">
             {revealed && (
               <>
+                {GRADES.map((value) => (
+                  <span key={value} className={`stamp ${value}`} aria-hidden="true">
+                    {labels[value]}
+                  </span>
+                ))}
                 <p className="flash-ipa" lang="en">
                   {word.word}
                 </p>

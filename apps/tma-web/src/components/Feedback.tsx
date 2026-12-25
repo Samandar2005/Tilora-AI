@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import type { TranslationPack } from '../i18n/translations.ts';
 import { clarityOf } from '../lib/clarity.ts';
 import { markWords } from '../lib/markWords.ts';
@@ -20,7 +20,7 @@ export function SpokenLine(props: {
       {markWords(props.text, props.words).map(({ text, assessment }, idx) => {
         const className = assessment ? `w ${assessment.color}` : 'w';
         return (
-          <span key={idx}>
+          <span key={idx} style={{ '--i': idx } as CSSProperties}>
             {idx > 0 && ' '}
             {props.onPick ? (
               <button

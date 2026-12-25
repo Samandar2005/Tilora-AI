@@ -160,6 +160,8 @@ export const ru: TranslationPack = {
   mistakeLabel: 'Частая ошибка',
   heardInstead: (expected, heard) => `Вместо /${expected}/ слышно /${heard}/`,
   notTested: 'Ещё не проверяли',
+  withVoice: 'Горло вибрирует',
+  airOnly: 'Только воздух',
 
   scenesTitle: 'Ситуации',
   scenesSub: 'Потренируйтесь здесь перед настоящим разговором.',

@@ -1,0 +1,483 @@
+/**
+ * Small 3D things for topics and scenes: a truck, a passport, the Registan. Each is put together
+ * from soft blocks, tubes and balls, which are all one shape (a superquadric) with other numbers,
+ * so a whole object is a few lines of data. Some parts are painted with the ikat of the silk.
+ */
+import {
+  compile,
+  followPointer,
+  oncePerGpu,
+  openGpu,
+  perform,
+  photograph,
+  type Program,
+} from './gpu.ts';
+
+type Triple = [number, number, number];
+interface Part {
+  at: Triple;
+  size: Triple;
+  /** Roundness up and around (0.15 is a block, 1 a ball), and how wide the top is. */
+  form: Triple;
+  turn?: Triple;
+  color: string;
+  /** Diamonds of the ikat pattern along the part. */
+  dye?: number;
+  gloss?: number;
+}
+type Extra = Partial<Pick<Part, 'form' | 'turn' | 'dye' | 'gloss' | 'size'>>;
+
+const LAPIS = '#2c42dc';
+const NIGHT = '#141d6b';
+const IVORY = '#fff8ea';
+const SAFFRON = '#ffb01c';
+const POMEGRANATE = '#e2234f';
+const SKY = '#a9b8ff';
+const INK = '#1a2050';
+const STEEL = '#cdd5ff';
+const TURQUOISE = '#16b1b4';
+const SAND = '#f0cd96';
+const WOOD = '#b9743a';
+
+const box = (x: number, y: number, z: number, w: number, h: number, d: number, color: string, more: Extra = {}): Part => ({
+  at: [x, y, z], size: [w, h, d], form: [0.16, 0.16, 1], color, ...more,
+}); // prettier-ignore
+/** Upright cylinder; a third number of `form` below 1 makes it a cone. */
+const tube = (x: number, y: number, z: number, r: number, h: number, color: string, more: Extra = {}): Part => ({
+  at: [x, y, z], size: [r, h, r], form: [0.14, 1, 1], color, ...more,
+}); // prettier-ignore
+/** Cylinder that faces the viewer. */
+const disc = (x: number, y: number, z: number, r: number, d: number, color: string, more: Extra = {}): Part =>
+  tube(x, y, z, r, d, color, { turn: [Math.PI / 2, 0, 0], ...more }); // prettier-ignore
+const ball = (x: number, y: number, z: number, r: number, color: string, more: Extra = {}): Part => ({
+  at: [x, y, z], size: [r, r, r], form: [1, 1, 1], color, gloss: 0.7, ...more,
+}); // prettier-ignore
+const each = <T>(list: T[], make: (item: T, i: number) => Part | Part[]): Part[] =>
+  list.flatMap(make);
+
+export const SOLIDS = {
+  truck: [
+    box(0.3, 0.2, 0, 0.72, 0.42, 0.36, IVORY, { dye: 3 }),
+    box(0.3, -0.29, 0, 0.74, 0.06, 0.26, INK),
+    box(-0.68, 0.04, 0, 0.25, 0.4, 0.33, POMEGRANATE, { gloss: 0.8 }),
+    box(-0.64, 0.5, 0, 0.18, 0.1, 0.27, POMEGRANATE, { gloss: 0.8 }),
+    box(-0.9, 0.2, 0, 0.06, 0.16, 0.26, SKY, { gloss: 1 }),
+    box(-0.72, 0.2, 0.32, 0.12, 0.12, 0.03, SKY, { gloss: 1 }),
+    box(-0.93, -0.26, 0, 0.07, 0.08, 0.31, STEEL),
+    ball(-0.94, -0.08, 0.2, 0.05, SAFFRON),
+    ball(-0.94, -0.08, -0.2, 0.05, SAFFRON),
+    ...each([-0.62, 0.46, 0.84], (x) => [
+      disc(x, -0.37, 0.3, 0.18, 0.07, INK),
+      disc(x, -0.37, 0.37, 0.08, 0.03, STEEL),
+      disc(x, -0.37, -0.3, 0.18, 0.07, INK),
+    ]),
+  ],
+  warehouse: [
+    box(-0.1, 0.02, -0.1, 0.8, 0.5, 0.46, IVORY),
+    box(-0.1, 0.55, -0.1, 0.88, 0.08, 0.54, LAPIS),
+    box(-0.1, 0.36, 0.37, 0.62, 0.07, 0.03, IVORY, { dye: 5 }),
+    ...each([-0.62, -0.1, 0.42], (x, i) =>
+      box(x, -0.18, 0.37, 0.19, 0.27, 0.03, i === 1 ? SAFFRON : SKY),
+    ),
+    box(-0.1, -0.5, 0.46, 0.82, 0.05, 0.16, INK),
+    disc(0.66, 0.34, 0.52, 0.36, 0.06, POMEGRANATE, { gloss: 0.8 }),
+    disc(0.66, 0.34, 0.57, 0.29, 0.05, IVORY),
+    box(0.66, 0.42, 0.64, 0.022, 0.12, 0.012, INK),
+    box(0.74, 0.34, 0.64, 0.09, 0.022, 0.012, INK),
+    ball(0.66, 0.34, 0.65, 0.035, POMEGRANATE),
+  ],
+  cone: [
+    box(-0.32, -0.5, 0.05, 0.44, 0.06, 0.44, POMEGRANATE),
+    tube(-0.32, 0.06, 0.05, 0.31, 0.54, POMEGRANATE, { form: [0.14, 1, 0.2], gloss: 0.6 }),
+    tube(-0.32, 0.12, 0.05, 0.235, 0.09, IVORY, { form: [0.14, 1, 0.76] }),
+    tube(-0.32, -0.24, 0.05, 0.3, 0.07, IVORY, { form: [0.14, 1, 0.86] }),
+    disc(0.52, -0.16, -0.05, 0.4, 0.15, INK, { form: [0.4, 1, 1] }),
+    disc(0.52, -0.16, 0.09, 0.2, 0.05, STEEL, { gloss: 1 }),
+    ...each([0, 1, 2, 3, 4], (i) =>
+      ball(0.52 + 0.11 * Math.cos(i * 1.257), -0.16 + 0.11 * Math.sin(i * 1.257), 0.15, 0.028, INK),
+    ),
+    box(0.1, -0.5, 0.62, 0.3, 0.035, 0.06, STEEL, { turn: [0, 0.4, 0], gloss: 1 }),
+    disc(0.4, -0.5, 0.5, 0.1, 0.035, STEEL, { turn: [0, 0, 0], gloss: 1 }),
+  ],
+  mic: [
+    tube(0, -0.55, 0, 0.44, 0.07, INK),
+    tube(0, -0.45, 0, 0.34, 0.05, IVORY, { dye: 8 }),
+    tube(0, -0.3, 0, 0.055, 0.16, STEEL, { gloss: 1 }),
+    box(0, 0.26, 0, 0.37, 0.48, 0.25, STEEL, {
+      form: [0.5, 0.6, 1],
+      turn: [-0.14, 0, 0],
+      gloss: 1,
+    }),
+    ...each([0.63, 0.54, 0.45, 0.02, -0.07, -0.15], (y) =>
+      box(0, y, 0.2 - (y - 0.26) * 0.14, 0.27 - Math.abs(y - 0.26) * 0.16, 0.022, 0.06, INK, {
+        form: [0.4, 0.4, 1],
+      }),
+    ),
+    box(0, 0.26, 0.02, 0.385, 0.1, 0.262, SAFFRON, {
+      form: [0.2, 0.6, 1],
+      turn: [-0.14, 0, 0],
+      gloss: 0.9,
+    }),
+    disc(0, 0.27, 0.27, 0.075, 0.03, POMEGRANATE, { gloss: 0.9 }),
+  ],
+  cue: [
+    box(-0.22, 0.04, -0.05, 0.52, 0.62, 0.04, IVORY, { turn: [0, 0.1, 0.09] }),
+    box(-0.26, 0.42, 0.02, 0.36, 0.06, 0.02, IVORY, { turn: [0, 0.1, 0.09], dye: 4 }),
+    ...each([0, 1, 2, 3], (i) => [
+      ball(-0.53 + i * 0.014, 0.17 - i * 0.16, 0.05, 0.04, POMEGRANATE),
+      box(-0.16 + i * 0.014, 0.2 - i * 0.16, 0.0, 0.27, 0.026, 0.02, SKY, { turn: [0, 0.1, 0.09] }),
+    ]),
+    disc(0.56, -0.18, 0.26, 0.38, 0.09, SAFFRON, { gloss: 0.9 }),
+    disc(0.56, -0.18, 0.34, 0.3, 0.04, IVORY),
+    tube(0.56, 0.26, 0.26, 0.07, 0.06, INK),
+    box(0.56, -0.08, 0.4, 0.022, 0.12, 0.012, INK),
+    box(0.64, -0.18, 0.4, 0.09, 0.022, 0.012, POMEGRANATE),
+    ball(0.56, -0.18, 0.41, 0.035, INK),
+  ],
+  cap: [
+    box(0, -0.48, 0, 0.66, 0.09, 0.46, IVORY, { dye: 4 }),
+    box(0.03, -0.29, 0.02, 0.6, 0.1, 0.42, POMEGRANATE, { turn: [0, 0.14, 0] }),
+    box(0.06, -0.29, 0.05, 0.585, 0.07, 0.42, IVORY, { turn: [0, 0.14, 0] }),
+    tube(0, 0.0, 0, 0.4, 0.2, NIGHT, { form: [0.16, 1, 1.06] }),
+    box(0, 0.24, 0, 0.62, 0.045, 0.62, LAPIS, { turn: [0, 0.785, 0], gloss: 0.6 }),
+    ball(0, 0.3, 0, 0.06, SAFFRON),
+    box(0.3, 0.3, 0.18, 0.34, 0.016, 0.024, SAFFRON, { turn: [0, -0.54, 0] }),
+    tube(0.6, 0.12, 0.36, 0.022, 0.18, SAFFRON),
+    tube(0.6, -0.12, 0.36, 0.075, 0.12, SAFFRON, { form: [0.2, 1, 0.5] }),
+  ],
+  frames: [
+    box(-0.42, 0.08, 0.12, 0.44, 0.52, 0.05, SAFFRON, { turn: [0, 0.3, 0.05], gloss: 0.8 }),
+    box(-0.41, 0.08, 0.15, 0.36, 0.44, 0.045, SKY, { turn: [0, 0.3, 0.05] }),
+    ...each(
+      [
+        [-0.6, 0.22],
+        [-0.45, 0.34],
+        [-0.3, 0.17],
+      ],
+      ([x, h]) => box(x, -0.28 + h, 0.26 - (x + 0.6) * 0.3, 0.06, h, 0.02, INK),
+    ),
+    ball(-0.26, 0.36, 0.2, 0.06, POMEGRANATE),
+    box(0.46, -0.02, -0.06, 0.44, 0.52, 0.05, LAPIS, { turn: [0, -0.3, -0.05], gloss: 0.8 }),
+    box(0.45, -0.02, -0.03, 0.36, 0.44, 0.045, IVORY, { turn: [0, -0.3, -0.05] }),
+    ball(0.6, 0.2, 0.08, 0.09, SAFFRON, { size: [0.09, 0.09, 0.03] }),
+    ball(0.36, -0.3, 0.0, 0.2, TURQUOISE, { size: [0.21, 0.17, 0.04] }),
+    ball(0.6, -0.34, 0.08, 0.2, TURQUOISE, { size: [0.2, 0.12, 0.04] }),
+  ],
+  scales: [
+    tube(0, -0.55, 0, 0.38, 0.06, INK),
+    tube(0, -0.02, 0, 0.055, 0.52, SAFFRON, { gloss: 1 }),
+    ball(0, 0.56, 0, 0.09, POMEGRANATE),
+    box(0, 0.44, 0, 0.78, 0.035, 0.045, SAFFRON, { turn: [0, 0, 0.14], gloss: 1 }),
+    ...each([-1, 1], (side) => {
+      const top = 0.44 + side * 0.105;
+      return [
+        ...each([-0.18, 0.18], (x) =>
+          tube(side * 0.74 + x * 0.55, top - 0.27, 0, 0.011, 0.27, STEEL, {
+            turn: [0, 0, (x > 0 ? 1 : -1) * 0.36],
+          }),
+        ),
+        tube(side * 0.74, top - 0.56, 0, 0.24, 0.045, LAPIS, { form: [0.3, 1, 1.35] }),
+      ];
+    }),
+    ball(-0.74, -0.07, 0, 0.14, POMEGRANATE),
+    box(0.74, 0.12, 0, 0.13, 0.12, 0.13, IVORY, { dye: 2 }),
+  ],
+  passport: [
+    box(-0.15, 0.04, -0.04, 0.5, 0.67, 0.05, IVORY, { turn: [0, 0.16, 0.1] }),
+    box(-0.17, 0.04, 0.02, 0.52, 0.69, 0.045, LAPIS, { turn: [0, 0.16, 0.1], gloss: 0.6 }),
+    disc(-0.18, 0.2, 0.07, 0.2, 0.02, SAFFRON, { turn: [Math.PI / 2, 0, 0.16], gloss: 1 }),
+    disc(-0.18, 0.2, 0.09, 0.13, 0.02, LAPIS, { turn: [Math.PI / 2, 0, 0.16] }),
+    ball(-0.17, 0.2, 0.11, 0.07, SAFFRON, { size: [0.07, 0.07, 0.02] }),
+    box(-0.13, -0.2, 0.07, 0.27, 0.03, 0.016, SAFFRON, { turn: [0, 0.16, 0.1] }),
+    box(-0.12, -0.46, 0.07, 0.4, 0.075, 0.016, IVORY, { turn: [0, 0.16, 0.1], dye: 4 }),
+    tube(0.62, -0.46, 0.3, 0.25, 0.09, INK),
+    tube(0.62, -0.23, 0.3, 0.07, 0.17, WOOD),
+    ball(0.62, 0.0, 0.3, 0.15, POMEGRANATE),
+  ],
+  plane: [
+    ball(0.02, 0.44, 0.1, 0.13, IVORY, { size: [0.62, 0.14, 0.14], turn: [0, 0, 0.16] }),
+    box(0.04, 0.42, 0.1, 0.13, 0.022, 0.62, LAPIS, { turn: [0, 0.32, 0.16] }),
+    box(-0.5, 0.48, 0.1, 0.09, 0.15, 0.02, POMEGRANATE, { turn: [0, 0, 0.4] }),
+    box(-0.5, 0.38, 0.1, 0.07, 0.016, 0.24, POMEGRANATE, { turn: [0, 0.3, 0.16] }),
+    ball(0.5, 0.55, 0.1, 0.09, SKY, { size: [0.08, 0.07, 0.12] }),
+    box(0.02, -0.25, 0, 0.54, 0.27, 0.2, IVORY, { dye: 3 }),
+    ...each([-0.36, 0.4], (x) => box(x, -0.25, 0, 0.05, 0.285, 0.215, POMEGRANATE, { gloss: 0.7 })),
+    box(0.02, 0.08, 0, 0.15, 0.022, 0.03, INK),
+    ...each([-0.12, 0.16], (x) => box(x, 0.04, 0, 0.022, 0.05, 0.03, INK)),
+    ...each([-0.38, 0.42], (x) => disc(x, -0.54, 0.08, 0.05, 0.04, INK)),
+  ],
+  laptop: [
+    box(0, -0.42, 0.24, 0.74, 0.045, 0.46, STEEL, { gloss: 0.7 }),
+    box(0, -0.372, 0.14, 0.62, 0.012, 0.24, INK),
+    box(0, -0.372, 0.52, 0.17, 0.01, 0.11, SKY),
+    box(0, 0.12, -0.27, 0.74, 0.48, 0.035, INK, { turn: [-0.16, 0, 0], gloss: 0.6 }),
+    box(0, 0.13, -0.235, 0.67, 0.41, 0.016, LAPIS, { turn: [-0.16, 0, 0] }),
+    ...each(
+      [
+        [-0.32, 0.36, 0.2, SAFFRON],
+        [-0.1, 0.23, 0.3, IVORY],
+        [-0.2, 0.1, 0.18, SKY],
+        [-0.02, -0.03, 0.34, IVORY],
+        [-0.34, -0.16, 0.16, POMEGRANATE],
+      ] as Array<[number, number, number, string]>,
+      ([x, y, w, color]) =>
+        box(x, y, -0.215 - (y - 0.13) * 0.16, w, 0.032, 0.014, color, { turn: [-0.16, 0, 0] }),
+    ),
+    box(0.5, 0.3, -0.19, 0.1, 0.07, 0.03, POMEGRANATE, { turn: [-0.16, 0, 0], gloss: 0.8 }),
+  ],
+  coins: [
+    box(0.32, 0.14, -0.22, 0.4, 0.56, 0.035, IVORY, { turn: [0, -0.18, -0.09] }),
+    ...each([0, 1, 2, 3], (i) =>
+      box(
+        0.32 + i * 0.013,
+        0.46 - i * 0.15,
+        -0.16,
+        i === 0 ? 0.28 : 0.3,
+        i === 0 ? 0.045 : 0.024,
+        0.016,
+        i === 0 ? LAPIS : SKY,
+        { turn: [0, -0.18, -0.09] },
+      ),
+    ),
+    disc(0.5, -0.18, -0.1, 0.11, 0.03, POMEGRANATE, { gloss: 0.8 }),
+    ...each([0, 1, 2, 3, 4], (i) =>
+      tube(-0.46 + (i % 2) * 0.02, -0.53 + i * 0.115, 0.12, 0.29, 0.052, SAFFRON, { gloss: 1 }),
+    ),
+    ...each([0, 1], (i) =>
+      tube(0.1 - i * 0.02, -0.53 + i * 0.115, 0.42, 0.27, 0.052, SAFFRON, { gloss: 1 }),
+    ),
+  ],
+  registan: [
+    box(0, -0.52, 0.1, 1.02, 0.05, 0.5, IVORY),
+    box(0, 0.06, 0, 0.44, 0.54, 0.2, SAND),
+    box(0, -0.12, 0.17, 0.25, 0.34, 0.06, NIGHT),
+    ball(0, 0.2, 0.17, 0.25, NIGHT, { size: [0.25, 0.2, 0.06], gloss: 0.1 }),
+    box(0, 0.51, 0.18, 0.42, 0.075, 0.04, IVORY, { dye: 4 }),
+    ...each([-1, 1], (side) => [
+      box(side * 0.38, -0.02, 0.19, 0.045, 0.44, 0.03, TURQUOISE),
+      box(side * 0.68, -0.18, -0.06, 0.27, 0.3, 0.15, SAND),
+      box(side * 0.68, -0.22, 0.08, 0.1, 0.2, 0.03, LAPIS),
+      tube(side * 0.64, 0.16, -0.08, 0.17, 0.07, SAND),
+      ball(side * 0.64, 0.24, -0.08, 0.2, TURQUOISE, { size: [0.2, 0.25, 0.2] }),
+      tube(side * 0.97, 0.08, 0.0, 0.1, 0.6, SAND, { form: [0.14, 1, 0.78] }),
+      tube(side * 0.97, 0.68, 0.0, 0.1, 0.06, TURQUOISE, { form: [0.2, 1, 1.25] }),
+      tube(side * 0.97, 0.2, 0.0, 0.094, 0.05, LAPIS),
+    ]),
+  ],
+  piyola: [
+    tube(0, -0.5, 0, 0.66, 0.035, IVORY, { form: [0.3, 1, 1.18], gloss: 0.9 }),
+    tube(0, -0.4, 0, 0.24, 0.06, IVORY, { gloss: 0.9 }),
+    tube(0, -0.1, 0, 0.35, 0.27, IVORY, { form: [0.4, 1, 1.75], dye: 8, gloss: 1 }),
+    tube(0, 0.16, 0, 0.6, 0.02, IVORY, { form: [0.5, 1, 1], gloss: 1 }),
+    tube(0, 0.175, 0, 0.545, 0.014, '#b4561c', { gloss: 1 }),
+    box(0.6, -0.4, 0.42, 0.08, 0.07, 0.08, SKY, { turn: [0.1, 0.5, 0.1], gloss: 1 }),
+    box(0.44, -0.4, 0.58, 0.07, 0.07, 0.07, IVORY, { turn: [0, 0.2, 0], gloss: 1 }),
+  ],
+  bubbles: [
+    box(-0.22, 0.24, -0.08, 0.6, 0.36, 0.13, LAPIS, { form: [0.36, 0.36, 1], gloss: 0.8 }),
+    tube(-0.52, -0.16, -0.08, 0.05, 0.16, LAPIS, { form: [0.2, 1, 2.6], turn: [0, 0, -0.5] }),
+    ...each([-0.48, -0.22, 0.04], (x) => ball(x, 0.24, 0.07, 0.075, IVORY)),
+    box(0.4, -0.22, 0.24, 0.46, 0.27, 0.12, SAFFRON, { form: [0.36, 0.36, 1], gloss: 0.8 }),
+    tube(0.66, -0.53, 0.24, 0.04, 0.13, SAFFRON, { form: [0.2, 1, 2.6], turn: [0, 0, 0.5] }),
+    box(0.34, -0.15, 0.37, 0.27, 0.03, 0.014, INK),
+    box(0.28, -0.28, 0.37, 0.2, 0.03, 0.014, INK),
+  ],
+  deck: [
+    box(-0.26, -0.02, -0.12, 0.42, 0.58, 0.035, POMEGRANATE, { turn: [0, 0.08, 0.3], gloss: 0.6 }),
+    box(-0.02, 0.02, -0.02, 0.42, 0.58, 0.035, SAFFRON, { turn: [0, 0.04, 0.06], gloss: 0.6 }),
+    box(0.24, 0.0, 0.1, 0.42, 0.58, 0.035, IVORY, { turn: [0, 0, -0.18] }),
+    box(0.27, 0.2, 0.15, 0.3, 0.17, 0.014, IVORY, { turn: [0, 0, -0.18], dye: 2 }),
+    box(0.21, -0.14, 0.15, 0.24, 0.035, 0.014, INK, { turn: [0, 0, -0.18] }),
+    box(0.17, -0.27, 0.15, 0.17, 0.026, 0.014, SKY, { turn: [0, 0, -0.18] }),
+  ],
+} satisfies Record<string, Part[]>;
+
+export type SolidName = keyof typeof SOLIDS;
+
+/** The GPU gets all parts of a thing at once: five numbers of four for each of them. */
+export const MAX_PARTS = 26;
+
+const VERTEX = `#version 300 es
+precision highp float;
+in vec2 a;
+uniform vec4 uParts[${MAX_PARTS * 5}];
+uniform vec3 uTurn;
+uniform float uAspect, uGrow;
+out vec3 n, w, p;
+flat out vec3 tint, skin; // colour; gloss, ikat, shadow
+const float PI = 3.14159265;
+
+float bent(float c, float m) { return sign(c) * pow(max(abs(c), 1e-5), m); }
+mat3 around(vec3 r) {
+  vec3 c = cos(r), s = sin(r);
+  mat3 x = mat3(1.0, 0.0, 0.0, 0.0, c.x, s.x, 0.0, -s.x, c.x);
+  mat3 y = mat3(c.y, 0.0, -s.y, 0.0, 1.0, 0.0, s.y, 0.0, c.y);
+  mat3 z = mat3(c.z, s.z, 0.0, -s.z, c.z, 0.0, 0.0, 0.0, 1.0);
+  return z * y * x;
+}
+void main() {
+  int part = gl_InstanceID * 5;
+  vec3 uAt = uParts[part].xyz, uSize = uParts[part + 1].xyz, uForm = uParts[part + 2].xyz;
+  vec3 uSpin = uParts[part + 3].xyz;
+  tint = uParts[part + 4].xyz;
+  skin = vec3(uParts[part].w, uParts[part + 1].w, uParts[part + 2].w);
+  float up = a.y * PI * 0.5, turn_ = a.x * PI;
+  vec4 k = vec4(cos(up), sin(up), cos(turn_), sin(turn_));
+  float wide = bent(k.x, uForm.x);
+  p = vec3(wide * bent(k.z, uForm.y), bent(k.y, uForm.x), wide * bent(k.w, uForm.y));
+  float flat_ = bent(k.x, 2.0 - uForm.x);
+  vec3 m = vec3(flat_ * bent(k.z, 2.0 - uForm.y), bent(k.y, 2.0 - uForm.x), flat_ * bent(k.w, 2.0 - uForm.y));
+  float narrow = mix(1.0, uForm.z, p.y * 0.5 + 0.5);
+  m = normalize(m / uSize);
+  m.y += (1.0 - uForm.z) * 0.5 * uSize.x / uSize.y * length(m.xz);
+  mat3 own = around(uSpin);
+  mat3 whole = around(vec3(uTurn.y, 0.0, 0.0)) * around(vec3(0.0, uTurn.x, 0.0));
+  vec3 s = own * (vec3(p.x * narrow, p.y, p.z * narrow) * uSize) + uAt;
+  w = whole * (s * uGrow);
+  n = whole * (own * m);
+  float depth = uTurn.z - w.z;
+  gl_Position = vec4(w.x * 3.75 / uAspect, w.y * 3.75, depth * 1.02 - 0.3, depth);
+}`;
+
+const FRAGMENT = `#version 300 es
+precision highp float;
+in vec3 n, w, p;
+flat in vec3 tint, skin;
+out vec4 color;
+
+vec3 ikat(vec2 k) {
+  float x = k.x * skin.y * 0.5, thread = floor(x * 26.0);
+  float facing = abs(fract((thread + 0.5) / 26.0) * 2.0 - 1.0);
+  float loose = (fract(sin(thread * 127.1) * 43758.5453) - 0.5) * 0.13;
+  float y = abs(k.y) + loose;
+  float soft = 0.03 + fwidth(k.y);
+  vec3 c = vec3(0.13, 0.21, 0.78);
+  c = mix(c, vec3(1.0, 0.97, 0.91), smoothstep(facing * 1.02 + soft, facing * 1.02 - soft, y));
+  c = mix(c, vec3(1.0, 0.68, 0.1), smoothstep(facing * 0.7 + soft, facing * 0.7 - soft, y));
+  c = mix(c, vec3(0.87, 0.1, 0.28), smoothstep(facing * 0.43 + soft, facing * 0.43 - soft, y));
+  return mix(c, vec3(0.07, 0.1, 0.42), smoothstep(facing * 0.17 + soft, facing * 0.17 - soft, y));
+}
+void main() {
+  if (skin.z > 0.0) {
+    float alpha = skin.z * smoothstep(1.0, 0.1, length(p.xz));
+    color = vec4(vec3(0.02, 0.03, 0.17) * alpha, alpha);
+    return;
+  }
+  vec3 base = skin.y > 0.0 ? ikat(p.xy) : tint;
+  vec3 view = normalize(vec3(0.0, 0.0, 4.4) - w);
+  vec3 normal = normalize(n);
+  if (dot(normal, view) < 0.0) normal = -normal;
+  vec3 key = normalize(vec3(-0.55, 0.95, 0.75));
+  vec3 halfway = normalize(key + view);
+  float light = clamp((dot(normal, key) + 0.35) / 1.35, 0.0, 1.0);
+  vec3 sky = mix(vec3(0.3, 0.27, 0.56), vec3(0.62, 0.68, 1.0), normal.y * 0.5 + 0.5) * 0.62;
+  vec3 c = base * (sky + vec3(1.0, 0.97, 0.9) * light * 0.86);
+  float gleam = max(0.0, dot(normal, halfway));
+  c += pow(gleam, 48.0) * skin.x * 0.55 + pow(gleam, 9.0) * 0.07;
+  float rim = pow(1.0 - max(0.0, dot(normal, view)), 3.0);
+  c += rim * vec3(0.45, 0.54, 1.0) * (0.22 + 0.25 * skin.x);
+  color = vec4(c, 1.0);
+}`;
+
+const UNIFORMS = ['uParts', 'uTurn', 'uAspect', 'uGrow'] as const;
+type Kit = Program<(typeof UNIFORMS)[number]>;
+
+export const prepareSolids = oncePerGpu<Kit>(({ gl }) =>
+  compile(gl, { vertex: VERTEX, fragment: FRAGMENT, uniforms: UNIFORMS }, [48, 20]),
+);
+
+/** "#1e32b4" as the GPU wants it. */
+function paintOf(hex: string): Triple {
+  const n = Number.parseInt(hex.slice(1), 16);
+  return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+const packed = new Map<SolidName, Float32Array>();
+/** A thing as the shader reads it, its shadow on the ground first. */
+function pack(name: SolidName): Float32Array {
+  let numbers = packed.get(name);
+  if (!numbers) {
+    const ground = tube(0, -0.62, 0.05, 1, 0.002, INK, { size: [1.18, 0.002, 0.86] });
+    numbers = new Float32Array(
+      [ground, ...(SOLIDS[name] as Part[])].flatMap((part, i) => [
+        ...part.at, part.gloss ?? 0.35,
+        ...part.size, part.dye ?? 0,
+        ...part.form, i === 0 ? 0.42 : 0,
+        ...(part.turn ?? [0, 0, 0]), 0,
+        ...paintOf(part.color), 0,
+      ]),
+    ); // prettier-ignore
+    packed.set(name, numbers);
+  }
+  return numbers;
+}
+
+/** Where things stand when nobody turns them. */
+const YAW = -0.46;
+const PITCH = 0.24;
+
+function draw(
+  gl: WebGL2RenderingContext,
+  kit: Kit,
+  name: SolidName,
+  view: { yaw: number; pitch: number; grow: number; aspect: number },
+): void {
+  const { at } = kit;
+  kit.use();
+  gl.uniform3f(at.uTurn, view.yaw, view.pitch, 4.3 / Math.min(1, view.aspect * 0.86));
+  gl.uniform1f(at.uAspect, view.aspect);
+  gl.uniform1f(at.uGrow, view.grow);
+  gl.enable(gl.DEPTH_TEST);
+  const parts = pack(name);
+  gl.uniform4fv(at.uParts, parts);
+  kit.draw(parts.length / 20);
+}
+
+/** Lets a thing turn slowly in `host`; the finger can turn it too. */
+export function showSolid(
+  host: HTMLElement,
+  kit: Kit,
+  name: SolidName,
+  options: { still: boolean; onLost: () => void },
+): (() => void) | null {
+  const gpu = openGpu();
+  if (!gpu) return null;
+  const pointer = followPointer(host);
+  let seconds = 0;
+  let yaw = YAW;
+  let pitch = PITCH;
+  const takeDown = perform(host, gpu, {
+    still: options.still,
+    onLost: options.onLost,
+    isBusy: () => pointer.over || seconds < 1.2,
+    paint: ({ elapsed, aspect }) => {
+      const dt = elapsed / 1000;
+      seconds += dt;
+      const swing = 0.42 * Math.sin(seconds * 0.8);
+      const toYaw = YAW + (pointer.over ? pointer.x * 0.6 : swing) + pointer.dragX * 0.9;
+      const toPitch = PITCH - (pointer.over ? pointer.y * 0.2 : 0);
+      const follow = 1 - Math.exp(-dt * 6);
+      yaw += (toYaw - yaw) * follow;
+      pitch += (toPitch - pitch) * follow;
+      // A small hop when it comes alive
+      const grow = 1 + 0.09 * Math.exp(-seconds * 4) * Math.sin(seconds * 13);
+      draw(gpu.gl, kit, name, { yaw, pitch, grow: options.still ? 1 : grow, aspect });
+    },
+  });
+  if (!takeDown) {
+    pointer.release();
+    return null;
+  }
+  return () => {
+    takeDown();
+    pointer.release();
+  };
+}
+
+export function photographSolid(target: HTMLCanvasElement, kit: Kit, name: SolidName): void {
+  const gpu = openGpu();
+  if (!gpu) return;
+  photograph(gpu, target, ({ aspect }) =>
+    draw(gpu.gl, kit, name, { yaw: YAW, pitch: PITCH, grow: 1, aspect }),
+  );
+}

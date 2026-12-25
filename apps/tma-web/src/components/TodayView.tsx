@@ -13,7 +13,9 @@ import type {
   UiLang,
   UserProfile,
 } from '../types.ts';
+import { CountUp } from './CountUp.tsx';
 import { Icon } from './Icon.tsx';
+import { Model, type Subject } from './Model.tsx';
 import { Silk } from './Silk.tsx';
 
 /** Lower edge of every CEFR level on the 0..100 score, as the API calculates it. */
@@ -93,20 +95,29 @@ export function TodayView(props: {
 
   const dueCount = props.vocab?.stats.dueTodayCount ?? 0;
   const tested = (props.quota?.accentTestsUsed ?? 0) > 0;
-  const plan = [
+  const plan: Array<{
+    picture: Subject;
+    title: string;
+    detail: string;
+    done: boolean;
+    onOpen: () => void;
+  }> = [
     {
+      picture: { solid: 'deck' },
       title: t.planWords,
       detail: dueCount > 0 ? t.planWordsTodo(dueCount) : t.planWordsDone,
       done: props.vocab !== null && dueCount === 0,
       onOpen: props.onReviewWords,
     },
     {
+      picture: { solid: 'bubbles' },
       title: t.planTalk,
       detail: user.practicedToday ? t.planTalkDone : t.planTalkTodo,
       done: Boolean(user.practicedToday),
       onOpen: props.onTalk,
     },
     {
+      picture: { mouth: 1, close: true },
       title: t.planSound,
       detail: tested ? t.planSoundDone : t.planSoundTodo,
       done: tested,
@@ -190,8 +201,13 @@ export function TodayView(props: {
               className={step.done ? 'row is-done' : 'row'}
               onClick={step.onOpen}
             >
-              <span className={step.done ? 'plan-mark done' : 'plan-mark'}>
-                {step.done && <Icon name="check" size={18} />}
+              <span className="plan-thing">
+                <Model subject={step.picture} />
+                {step.done && (
+                  <span className="plan-mark done">
+                    <Icon name="check" size={16} />
+                  </span>
+                )}
               </span>
               <span className="row-main">
                 <strong>{step.title}</strong>
@@ -217,10 +233,15 @@ export function TodayView(props: {
         </section>
 
         {weakRule && (
-          <section className="block">
+          <section className="block weak-sound">
+            <div className="weak-photo">
+              <Model subject={{ mouth: weakRule.id, close: true }} />
+            </div>
             <div className="block-top">
               <h2>{t.weakSoundTitle}</h2>
-              <span className="small muted num">{Math.round(weakest.avgScore)}%</span>
+              <span className="small muted">
+                <CountUp to={Math.round(weakest.avgScore)} text={(n) => `${n}%`} />
+              </span>
             </div>
             <div className="sound-focus">
               <span className="ipa">{weakRule.ipa}</span>

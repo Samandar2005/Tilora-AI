@@ -1,11 +1,15 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import type { TranslationPack } from '../i18n/translations.ts';
+import { reducesMotion } from '../lib/motion.ts';
 import type { Say, SaySpeed } from '../lib/useSay.ts';
 import { Icon } from './Icon.tsx';
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select, a[href], [tabindex="0"]';
 
-/** Bottom sheet on phones, dialog on wider screens. Escape, the veil and the cross all close it. */
+/**
+ * Bottom sheet on phones, dialog on wider screens. Escape, the veil, the cross and pulling its head
+ * down all close it.
+ */
 export function Sheet(props: {
   title: string;
   closeLabel: string;
@@ -16,8 +20,30 @@ export function Sheet(props: {
 }) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const onCloseRef = useRef(props.onClose);
-  onCloseRef.current = props.onClose;
+  const pulled = useRef<{ from: number; by: number } | null>(null);
+  const leaving = useRef(false);
+
+  const close = () => {
+    const panel = panelRef.current;
+    if (leaving.current) return;
+    if (!panel || typeof panel.animate !== 'function' || reducesMotion()) {
+      props.onClose();
+      return;
+    }
+    leaving.current = true;
+    const from = `translateY(${pulled.current?.by ?? 0}px)`;
+    const isBottomSheet = window.matchMedia('(max-width: 639px)').matches;
+    panel.parentElement?.animate({ opacity: [1, 0] }, { duration: 190, fill: 'forwards' });
+    panel
+      .animate(
+        { transform: [from, isBottomSheet ? 'translateY(100%)' : 'translateY(16px) scale(0.97)'] },
+        { duration: 190, easing: 'cubic-bezier(0.4, 0, 1, 0.8)', fill: 'forwards' },
+      )
+      .finished.catch(() => undefined)
+      .then(() => props.onClose());
+  };
+  const onCloseRef = useRef(close);
+  onCloseRef.current = close;
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -56,7 +82,7 @@ export function Sheet(props: {
     <div
       className="veil"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) props.onClose();
+        if (e.target === e.currentTarget) close();
       }}
     >
       <div
@@ -67,14 +93,35 @@ export function Sheet(props: {
         aria-labelledby={titleId}
         tabIndex={-1}
       >
-        <div className="sheet-head">
+        <div
+          className="sheet-head"
+          onPointerDown={(e) => {
+            if (e.target instanceof Element && e.target.closest('button')) return;
+            pulled.current = { from: e.clientY, by: 0 };
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            if (!pulled.current || !panelRef.current || leaving.current) return;
+            pulled.current.by = Math.max(0, e.clientY - pulled.current.from);
+            panelRef.current.style.transform = `translateY(${pulled.current.by}px)`;
+          }}
+          onPointerUp={() => {
+            if (!pulled.current || !panelRef.current) return;
+            if (pulled.current.by > 90) {
+              close();
+              return;
+            }
+            const back = { transform: [`translateY(${pulled.current.by}px)`, 'translateY(0)'] };
+            panelRef.current.style.transform = '';
+            panelRef.current.animate(back, {
+              duration: 260,
+              easing: 'cubic-bezier(0.3, 1.4, 0.5, 1)',
+            });
+            pulled.current = null;
+          }}
+        >
           <h2 id={titleId}>{props.title}</h2>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={props.closeLabel}
-            onClick={props.onClose}
-          >
+          <button type="button" className="icon-btn" aria-label={props.closeLabel} onClick={close}>
             <Icon name="close" />
           </button>
         </div>

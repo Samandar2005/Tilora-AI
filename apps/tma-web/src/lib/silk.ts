@@ -1,12 +1,6 @@
-/**
- * A sheet of ikat silk in 3D: the "Abr" pattern of the brand, woven, lit and moved on the GPU.
- *
- * It is written straight on WebGL2 instead of a 3D library: one mesh and one shader need a few
- * kilobytes, and only this file is downloaded for them. To stay light on phones there is a single
- * canvas for the whole app, it rests when nobody can see it, and it lowers its own resolution when
- * the device cannot keep up.
- */
+/** A sheet of ikat silk in 3D: the "Abr" pattern of the brand, woven, lit and moved on the GPU. */
 import type { WaveMode } from './abr.ts';
+import { compile, followPointer, oncePerGpu, openGpu, perform, type Program } from './gpu.ts';
 
 /** Read on every frame, so changing it never re-renders React. */
 export interface SilkSignal {
@@ -84,8 +78,6 @@ const LEVELS = 33;
 /** Time the voice needs from one step of `uLevels` to the next: it travels out from the centre. */
 const LEVEL_STEP_MS = 34;
 const REVEAL_MS = 1500;
-/** Sharpness steps, from best to cheapest. */
-const RATIOS = [2, 1.5, 1, 0.75];
 
 const VERTEX = `#version 300 es
 precision highp float;
@@ -231,108 +223,17 @@ const UNIFORMS = [
   'uShadow', 'uLevels', 'uThreads', 'uPeriod', 'uOpen', 'uFringe',
   'uShift',
 ] as const; // prettier-ignore
-type Uniform = (typeof UNIFORMS)[number];
 
-interface Loom {
-  canvas: HTMLCanvasElement;
-  gl: WebGL2RenderingContext;
-  at: Record<Uniform, WebGLUniformLocation | null>;
-  indices: number;
-  /** Position in `RATIOS`; what the device can do is learned once for all screens. */
-  sharpness: number;
-}
+type Loom = Program<(typeof UNIFORMS)[number]>;
 
-async function buildLoom(): Promise<Loom | null> {
-  const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl2', {
-    alpha: true,
-    antialias: true,
-    premultipliedAlpha: true,
-    powerPreference: 'low-power',
-    failIfMajorPerformanceCaveat: true, // no slow software rendering
-  });
-  if (!gl) return null;
-
-  const program = gl.createProgram();
-  for (const [type, source] of [
-    [gl.VERTEX_SHADER, VERTEX],
-    [gl.FRAGMENT_SHADER, FRAGMENT],
-  ] as const) {
-    const shader = gl.createShader(type);
-    if (!shader) return null;
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    gl.attachShader(program, shader);
-  }
-  gl.linkProgram(program);
-  // Asking for the result now would freeze the page until the driver has finished compiling
-  const parallel = gl.getExtension('KHR_parallel_shader_compile');
-  while (
-    parallel &&
-    !gl.isContextLost() &&
-    !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)
-  ) {
-    await new Promise((resolve) => setTimeout(resolve, 12));
-  }
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    if (import.meta.env.DEV) {
-      for (const shader of gl.getAttachedShaders(program) ?? []) {
-        console.error(gl.getShaderInfoLog(shader));
-      }
-    }
-    return null;
-  }
-  gl.useProgram(program);
-
-  const points = new Float32Array((COLUMNS + 1) * (ROWS + 1) * 2);
-  const triangles = new Uint16Array(COLUMNS * ROWS * 6);
-  let at = 0;
-  let to = 0;
-  for (let row = 0; row <= ROWS; row += 1) {
-    for (let column = 0; column <= COLUMNS; column += 1) {
-      points[at++] = (column / COLUMNS) * 2 - 1;
-      points[at++] = (row / ROWS) * 2 - 1;
-      if (row === ROWS || column === COLUMNS) continue;
-      const corner = row * (COLUMNS + 1) + column;
-      const above = corner + COLUMNS + 1;
-      triangles.set([corner, corner + 1, above, above, corner + 1, above + 1], to);
-      to += 6;
-    }
-  }
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, triangles, gl.STATIC_DRAW);
-  const position = gl.getAttribLocation(program, 'a');
-  gl.enableVertexAttribArray(position);
-  gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
-  gl.enable(gl.BLEND);
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  gl.depthFunc(gl.LEQUAL);
-
-  return {
-    canvas,
-    gl,
-    at: Object.fromEntries(
-      UNIFORMS.map((name) => [name, gl.getUniformLocation(program, name)]),
-    ) as Loom['at'],
-    indices: triangles.length,
-    sharpness: 0,
-  };
-}
-
-/** One canvas for the app: compiling again on every screen would cost more than drawing. */
+const buildLoom = oncePerGpu<Loom>(({ gl }) =>
+  compile(gl, { vertex: VERTEX, fragment: FRAGMENT, uniforms: UNIFORMS }, [COLUMNS, ROWS]),
+);
 let loom: Loom | null = null;
-let building: Promise<void> | null = null;
-let inUse = false;
 
 /** Gets the GPU ready in the background. Await it before `hangSilk`. */
-export function prepareSilk(): Promise<void> {
-  if (loom?.gl.isContextLost()) building = null; // the phone took the GPU away: start again
-  building ??= buildLoom().then((built) => {
-    loom = built;
-  });
-  return building;
+export async function prepareSilk(): Promise<void> {
+  loom = await buildLoom();
 }
 
 /** What the voice does to the cloth in the states in which there is no microphone level to show. */
@@ -360,160 +261,88 @@ export function hangSilk(
     onLost: () => void;
   },
 ): (() => void) | null {
-  if (inUse || !loom || loom.gl.isContextLost()) return null;
-  const { canvas, gl, at, indices } = loom;
+  const gpu = openGpu();
   const cloth = loom;
+  if (!gpu || !cloth) return null;
+  const { gl } = gpu;
+  const { at } = cloth;
   const pose = POSES[poseName];
-  inUse = true;
-  host.append(canvas);
 
   const levels = new Float32Array(LEVELS);
-  const touch = { x: 0, y: 0, press: 0, toX: 0, toY: 0, toPress: 0 };
-  let frame = 0;
-  let visible = true;
-  let previous = 0;
+  const pointer = followPointer(host);
+  const touch = { x: 0, y: 0, press: 0 };
   let startedAt = 0;
   let sinceLevel = 0;
   let voice = 0;
-  let frames = 0;
-  let late = 0;
+  const revealAt = (timeMs: number) =>
+    options.unroll && !options.still ? Math.min(1, (timeMs - startedAt) / REVEAL_MS) : 1;
 
-  const paint = (timeMs: number, reveal: number) => {
-    const { clientWidth: width, clientHeight: height } = host;
-    if (width === 0 || height === 0) return;
-    const ratio = Math.min(window.devicePixelRatio || 1, RATIOS[cloth.sharpness]);
-    const [w, h] = [Math.round(width * ratio), Math.round(height * ratio)];
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    const aspect = width / height;
-    const half = pose.half(aspect);
-    gl.viewport(0, 0, w, h);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.uniform2f(at.uHalf, half[0], half[1]);
-    const [turnX, turnY, turnZ] = pose.turn;
-    // The wider the cloth, the flatter it lies, or its ends would leave the picture
-    const slope = turnZ * Math.min(1, 3 / aspect);
-    gl.uniform3f(at.uTurn, turnX - touch.y * 0.05, turnY + (touch.x / aspect) * 0.07, slope);
-    gl.uniform3f(at.uTouch, touch.x, touch.y, touch.press);
-    gl.uniform1f(at.uAspect, aspect);
-    gl.uniform1f(at.uTime, timeMs / 1000);
-    gl.uniform1f(at.uReveal, reveal);
-    gl.uniform1f(at.uDrops, pose.drops ? 1 : 0);
-    gl.uniform1f(at.uWell, pose.well);
-    gl.uniform1f(at.uFold, pose.fold);
-    gl.uniform1f(at.uPleat, pose.pleat);
-    gl.uniform1f(at.uVoice, 0.22);
-    gl.uniform1fv(at.uLevels, levels);
-    gl.uniform1f(at.uThreads, height / 2 / 3.3);
-    // A tall curtain gets more rows of the pattern instead of a larger one
-    const rows = pose.drops ? Math.max(1, Math.round(height / 300)) : 1;
-    gl.uniform1f(at.uRows, rows);
-    gl.uniform1f(at.uPeriod, pose.period / rows);
-    gl.uniform1f(at.uShift, pose.shift);
-    gl.uniform1f(at.uOpen, 0.72);
-    gl.uniform1f(at.uFringe, pose.fringe / rows);
-    if (pose.shadow > 0) {
-      gl.disable(gl.DEPTH_TEST);
-      gl.uniform1f(at.uShadow, pose.shadow);
-      gl.drawElements(gl.TRIANGLES, indices, gl.UNSIGNED_SHORT, 0);
-    }
-    gl.enable(gl.DEPTH_TEST);
-    gl.uniform1f(at.uShadow, 0);
-    gl.drawElements(gl.TRIANGLES, indices, gl.UNSIGNED_SHORT, 0);
-  };
+  const takeDown = perform(host, gpu, {
+    still: options.still,
+    onLost: options.onLost,
+    isBusy: (timeMs) =>
+      revealAt(timeMs) < 1 ||
+      signal.mode !== 'idle' ||
+      voice > 0.01 ||
+      touch.press > 0.01 ||
+      pointer.over,
+    paint: ({ timeMs, elapsed, aspect, height }) => {
+      if (startedAt === 0) startedAt = timeMs;
+      const step = elapsed / 16;
+      voice += (voiceFor(signal.mode, signal.level, timeMs) - voice) * Math.min(1, 0.3 * step);
+      sinceLevel += elapsed;
+      while (sinceLevel >= LEVEL_STEP_MS) {
+        levels.copyWithin(1, 0);
+        sinceLevel -= LEVEL_STEP_MS;
+      }
+      levels[0] = voice;
+      const follow = Math.min(1, 0.12 * step);
+      touch.x += (pointer.x * aspect - touch.x) * follow;
+      touch.y += (pointer.y - touch.y) * follow;
+      touch.press += ((pointer.over ? 0.3 : 0) - touch.press) * follow;
+      if (pose.well > 0) host.parentElement?.style.setProperty('--voice', voice.toFixed(2));
 
-  const tick = (timeMs: number) => {
-    frame = requestAnimationFrame(tick);
-    if (document.body.style.overflow === 'hidden') return; // a dialog is open in front of it
-    if (startedAt === 0) startedAt = timeMs;
-    const reveal = options.unroll ? Math.min(1, (timeMs - startedAt) / REVEAL_MS) : 1;
-    const busy = reveal < 1 || signal.mode !== 'idle' || voice > 0.01 || touch.press > 0.01;
-    const elapsed = timeMs - previous;
-    // At rest the folds move so slowly that half the frames look the same and save the battery
-    if (!busy && elapsed < 30) return;
-    previous = timeMs;
-    if (busy && reveal === 1) learnSpeed(elapsed); // while unrolling, the page is still loading
-    const step = Math.min(elapsed, 100) / 16;
-
-    voice += (voiceFor(signal.mode, signal.level, timeMs) - voice) * Math.min(1, 0.3 * step);
-    sinceLevel += Math.min(elapsed, 200);
-    while (sinceLevel >= LEVEL_STEP_MS) {
-      levels.copyWithin(1, 0);
-      sinceLevel -= LEVEL_STEP_MS;
-    }
-    levels[0] = voice;
-    const follow = Math.min(1, 0.12 * step);
-    touch.x += (touch.toX - touch.x) * follow;
-    touch.y += (touch.toY - touch.y) * follow;
-    touch.press += (touch.toPress - touch.press) * follow;
-    if (pose.well > 0) host.parentElement?.style.setProperty('--voice', voice.toFixed(2));
-    paint(timeMs, 1 - (1 - reveal) ** 3);
-  };
-
-  /** Lowers the sharpness when most frames come late; the shape and the motion stay. */
-  const learnSpeed = (elapsed: number) => {
-    frames += 1;
-    if (elapsed > 24) late += 1;
-    if (frames < 40) return;
-    if (late > 24 && cloth.sharpness < RATIOS.length - 1) cloth.sharpness += 1;
-    frames = 0;
-    late = 0;
-  };
-
-  const run = () => {
-    cancelAnimationFrame(frame);
-    if (visible && !document.hidden && !options.still) frame = requestAnimationFrame(tick);
-  };
-  const onPointer = (e: PointerEvent) => {
-    const box = host.getBoundingClientRect();
-    const inside =
-      e.clientX > box.left &&
-      e.clientX < box.right &&
-      e.clientY > box.top &&
-      e.clientY < box.bottom;
-    touch.toPress = inside && e.type !== 'pointerleave' ? 0.3 : 0;
-    if (!inside) return;
-    touch.toX = (((e.clientX - box.left) / box.width) * 2 - 1) * (box.width / box.height);
-    touch.toY = 1 - ((e.clientY - box.top) / box.height) * 2;
-  };
-  const release = () => {
-    touch.toPress = 0;
-  };
-
-  const sight = new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting;
-    run();
+      cloth.use();
+      const half = pose.half(aspect);
+      gl.uniform2f(at.uHalf, half[0], half[1]);
+      const [turnX, turnY, turnZ] = pose.turn;
+      // The wider the cloth, the flatter it lies, or its ends would leave the picture
+      const slope = turnZ * Math.min(1, 3 / aspect);
+      gl.uniform3f(at.uTurn, turnX - touch.y * 0.05, turnY + (touch.x / aspect) * 0.07, slope);
+      gl.uniform3f(at.uTouch, touch.x, touch.y, touch.press);
+      gl.uniform1f(at.uAspect, aspect);
+      gl.uniform1f(at.uTime, timeMs / 1000);
+      gl.uniform1f(at.uReveal, 1 - (1 - revealAt(timeMs)) ** 3);
+      gl.uniform1f(at.uDrops, pose.drops ? 1 : 0);
+      gl.uniform1f(at.uWell, pose.well);
+      gl.uniform1f(at.uFold, pose.fold);
+      gl.uniform1f(at.uPleat, pose.pleat);
+      gl.uniform1f(at.uVoice, 0.22);
+      gl.uniform1fv(at.uLevels, levels);
+      gl.uniform1f(at.uThreads, height / 2 / 3.3);
+      // A tall curtain gets more rows of the pattern instead of a larger one
+      const rows = pose.drops ? Math.max(1, Math.round(height / 300)) : 1;
+      gl.uniform1f(at.uRows, rows);
+      gl.uniform1f(at.uPeriod, pose.period / rows);
+      gl.uniform1f(at.uShift, pose.shift);
+      gl.uniform1f(at.uOpen, 0.72);
+      gl.uniform1f(at.uFringe, pose.fringe / rows);
+      if (pose.shadow > 0) {
+        gl.disable(gl.DEPTH_TEST);
+        gl.uniform1f(at.uShadow, pose.shadow);
+        cloth.draw();
+      }
+      gl.enable(gl.DEPTH_TEST);
+      gl.uniform1f(at.uShadow, 0);
+      cloth.draw();
+    },
   });
-  const size = new ResizeObserver(() => {
-    if (options.still) paint(0, 1);
-  });
-  sight.observe(host);
-  size.observe(host);
-  document.addEventListener('visibilitychange', run);
-  canvas.addEventListener('webglcontextlost', options.onLost);
-  if (!options.still) {
-    window.addEventListener('pointermove', onPointer, { passive: true });
-    window.addEventListener('pointerdown', onPointer, { passive: true });
-    window.addEventListener('pointerup', release, { passive: true });
-    window.addEventListener('pointercancel', release, { passive: true });
-  }
-  paint(0, options.unroll && !options.still ? 0 : 1);
-  run();
-
-  return () => {
-    cancelAnimationFrame(frame);
-    sight.disconnect();
-    size.disconnect();
-    document.removeEventListener('visibilitychange', run);
-    canvas.removeEventListener('webglcontextlost', options.onLost);
-    window.removeEventListener('pointermove', onPointer);
-    window.removeEventListener('pointerdown', onPointer);
-    window.removeEventListener('pointerup', release);
-    window.removeEventListener('pointercancel', release);
-    canvas.remove();
-    inUse = false;
-  };
+  if (!takeDown) pointer.release();
+  return (
+    takeDown &&
+    (() => {
+      takeDown();
+      pointer.release();
+    })
+  );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { reducesMotion } from '../lib/motion.ts';
+import { prefersFlat, reducesMotion } from '../lib/motion.ts';
 import type { WaveMode } from '../lib/abr.ts';
 import type { SilkPose, SilkSignal } from '../lib/silk.ts';
 
@@ -16,15 +16,6 @@ export function useSilkSignal(mode: WaveMode): SilkSignal {
 
 /** The bolt is unrolled once per visit; after that the cloth is simply there. */
 let unrolled = false;
-
-/** Phones that asked to save data, or are too small for it, get the flat pattern right away. */
-function prefersFlat(): boolean {
-  const { connection, deviceMemory } = navigator as Navigator & {
-    connection?: { saveData?: boolean };
-    deviceMemory?: number;
-  };
-  return Boolean(connection?.saveData) || (deviceMemory ?? 8) <= 1;
-}
 
 /**
  * Ikat silk that fills its parent and moves with `signal`. The code that draws it is loaded after
@@ -53,8 +44,12 @@ export function Silk({
 
     void (async () => {
       if (!prefersFlat() && losses < 3) {
-        const { hangSilk, prepareSilk } = await import('../lib/silk.ts');
+        const [{ hangSilk, prepareSilk }, { whenFree }] = await Promise.all([
+          import('../lib/silk.ts'),
+          import('../lib/gpu.ts'),
+        ]);
         await prepareSilk();
+        await whenFree();
         if (left) return;
         takeDown = hangSilk(host, pose, signal, {
           still,

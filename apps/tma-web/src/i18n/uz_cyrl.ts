@@ -152,6 +152,8 @@ export const uz_cyrl: TranslationPack = {
   mistakeLabel: 'Кўп учрайдиган хато',
   heardInstead: (expected, heard) => `/${expected}/ ўрнига /${heard}/ эшитилди`,
   notTested: 'Ҳали текширилмаган',
+  withVoice: 'Томоқ титрайди',
+  airOnly: 'Фақат ҳаво',
 
   scenesTitle: 'Вазиятлар',
   scenesSub: 'Ҳақиқий суҳбатдан олдин шу ерда машқ қилинг.',

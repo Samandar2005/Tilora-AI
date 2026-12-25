@@ -17,8 +17,10 @@ import type {
   UserProgressSnapshot,
   WordAssessment,
 } from '../types.ts';
+import { CountUp } from './CountUp.tsx';
 import { SpokenLine } from './Feedback.tsx';
 import { Icon } from './Icon.tsx';
+import { Model } from './Model.tsx';
 import { Silk, useSilkSignal } from './Silk.tsx';
 import { ListenButton } from './ui.tsx';
 
@@ -46,16 +48,51 @@ interface SoundsViewProps {
   onOpenWaitlist: () => void;
 }
 
+/** The two sounds of a pair, in the order in which the mouth shows them. */
+export const PAIRS: Record<number, [string, string]> = {
+  3: ['w', 'v'],
+  5: ['p', 'f'],
+  9: ['æ', 'e'],
+  10: ['ɪ', 'i:'],
+};
+/** Which of the two positions belongs to a sound, or `null` when the rule has only one. */
+function poseOf(ruleId: number, sound: string | undefined): number | null {
+  const at = sound ? (PAIRS[ruleId]?.indexOf(sound) ?? -1) : -1;
+  return at < 0 ? null : at;
+}
+const VOICELESS = new Set(['θ', 'h', 'p', 'f']);
+
 export function SoundsView(props: SoundsViewProps) {
   const t = TRANSLATIONS[props.uiLang];
   const say = useSay(props.token, props.targetAccent);
-  const [openRuleId, setOpenRuleId] = useState<number | null>(props.focusRuleId);
   const statByRule = new Map(props.stats.map((s) => [s.ruleId, s]));
+  const [chosen, setChosen] = useState<number | null>(props.focusRuleId);
+  /** One sound of a pair, or both in turn. */
+  const [pose, setPose] = useState<number | null>(null);
+  const [posing, setPosing] = useState(0);
+  /** Where the living mouth is: there is one 3D canvas, and the microphone's silk needs it too. */
+  const [stage, setStage] = useState<'studio' | 'advice' | 'silk'>('studio');
+  const studioRef = useRef<HTMLElement | null>(null);
+
+  // Until the learner picks one, the mouth shows the sound that needs most practice
+  const weakest = [...props.stats]
+    .filter((s) => s.attempts > 0 && s.avgScore < 80)
+    .sort((x, y) => x.avgScore - y.avgScore)[0];
+  const rule = props.rules.find((r) => r.id === (chosen ?? weakest?.ruleId)) ?? props.rules.at(0);
+
+  const show = (ruleId: number, sound?: string) => {
+    setChosen(ruleId);
+    setPose(poseOf(ruleId, sound));
+  };
+  const bringToView = () =>
+    studioRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
   useEffect(() => {
-    if (props.focusRuleId === null) return;
-    document.getElementById(`sound-${props.focusRuleId}`)?.scrollIntoView({ block: 'center' });
+    if (props.focusRuleId !== null) studioRef.current?.scrollIntoView({ block: 'start' });
   }, [props.focusRuleId, props.rules.length]);
+
+  const pair = rule ? PAIRS[rule.id] : undefined;
+  const symbol = pair && pose !== null ? pair[pose] : rule?.ipa.replaceAll('/', '');
 
   return (
     <div className="page">
@@ -64,53 +101,112 @@ export function SoundsView(props: SoundsViewProps) {
         {props.accountButton}
       </header>
 
-      <ReadingTest {...props} t={t} say={say} />
+      <ReadingTest
+        {...props}
+        t={t}
+        say={say}
+        mouthIsHere={stage === 'advice'}
+        onBusy={(busy) => setStage(busy ? 'silk' : 'studio')}
+        onExplain={(ruleId, sound) => {
+          show(ruleId, sound);
+          setStage('advice');
+        }}
+      />
+
+      {rule && (
+        <section
+          ref={studioRef}
+          className="section studio"
+          aria-label={soundName(rule.title[props.uiLang])}
+        >
+          <div className="studio-stage">
+            <Model
+              subject={{ mouth: rule.id, pose }}
+              live={stage === 'studio'}
+              onPose={setPosing}
+            />
+            {!pair && (
+              <p className="studio-ipa read" key={rule.id}>
+                {rule.ipa}
+              </p>
+            )}
+            {symbol && rule.id < 11 && (!pair || pose !== null) && (
+              <p className="studio-air">{VOICELESS.has(symbol) ? t.airOnly : t.withVoice}</p>
+            )}
+            {pair && (
+              <div className="studio-pair" role="group" aria-label={rule.ipa}>
+                {pair.map((sound, i) => (
+                  <button
+                    key={sound}
+                    type="button"
+                    className={pose === null && posing === i ? 'read now' : 'read'}
+                    aria-pressed={pose === i}
+                    onClick={() => {
+                      setPose(pose === i ? null : i);
+                      setStage('studio');
+                    }}
+                  >
+                    /{sound}/
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="studio-text">
+            <div className="block-top">
+              <h2>{soundName(rule.title[props.uiLang])}</h2>
+              <Meter stat={statByRule.get(rule.id)} t={t} />
+            </div>
+            <p>{rule.tip[props.uiLang]}</p>
+            <p className="small muted">
+              {t.mistakeLabel}: {rule.commonMistakeUz}
+            </p>
+            <div className="examples">
+              {rule.examples.map((example) => (
+                <button
+                  key={example}
+                  type="button"
+                  className="btn small"
+                  lang="en"
+                  aria-label={`${t.listen}: ${example}`}
+                  onClick={() => void say.say(example, 0.75)}
+                >
+                  <Icon name={say.isSaying(example, 0.75) ? 'playing' : 'play'} size={18} />
+                  {example}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       <section className="section">
         <h2>{t.soundsTitle}</h2>
         <p className="muted small" style={{ margin: '-8px 0 12px' }}>
           {t.soundsSub}
         </p>
-        <ul className="sounds">
-          {props.rules.map((rule) => {
-            const open = openRuleId === rule.id;
-            return (
-              <li key={rule.id} id={`sound-${rule.id}`} className="sound">
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  onClick={() => setOpenRuleId(open ? null : rule.id)}
-                >
-                  <span className="ipa">{rule.ipa}</span>
-                  <span>{soundName(rule.title[props.uiLang])}</span>
-                  <Meter stat={statByRule.get(rule.id)} t={t} />
-                </button>
-                {open && (
-                  <div className="sound-body">
-                    <p>{rule.tip[props.uiLang]}</p>
-                    <p className="small muted">
-                      {t.mistakeLabel}: {rule.commonMistakeUz}
-                    </p>
-                    <div className="examples">
-                      {rule.examples.map((example) => (
-                        <button
-                          key={example}
-                          type="button"
-                          className="btn small"
-                          lang="en"
-                          aria-label={`${t.listen}: ${example}`}
-                          onClick={() => void say.say(example, 0.75)}
-                        >
-                          <Icon name={say.isSaying(example, 0.75) ? 'playing' : 'play'} size={18} />
-                          {example}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </li>
-            );
-          })}
+        <ul className="sound-tiles">
+          {props.rules.map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                className="sound-tile"
+                aria-pressed={item.id === rule?.id}
+                aria-label={soundName(item.title[props.uiLang])}
+                onClick={() => {
+                  show(item.id);
+                  setStage('studio');
+                  bringToView();
+                }}
+              >
+                <span className="tile-photo">
+                  <Model subject={{ mouth: item.id, close: true }} />
+                </span>
+                <span className="read">{item.ipa}</span>
+                <Meter stat={statByRule.get(item.id)} t={t} />
+              </button>
+            </li>
+          ))}
         </ul>
       </section>
     </div>
@@ -138,7 +234,18 @@ function Meter({ stat, t }: { stat: PhonemeStat | undefined; t: TranslationPack 
   );
 }
 
-function ReadingTest(props: SoundsViewProps & { t: TranslationPack; say: Say }) {
+function ReadingTest(
+  props: SoundsViewProps & {
+    t: TranslationPack;
+    say: Say;
+    /** The living mouth belongs to the advice about the picked word. */
+    mouthIsHere: boolean;
+    /** The microphone is on or the voice is being checked. */
+    onBusy: (busy: boolean) => void;
+    /** Shows on the mouth how to say what went wrong. */
+    onExplain: (ruleId: number, sound?: string) => void;
+  },
+) {
   const { t, say } = props;
   const [sentenceIdx, setSentenceIdx] = useState(0);
   const [recording, setRecording] = useState(false);
@@ -150,6 +257,14 @@ function ReadingTest(props: SoundsViewProps & { t: TranslationPack; say: Say }) 
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const micRef = useRef<ActiveMicSession | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+
+  const busy = recording || analyzing;
+  useEffect(() => props.onBusy(busy), [busy]);
+
+  const pick = (word: WordAssessment | null) => {
+    setPicked(word);
+    if (word?.uz_rule_id) props.onExplain(word.uz_rule_id, word.sound?.expected);
+  };
 
   const keepAudio = (next: string | null) => {
     if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
@@ -210,7 +325,7 @@ function ReadingTest(props: SoundsViewProps & { t: TranslationPack; say: Say }) 
       props.onQuotaUpdated(res.quota);
       if (res.userProgress) props.onProgressUpdated(res.userProgress);
       const weakest = [...res.result.words].sort((a, b) => a.score - b.score)[0];
-      setPicked(weakest && weakest.color !== 'green' ? weakest : null);
+      pick(weakest && weakest.color !== 'green' ? weakest : null);
       triggerHaptic('success');
     } catch (err) {
       triggerHaptic('warning');
@@ -233,19 +348,26 @@ function ReadingTest(props: SoundsViewProps & { t: TranslationPack; say: Say }) 
   return (
     <section className="test">
       <div>
-        <h2>{result ? t.resultClear(Math.round(result.intelligibility_pct)) : t.testTitle}</h2>
+        <h2 className={result ? 'test-score' : undefined}>
+          {result ? (
+            <CountUp to={Math.round(result.intelligibility_pct)} text={t.resultClear} />
+          ) : (
+            t.testTitle
+          )}
+        </h2>
         {result?.summary_localized && <p className="muted">{result.summary_localized}</p>}
       </div>
 
       <SpokenLine
-        className="test-sentence"
+        key={result ? 'rated' : sentence.id}
+        className={result ? 'test-sentence rated' : 'test-sentence'}
         text={sentence.text}
         words={result?.words}
         selected={picked}
         onPick={
           result
             ? (word, text) => {
-                setPicked(word);
+                pick(word);
                 void say.say(text.replace(/[^\p{L}\p{N}' -]/gu, ''));
               }
             : undefined
@@ -254,6 +376,17 @@ function ReadingTest(props: SoundsViewProps & { t: TranslationPack; say: Say }) 
 
       {picked && (
         <div className="test-coach">
+          {pickedRule && (
+            <div className="coach-stage">
+              <Model
+                subject={{
+                  mouth: pickedRule.id,
+                  pose: poseOf(pickedRule.id, picked.sound?.expected),
+                }}
+                live={props.mouthIsHere}
+              />
+            </div>
+          )}
           {pickedSound && <span className="ipa">{pickedSound}</span>}
           <div>
             <strong className="read" lang="en" style={{ fontSize: 20 }}>

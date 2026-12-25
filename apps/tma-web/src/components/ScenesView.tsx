@@ -10,6 +10,8 @@ import {
   triggerHaptic,
 } from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
+import { moveTo } from '../lib/motion.ts';
+import type { SolidName } from '../lib/solids.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import {
   parseRoleplayAnswer,
@@ -32,6 +34,7 @@ import type {
   UserProgressSnapshot,
 } from '../types.ts';
 import { Icon } from './Icon.tsx';
+import { Model } from './Model.tsx';
 import { useSilkSignal } from './Silk.tsx';
 import { ListenButton } from './ui.tsx';
 import { VoiceDock } from './VoiceDock.tsx';
@@ -48,10 +51,30 @@ interface ScenesViewProps {
   onOpenWaitlist: () => void;
 }
 
+const THINGS: Record<string, SolidName> = {
+  'ielts-part1-hometown': 'mic',
+  'ielts-part2-cuecard-tech': 'cue',
+  'ielts-part3-education': 'cap',
+  'dtm-b2-picture-city': 'frames',
+  'dtm-c1-problem-monologue': 'scales',
+  'dispatch-rate-negotiation': 'truck',
+  'dispatch-detention-layover': 'warehouse',
+  'dispatch-dot-breakdown': 'cone',
+  'visa-us-f1-student': 'passport',
+  'visa-us-j1-wat': 'plane',
+  'it-swe-interview': 'laptop',
+  'it-upwork-client-pricing': 'coins',
+  'tourism-samarkand-guide': 'registan',
+  'free-talk-daily': 'piyola',
+};
+export const thingOf = (scenario: ScenarioItem): SolidName => THINGS[scenario.slug] ?? 'bubbles';
+
 export function ScenesView(props: ScenesViewProps) {
   const t = TRANSLATIONS[props.uiLang];
   const [saved, setSaved] = useState<ChatThreadSummary[]>([]);
   const [active, setActive] = useState<ScenarioItem | null>(null);
+  /** The one card whose thing moves: there is one 3D canvas, and one place to look at. */
+  const [liveSlug, setLiveSlug] = useState<string | null>(null);
 
   const refreshSaved = () =>
     fetchChatThreads(props.token, 'roleplay').then(setSaved, () => undefined);
@@ -67,7 +90,7 @@ export function ScenesView(props: ScenesViewProps) {
         scenario={active}
         savedThreadId={saved.find((item) => item.contextPreset === active.slug)?.id ?? null}
         onSaved={() => void refreshSaved()}
-        onBack={() => setActive(null)}
+        onBack={() => moveTo(() => setActive(null))}
       />
     );
   }
@@ -103,34 +126,106 @@ export function ScenesView(props: ScenesViewProps) {
         return (
           <section key={group.title} className="section">
             <h2>{group.title}</h2>
-            <div className="rows">
-              {items.map((item) => {
-                const locked = !props.user.isPro && !item.isFreeTier;
-                return (
-                  <button
-                    key={item.slug}
-                    type="button"
-                    className="row"
-                    onClick={() => (locked ? props.onOpenWaitlist() : setActive(item))}
-                  >
-                    <span className="row-main">
-                      <strong>{item.titleJson[props.uiLang]}</strong>
-                      <span>{item.descriptionJson[props.uiLang]}</span>
-                    </span>
-                    <span className="scene-level">{item.cefrTarget}</span>
-                    {locked ? (
-                      <span className="tag">
-                        <Icon name="lock" size={18} />
-                        Pro
-                      </span>
-                    ) : (
-                      <Icon name="right" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            <SceneStrip
+              items={items}
+              uiLang={props.uiLang}
+              isPro={props.user.isPro}
+              liveSlug={liveSlug}
+              onLook={setLiveSlug}
+              onOpen={(item) => moveTo(() => setActive(item))}
+              onLocked={props.onOpenWaitlist}
+            />
           </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Cards that turn towards the reader as they pass the middle; a plain grid on wide screens. */
+function SceneStrip(props: {
+  items: ScenarioItem[];
+  uiLang: UiLang;
+  isPro: boolean;
+  liveSlug: string | null;
+  onLook: (slug: string) => void;
+  onOpen: (item: ScenarioItem) => void;
+  onLocked: () => void;
+}) {
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const lookRef = useRef(props.onLook);
+  lookRef.current = props.onLook;
+
+  useEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const lookAtMiddle = () => {
+      const cards = [...strip.children] as HTMLElement[];
+      const middle = strip.scrollLeft + strip.clientWidth / 2;
+      const distance = (card: HTMLElement) =>
+        Math.abs(card.offsetLeft - strip.offsetLeft + card.offsetWidth / 2 - middle);
+      const [nearest] = cards.sort((a, b) => distance(a) - distance(b));
+      if (nearest?.dataset.slug) lookRef.current(nearest.dataset.slug);
+    };
+    let settled = 0;
+    const onScroll = () => {
+      window.clearTimeout(settled);
+      settled = window.setTimeout(lookAtMiddle, 90);
+    };
+    // The strip in the middle of the page is the one being looked at
+    const sight = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) lookAtMiddle();
+      },
+      { rootMargin: '-38% 0px -38% 0px' },
+    );
+    sight.observe(strip);
+    strip.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      sight.disconnect();
+      strip.removeEventListener('scroll', onScroll);
+      window.clearTimeout(settled);
+    };
+  }, []);
+
+  return (
+    <div ref={stripRef} className="scene-strip">
+      {props.items.map((item) => {
+        const locked = !props.isPro && !item.isFreeTier;
+        return (
+          <button
+            key={item.slug}
+            type="button"
+            className="scene-card"
+            data-slug={item.slug}
+            onPointerEnter={(e) => e.pointerType === 'mouse' && props.onLook(item.slug)}
+            onFocus={() => props.onLook(item.slug)}
+            onClick={(e) => {
+              if (locked) {
+                props.onLocked();
+                return;
+              }
+              // This card's window grows into the picture of the scene
+              const view = e.currentTarget.querySelector<HTMLElement>('.scene-window');
+              if (view) view.style.viewTransitionName = 'scene-window';
+              props.onOpen(item);
+            }}
+          >
+            <span className={locked ? 'scene-window locked' : 'scene-window'}>
+              <Model subject={{ solid: thingOf(item) }} live={props.liveSlug === item.slug} />
+              <span className="scene-badge">{item.cefrTarget}</span>
+              {locked && (
+                <span className="scene-badge pro">
+                  <Icon name="lock" size={15} />
+                  Pro
+                </span>
+              )}
+            </span>
+            <span className="scene-text">
+              <strong>{item.titleJson[props.uiLang]}</strong>
+              <span>{item.descriptionJson[props.uiLang]}</span>
+            </span>
+          </button>
         );
       })}
     </div>
@@ -316,15 +411,24 @@ function Scene(
         {!loading && (
           <div className={turns.length > 0 ? 'feed-inner has-turns' : 'feed-inner'}>
             <div className="scene-task">
-              <h3>{t.sceneTask}</h3>
-              <p>{scenario.descriptionJson[props.uiLang]}</p>
-              <p className="read" lang="en" style={{ marginTop: 6, fontSize: 17 }}>
-                {scenario.missionTasks}
-              </p>
+              <div className="scene-window opened">
+                <Model subject={{ solid: thingOf(scenario) }} />
+              </div>
+              <div>
+                <h3>{t.sceneTask}</h3>
+                <p>{scenario.descriptionJson[props.uiLang]}</p>
+                <p className="read" lang="en" style={{ marginTop: 6, fontSize: 17 }}>
+                  {scenario.missionTasks}
+                </p>
+              </div>
             </div>
             {turns.map((turn, idx) =>
               turn.role === 'user' ? (
-                <div key={idx} className="learner" style={{ paddingBottom: 11 }}>
+                <div
+                  key={idx}
+                  className={turn === last ? 'learner fresh' : 'learner'}
+                  style={{ paddingBottom: 11 }}
+                >
                   <p className="read" lang="en">
                     {turn.text}
                   </p>
