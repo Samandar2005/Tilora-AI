@@ -5,6 +5,7 @@ import { env } from '../src/config/env.js';
 import type { LiveVoiceEvents, OpenLiveVoice } from '../src/integrations/geminiLive.js';
 import { openGeminiLive } from '../src/integrations/geminiLive.js';
 import type { GenerateOptions } from '../src/integrations/zeroBudgetRouter.js';
+import { partnerOf } from '../src/domain/partners.js';
 import { buildLivePrompt } from '../src/prompts/livePrompt.js';
 import { buildApp } from '../src/server.js';
 import { Exchanges, voicedSeconds, type LiveMessage } from '../src/services/liveTalk.js';
@@ -138,7 +139,7 @@ describe('Putting a live talk together', () => {
     const build = (over: object = {}) =>
       buildLivePrompt({
         cefrLevel: 'A2', targetAccent: 'UK', topic: 'Everyday life. Call me at +998 90 123 45 67.',
-        scene: null, memory: null, targetWords: ['reliable'], ...over,
+        scene: null, partner: partnerOf('grace'), memory: null, targetWords: ['reliable'], ...over,
       }); // prettier-ignore
     const { system, begin } = build();
     expect(system).toContain('interrupts you');
@@ -146,7 +147,9 @@ describe('Putting a live talk together', () => {
     expect(system).toContain('reliable');
     expect(system).not.toContain('123 45 67');
     expect(system).not.toMatch(/undefined|null|\[REDACTED/);
+    expect(system).toContain('You are Grace from Edinburgh');
     expect(begin).toContain('Greet the learner');
+    expect(build({ question: 'How was your exam?' }).begin).toContain('How was your exam?');
   });
 });
 
@@ -195,6 +198,32 @@ describe('A live talk', () => {
     expect(thread.historyJson).toHaveLength(3);
     expect((await usage()).liveSecUsed).toBe(5);
     expect((await store.getUserById(userId))?.currentStreak).toBe(1);
+  });
+
+  it('is held with the partner the learner chose, who asks about their life once', async () => {
+    const { call, openVoice, voice, events, store, userId } = await setup();
+    const today = getTashkentDateKey();
+    await store.upsertLearnerMemoryProfile({
+      userId, personaSummary: '', knownFacts: [], strengths: [], weaknesses: [],
+      recurringInterests: [], recommendedFocus: [], coachDirective: '', summaryLocalized: '',
+      analyzedTurnsCount: 1, events: [{ what: 'math exam', date: today, askedOn: null }],
+    }); // prettier-ignore
+    const { ws, hear } = await call({ partner: 'leo' });
+    await hear('ready');
+    expect(openVoice.mock.calls[0][0]).toMatchObject({ speaker: 'man2' });
+    expect(openVoice.mock.calls[0][0].system).toContain('You are Leo');
+    expect(voice.sendText.mock.calls[0][0]).toContain('your math exam');
+    events().onSaid('Hey! Ready for the exam?');
+    events().onHeard('Yes, I think so.');
+    ws.send('{"type":"stop"}');
+    const end = await hear('end');
+    expect(await store.getChatThread(userId, end.threadId!)).toMatchObject({ partner: 'leo' });
+    expect((await store.getUserById(userId))?.partner).toBe('leo');
+    const second = await call();
+    await second.hear('ready');
+    expect(openVoice.mock.calls[1][0].system).toContain('You are Leo');
+    expect(voice.sendText.mock.calls[1][0]).not.toContain('math exam');
+    second.ws.close();
   });
 
   it('plays a role and checks the goals afterwards', async () => {

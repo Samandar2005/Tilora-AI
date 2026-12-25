@@ -37,6 +37,81 @@ void main() {
     }
   }
 
+  group('Partners', () {
+    List<Object?> voices() => [
+      for (final request in app.server.to('POST /api/v1/tts/speak')) request.json['speaker'],
+    ];
+
+    test('say hello when they are chosen, and begin the talk in their own voice', () async {
+      await start();
+      await settle();
+      expect(coach.partners.map((partner) => partner.name), ['Emma', 'Jack', 'Grace', 'Leo']);
+      expect(coach.partner!.name, 'Emma');
+
+      unawaited(coach.choose(coach.partners[1]));
+      await settle();
+      expect(app.player.played.last.text, 'Hi! I’m Jack.');
+      unawaited(coach.begin()); // does not wait for the end of the hello
+      await settle();
+      final request = app.server.to('POST /api/v1/coach/open').single;
+      expect(request.json, {
+        'partner': 'jack',
+        'conversationContext': 'daily_life',
+        'uiLang': 'uz_latn',
+        'targetAccent': 'US',
+      });
+      expect(coach.turns.single.partnerReply, 'Hi! How was your day?');
+      expect(coach.turns.single.learnerText, isEmpty);
+      expect(coach.turns.single.ideas, ['It was good, thank you.']);
+      expect(coach.answersCount, 0);
+      expect(coach.phase, SpeakingPhase.playing);
+      await finishVoices();
+
+      await coach.sendText('It was good');
+      await settle();
+      expect(app.server.coachTurns.single.fields, containsPair('threadId', 'thread-1'));
+      expect(voices(), everyElement('man'));
+      expect(coach.answersCount, 1);
+    });
+
+    test('are the ones the learner had last, also on another device', () async {
+      final server = FakeServer()..user['partner'] = 'grace';
+      await start(server);
+      await settle();
+      expect(coach.partner!.name, 'Grace');
+      await coach.startOver();
+      expect(coach.partner!.name, 'Grace');
+    });
+
+    test('are not needed for a talk', () async {
+      final server = FakeServer();
+      server.answers.remove('GET /api/v1/partners');
+      await start(server);
+      await settle();
+      expect(coach.partner, isNull);
+      await coach.sendText('Hello');
+      expect(app.server.coachTurns.single.fields, isNot(contains('partner')));
+    });
+
+    test('that cannot begin leave the learner where they were', () async {
+      await start();
+      await settle();
+      app.server.answers['POST /api/v1/coach/open'] = (_) => offline();
+      await coach.begin();
+      expect(coach.turns, isEmpty);
+      expect(coach.problem, Tr.errorConnection);
+      expect(coach.phase, SpeakingPhase.idle);
+
+      // Dropped while the first line is on its way
+      app.server.answers['POST /api/v1/coach/open'] = (_) => jsonAnswer(opening());
+      final beginning = coach.begin();
+      await coach.startOver();
+      await beginning;
+      await settle();
+      expect(coach.turns, isEmpty);
+    });
+  });
+
   group('Recording', () {
     setUp(start);
 
@@ -62,6 +137,7 @@ void main() {
       expect(sent.file.bytes.sublist(44, 44 + speech.length), pcm(2300));
       expect(sent.fields, {
         'activeSpeechSec': '3', // 2.3 s of speech and 0.9 s of silence, rounded up
+        'partner': 'emma',
         'conversationContext': 'daily_life',
         'targetAccent': 'US',
         'uiLang': 'uz_latn',
@@ -304,6 +380,47 @@ void main() {
       expect(app.server.coachTurns.last.fields['threadId'], 'web-talk');
     });
 
+    test('offers a talk from another day, but does not open it', () async {
+      final server = FakeServer();
+      server.answers['GET /api/v1/coach/conversations'] = (_) => jsonAnswer({
+        'threads': [
+          {'id': 'old-talk'},
+        ],
+      });
+      server.answers['GET /api/v1/coach/conversations/old-talk'] = (_) => jsonAnswer({
+        'thread': {
+          'id': 'old-talk',
+          'contextPreset': 'work_it',
+          'partner': 'leo',
+          'updatedAt': DateTime.now().subtract(const Duration(hours: 7)).toUtc().toIso8601String(),
+          'turnsJson': [
+            {'id': 't0', 'heardText': '', 'aiReply': 'Hi! Busy day?'},
+            {
+              'id': 't1',
+              'heardText': 'Yes, very busy',
+              'aiReply': 'Tell me more.',
+              'typed': true,
+              'nextReplyIdeas': [
+                {'english': 'I had five meetings.'},
+              ],
+            },
+          ],
+        },
+      });
+      await start(server);
+      await settle();
+      expect(coach.turns, isEmpty);
+      coach.goOnWith(coach.older!);
+      expect(coach.older, isNull);
+      expect(coach.partner!.name, 'Leo');
+      expect(coach.topic, CoachTopic.work);
+      expect(coach.answersCount, 1);
+      expect(coach.turns.last.ideas, ['I had five meetings.']);
+      await coach.sendText('It was fine');
+      expect(app.server.coachTurns.last.fields, containsPair('threadId', 'old-talk'));
+      expect(app.server.coachTurns.last.fields, isNot(contains('partner')));
+    });
+
     test('a new conversation starts a new thread', () async {
       await speak();
       await finishVoices();
@@ -405,7 +522,7 @@ void main() {
       expect(coach.phase, SpeakingPhase.idle);
       expect(app.player.isPlaying, isFalse);
       final asked = app.server.to('POST /api/v1/tts/speak').length;
-      unawaited(app.viewModel.speaker.say('Why do you like it?'));
+      unawaited(app.viewModel.speaker.say('Why do you like it?', voice: coach.partner!.voice));
       await settle();
       expect(app.player.isPlaying, isTrue);
       expect(app.server.to('POST /api/v1/tts/speak'), hasLength(asked), reason: 'it is kept');

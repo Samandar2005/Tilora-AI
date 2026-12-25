@@ -144,6 +144,30 @@ enum Tr {
   levelMax('Eng yuqori daraja', 'Энг юқори даража', 'Высший уровень', 'Top level reached'),
 
   // Conversation
+  partnerTitle(
+    'Kim bilan gaplashasiz?',
+    'Ким билан гаплашасиз?',
+    'С кем поговорим?',
+    'Who would you like to talk to?',
+  ),
+  partnerBegin(
+    '{name} gap boshlasin',
+    '{name} гап бошласин',
+    'Пусть начнёт {name}',
+    'Let {name} begin',
+  ),
+  partnerOrSelf(
+    'Yoki mikrofonni bosib, o‘zingiz boshlang',
+    'Ёки микрофонни босиб, ўзингиз бошланг',
+    'Или нажмите на микрофон и начните сами',
+    'Or tap the microphone and begin yourself',
+  ),
+  talkGoOn(
+    'Oxirgi suhbatni davom ettirish',
+    'Охирги суҳбатни давом эттириш',
+    'Продолжить последний разговор',
+    'Go on with the last talk',
+  ),
   topicTitle(
     'Nima haqida gaplashamiz?',
     'Нима ҳақида гаплашамиз?',

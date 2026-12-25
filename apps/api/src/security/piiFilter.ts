@@ -54,11 +54,14 @@ class PiiVault {
     return token;
   }
 
-  public replaceNames(text: string, onReplace: () => void): string {
-    const introduced = findIntroducedNames(text).map((found) => ({
-      ...found,
-      token: this.addName(found.name),
-    }));
+  public replaceNames(
+    text: string,
+    onReplace: () => void,
+    isPublic: (name: string) => boolean = () => false,
+  ): string {
+    const introduced = findIntroducedNames(text)
+      .filter(({ name }) => !isPublic(name))
+      .map((found) => ({ ...found, token: this.addName(found.name) }));
     let out = text;
     for (const { start, end, token } of introduced.reverse()) {
       out = out.slice(0, start) + token + out.slice(end);
@@ -162,6 +165,8 @@ export function createAnonymousSessionUuid(): string {
 export function sanitizeTextForFreeAi(
   input: string,
   sessionUuid: string = createAnonymousSessionUuid(),
+  /** Names that belong to nobody real, as those of the partners. The learner's own is hidden anyway. */
+  publicNames?: ReadonlySet<string>,
 ): SanitizedAiPayload {
   const vault = vaultStorage.getStore() ?? new PiiVault();
   let redactionsCount = 0;
@@ -194,9 +199,13 @@ export function sanitizeTextForFreeAi(
         );
       },
     );
-  sanitized = vault.replaceNames(sanitized, () => {
-    redactionsCount += 1;
-  });
+  sanitized = vault.replaceNames(
+    sanitized,
+    () => {
+      redactionsCount += 1;
+    },
+    (name) => publicNames?.has(name) ?? false,
+  );
 
   return {
     sessionUuid,

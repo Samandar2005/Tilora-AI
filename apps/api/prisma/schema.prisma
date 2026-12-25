@@ -62,6 +62,7 @@ model User {
   examDate           String? // "2027-03-14": imtihon yoki suhbat sanasi, reja shunga moslanadi
   levelTestedAt      DateTime? // Oxirgi daraja testi
   reminderHour       Int? // Telegram eslatmasi soati (Toshkent), rozilik bilan yoqiladi
+  partner           String    @default("") // Oxirgi tanlangan suhbatdosh (domain/partners.ts)
   lastReminderDate   String? // "2026-12-25": kuniga bittadan ko'p yuborilmaydi
   avgIntelligibility Float        @default(0)
   createdAt          DateTime     @default(now())
@@ -124,6 +125,7 @@ model UserMemoryProfile {
   recurringInterestsJson Json      @default("[]")
   recommendedFocusJson   Json      @default("[]")
   forgottenJson          Json      @default("[]") // Foydalanuvchi o'chirgan faktlar, AI ularni qayta yozmaydi
+  eventsJson             Json      @default("[]") // Sanasi bor voqealar, suhbatdosh ular haqida so'raydi
   coachDirective         String    @default("")
   summaryLocalized       String    @default("")
   analyzedTurnsCount     Int       @default(0)
@@ -140,6 +142,7 @@ model ChatThread {
   title              String
   contextPreset      String       @default("daily_life")
   customContext      String       @default("")
+  partner            String       @default("") // Kim bilan suhbat, bo'sh bo'lsa birinchisi
   targetAccent       AccentTarget @default(US)
   pendingRepair      String       @default("")
   upgradesCount      Int          @default(0)

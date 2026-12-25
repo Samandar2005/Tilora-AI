@@ -181,6 +181,9 @@ class FakeServer {
     'POST /api/v1/auth/login': (_) => jsonAnswer(session('login-token')),
     'POST /api/v1/auth/register': (_) => jsonAnswer(session('new-token')),
     'POST /api/v1/coach/turn': (_) => lines(talkEvents()),
+    'GET /api/v1/partners': (_) => jsonAnswer({'partners': partners}),
+    'POST /api/v1/coach/open': (request) =>
+        jsonAnswer(opening(partner: request.json['partner'] as String? ?? 'emma')),
     'GET /api/v1/coach/conversations': (_) => jsonAnswer({'threads': <Object>[]}),
     'POST /api/v1/coach/conversations': (_) => jsonAnswer({
       'thread': {'id': 'scene-talk'},
@@ -225,6 +228,12 @@ class FakeServer {
     {'kind': 'words', 'count': 2, 'done': false},
     {'kind': 'sound', 'ruleId': 1, 'done': false},
     {'kind': 'talk', 'done': true},
+  ];
+  List<Map<String, Object?>> partners = [
+    partner('emma', 'Emma', 'woman', 'piyola'),
+    partner('jack', 'Jack', 'man', 'rocket'),
+    partner('grace', 'Grace', 'woman2', 'registan'),
+    partner('leo', 'Leo', 'man2', 'truck'),
   ];
   List<Map<String, Object?>> homework = [];
   List<Map<String, Object?>> groups = [];
@@ -287,6 +296,30 @@ class FakeServer {
 
   List<SentRequest> get coachTurns => to('POST /api/v1/coach/turn');
 }
+
+/// Somebody to talk to, with a text about as long as the real ones.
+Map<String, Object?> partner(String id, String name, String speaker, String thing) => {
+  'id': id,
+  'name': name,
+  'speaker': speaker,
+  'thing': thing,
+  'about': {
+    'uz_latn': 'Yuk mashinasi haydovchisi. Quvnoq va ochiq.',
+    'uz_cyrl': 'Юк машинаси ҳайдовчиси. Қувноқ ва очиқ.',
+    'ru': 'Дальнобойщик. Весёлый и открытый.',
+    'en': 'Long-haul driver. Cheerful and open.',
+  },
+};
+
+/// The partner's first line of a new talk.
+Map<String, Object?> opening({String partner = 'emma', String text = 'Hi! How was your day?'}) => {
+  'turnId': 'opening',
+  'text': text,
+  'ideas': [
+    {'english': 'It was good, thank you.'},
+  ],
+  'thread': {'id': 'thread-1', 'partner': partner, 'title': 'Kundalik hayot', 'turnsCount': 1},
+};
 
 /// What the server tells about one turn: what was heard, the partner's answer, the corrections.
 List<Map<String, Object?>> talkEvents({

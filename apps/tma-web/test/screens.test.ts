@@ -276,6 +276,7 @@ describe('What the AI remembers', () => {
       createElement(MemorySection, {
         token: 't',
         t: TRANSLATIONS.uz_latn,
+        uiLang: 'uz_latn',
         memory: value,
         onMemoryUpdated: nothing,
       }),
@@ -290,6 +291,20 @@ describe('What the AI remembers', () => {
     expect(html).toContain(t.memoryRewriting);
     expect(show(null)).toContain(t.memoryEmpty);
     expect(show(null)).not.toContain(t.memoryClear);
+    expect(html).not.toContain(t.memoryEvents);
+  });
+
+  it('shows what is coming up, with its day', () => {
+    const t = TRANSLATIONS.uz_latn;
+    const html = show({
+      ...memory,
+      knownFacts: [],
+      events: [{ what: 'job interview', date: '2026-12-28' }],
+    });
+    expect(html).toContain(t.memoryEvents);
+    expect(html).toContain('28-dekabr');
+    expect(html).toContain(`aria-label="${t.memoryForget}: job interview"`);
+    expect(html).toContain(t.memoryClear);
   });
 });
 

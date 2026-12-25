@@ -63,6 +63,8 @@ export interface PromptLearnerMemoryContext {
   knownFacts: string[];
   weaknesses: string[];
   coachDirective: string;
+  /** Coming and recent events: "job interview (tomorrow)". */
+  agenda?: string[];
 }
 
 export interface PromptTargetVocabItem {

@@ -125,7 +125,13 @@ export class LiveCall {
 
   private constructor(
     private readonly mic: Microphone,
-    start: { token: string; context?: string; scenarioSlug?: string; targetAccent: AccentTarget },
+    start: {
+      token: string;
+      context?: string;
+      scenarioSlug?: string;
+      partner?: string;
+      targetAccent: AccentTarget;
+    },
     private readonly events: LiveCallEvents,
   ) {
     this.socket = new WebSocket(liveAddress());
@@ -157,7 +163,13 @@ export class LiveCall {
 
   /** Must be called from a tap: browsers open no microphone and play no sound without one. */
   static async start(
-    start: { token: string; context?: string; scenarioSlug?: string; targetAccent: AccentTarget },
+    start: {
+      token: string;
+      context?: string;
+      scenarioSlug?: string;
+      partner?: string;
+      targetAccent: AccentTarget;
+    },
     events: LiveCallEvents,
   ): Promise<LiveCall> {
     return new LiveCall(await openMicrophone(), start, events);

@@ -180,6 +180,11 @@ export function App() {
       () => undefined,
     );
 
+  const openAccount = () => {
+    setSheet('account');
+    if (token) refreshMemory(token); // the AI may have learned something since the page was opened
+  };
+
   const refreshGroups = (activeToken: string) => fetchGroups(activeToken).then(setGroups);
   /** Words given as homework arrive together with it, so the deck is loaded again after them. */
   const refreshHomework = (activeToken: string) =>
@@ -436,7 +441,7 @@ export function App() {
       type="button"
       className="head-account"
       aria-label={t.accountTitle}
-      onClick={() => setSheet('account')}
+      onClick={openAccount}
     >
       <Avatar name={user.displayName} url={user.avatarUrl} />
     </button>
@@ -482,7 +487,7 @@ export function App() {
               </button>
             </>
           )}
-          <button type="button" className="rail-user" onClick={() => setSheet('account')}>
+          <button type="button" className="rail-user" onClick={openAccount}>
             <Avatar name={user.displayName} url={user.avatarUrl} />
             <span>
               <b>{user.displayName}</b>
@@ -543,6 +548,7 @@ export function App() {
               onVocabUsedInChat={() => refreshVocab(token)}
               onQuotaUpdated={setQuota}
               onProgressUpdated={applyProgress}
+              onPartnerChosen={(partner) => setUser((prev) => prev && { ...prev, partner })}
               onOpenWaitlist={openWaitlist}
             />
           )}

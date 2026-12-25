@@ -54,6 +54,7 @@ async function setup(
 ) {
   const store = new InMemoryTiloraStore();
   const telegram = fakeTelegram(over.status);
+  const voices: string[] = [];
   const generate = vi.fn(async (_prompt: string, _task: string, options?: GenerateOptions) => {
     const system = options?.systemInstruction ?? '';
     const data = JSON.stringify(
@@ -86,7 +87,8 @@ async function setup(
       latencyMs: 1,
       sessionUuid: 's',
     }),
-    synthesizeFn: async () => {
+    synthesizeFn: async ({ speaker = '' }) => {
+      voices.push(speaker);
       if (over.voiceBroken) throw new Error('no voice');
       return {
         provider: 'kokoro-82m',
@@ -128,7 +130,7 @@ async function setup(
     callback_query: { id: `cb${id}`, from, message: { chat: { id: CHAT }, message_id: 50 }, data },
   });
   const learner = () => store.upsertTelegramUser({ telegramId: BigInt(CHAT), uiLang: 'uz_latn' });
-  return { app, bot: app.tiloraBot, store, generate, message, press, learner, ...telegram };
+  return { app, bot: app.tiloraBot, store, generate, message, press, learner, voices, ...telegram };
 }
 
 describe('What the bot says', () => {
@@ -174,7 +176,7 @@ describe('What the bot says', () => {
     const { api, sent } = fakeTelegram();
     await publishCommands(api);
     expect(sent.map((s) => s.payload.language_code)).toEqual([undefined, 'ru', 'en']);
-    expect((sent[0].payload.commands as unknown[]).length).toBe(6);
+    expect((sent[0].payload.commands as unknown[]).length).toBe(7);
   });
 });
 
@@ -219,8 +221,38 @@ describe('A voice message', () => {
     await bot.handle(message({ text: '/talk' }));
     await bot.handle(message({ text: 'Now I want to talk about football' }));
     threads = await store.listChatThreads(user.id);
-    expect(threads.map((t) => t.turnsJson.length).sort()).toEqual([1, 2]);
+    // The partner began the second one, and the learner answered
+    expect(threads.map((t) => t.turnsJson.map((turn) => Boolean(turn.heardText)))).toEqual([
+      [false, true],
+      [true, true],
+    ]);
     await bot.handle(press('talk:new'));
+    expect(await store.listChatThreads(user.id)).toHaveLength(3);
+  });
+
+  it('lets the learner choose who to talk to, and keeps that voice', async () => {
+    const { bot, message, press, store, learner, texts, sent, voices } = await setup();
+    await bot.handle(message({ text: '/partner' }));
+    const asked = texts().at(-1)!.payload;
+    expect(asked.text).toContain('<b>Jack</b>: Dasturchi');
+    expect(buttons(asked).map((it) => it.callback_data)).toEqual([
+      'partner:emma',
+      'partner:jack',
+      'partner:grace',
+      'partner:leo',
+    ]);
+    await bot.handle(press('partner:jack'));
+    const opening = sent.at(-1)!;
+    expect(opening.method).toBe('sendVoice');
+    expect(opening.payload.caption).toContain('I’m Jack');
+    await bot.handle(message({ text: 'I like winter because of the snow' }));
+    expect(voices).toEqual(['man', 'man']);
+    expect((await learner()).partner).toBe('jack');
+    expect((await store.listChatThreads((await learner()).id))[0]).toMatchObject({
+      partner: 'jack',
+    });
+    await bot.handle(press('partner:nobody')); // an old button: the list again
+    expect(texts().at(-1)?.payload.text).toBe(asked.text);
   });
 
   it('explains a mistake when asked why', async () => {

@@ -9,12 +9,13 @@ export interface BotCopy {
   limitBtn: string;
   soundsBtn: string;
   newTalkBtn: string;
+  partnerBtn: string;
+  partnerAsk: string;
   soundsHeader: string;
   limit: (testsLeft: number, voiceLeft: number, isPro: boolean) => string;
   waitlist: (count: number) => string;
   langUpdated: string;
 
-  newTalk: string;
   tooLong: string;
   noSpeech: string;
   limitReached: string;
@@ -45,7 +46,7 @@ export interface BotCopy {
   joined: (group: string) => string;
   inviteGone: string;
 
-  commands: Record<'talk' | 'quiz' | 'remind' | 'limit' | 'sounds' | 'help', string>;
+  commands: Record<'talk' | 'partner' | 'quiz' | 'remind' | 'limit' | 'sounds' | 'help', string>;
 }
 
 const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
@@ -60,6 +61,8 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     limitBtn: 'Bugungi limit',
     soundsBtn: 'Qiyin tovushlar',
     newTalkBtn: 'Yangi suhbat',
+    partnerBtn: 'Suhbatdosh tanlash',
+    partnerAsk: 'Kim bilan gaplashasiz? Har birining o‘z ovozi va fe’li bor.',
     soundsHeader: 'O‘zbeklar uchun qiyin 12 tovush:',
     limit: (tests, voice, pro) =>
       pro
@@ -68,7 +71,6 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     waitlist: (count) =>
       `Pro ro‘yxatida ${count} kishi bor. 60 kishi yig‘ilganda to‘lov ochiladi va xabar beramiz.`,
     langUpdated: 'Til o‘zbekchaga (lotin) o‘zgardi.',
-    newTalk: 'Yangi suhbat boshladik. Nima haqida gaplashamiz? Inglizcha ovozli xabar yuboring.',
     tooLong: 'Xabar juda uzun. 2 daqiqagacha bo‘lgan ovozli xabar yuboring.',
     noSpeech: 'Ovozingiz eshitilmadi. Mikrofonga yaqinroq gapirib, qayta yuboring.',
     limitReached:
@@ -101,6 +103,7 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     inviteGone: 'Bu taklif endi ishlamaydi. Ustozingizdan yangi kod so‘rang.',
     commands: {
       talk: 'Yangi suhbat',
+      partner: 'Suhbatdosh tanlash',
       quiz: 'So‘z testi',
       remind: 'Kunlik eslatma',
       limit: 'Bugun qancha qoldi',
@@ -117,6 +120,8 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     limitBtn: 'Бугунги лимит',
     soundsBtn: 'Қийин товушлар',
     newTalkBtn: 'Янги суҳбат',
+    partnerBtn: 'Суҳбатдош танлаш',
+    partnerAsk: 'Ким билан гаплашасиз? Ҳар бирининг ўз овози ва феъли бор.',
     soundsHeader: 'Ўзбеклар учун қийин 12 товуш:',
     limit: (tests, voice, pro) =>
       pro
@@ -125,7 +130,6 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     waitlist: (count) =>
       `Pro рўйхатида ${count} киши бор. 60 киши йиғилганда тўлов очилади ва хабар берамиз.`,
     langUpdated: 'Тил ўзбекчага (кирилл) ўзгарди.',
-    newTalk: 'Янги суҳбат бошладик. Нима ҳақида гаплашамиз? Инглизча овозли хабар юборинг.',
     tooLong: 'Хабар жуда узун. 2 дақиқагача бўлган овозли хабар юборинг.',
     noSpeech: 'Овозингиз эшитилмади. Микрофонга яқинроқ гапириб, қайта юборинг.',
     limitReached:
@@ -157,6 +161,7 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     inviteGone: 'Бу таклиф энди ишламайди. Устозингиздан янги код сўранг.',
     commands: {
       talk: 'Янги суҳбат',
+      partner: 'Суҳбатдош танлаш',
       quiz: 'Сўз тести',
       remind: 'Кунлик эслатма',
       limit: 'Бугун қанча қолди',
@@ -173,6 +178,8 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     limitBtn: 'Лимит на сегодня',
     soundsBtn: 'Трудные звуки',
     newTalkBtn: 'Новый разговор',
+    partnerBtn: 'Выбрать собеседника',
+    partnerAsk: 'С кем поговорим? У каждого свой голос и характер.',
     soundsHeader: '12 трудных звуков:',
     limit: (tests, voice, pro) =>
       pro
@@ -181,7 +188,6 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     waitlist: (count) =>
       `В списке на Pro уже ${count} чел. Когда наберётся 60, откроется оплата, и мы сообщим.`,
     langUpdated: 'Язык изменён на Русский.',
-    newTalk: 'Начинаем новый разговор. О чём поговорим? Пришлите голосовое на английском.',
     tooLong: 'Сообщение слишком длинное. Пришлите голосовое до 2 минут.',
     noSpeech: 'Голоса не слышно. Говорите ближе к микрофону и пришлите ещё раз.',
     limitReached:
@@ -213,6 +219,7 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     inviteGone: 'Это приглашение больше не действует. Попросите у преподавателя новый код.',
     commands: {
       talk: 'Новый разговор',
+      partner: 'Выбрать собеседника',
       quiz: 'Тест по словам',
       remind: 'Ежедневное напоминание',
       limit: 'Сколько осталось на сегодня',
@@ -229,6 +236,8 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     limitBtn: 'Left for today',
     soundsBtn: 'Difficult sounds',
     newTalkBtn: 'New talk',
+    partnerBtn: 'Choose a partner',
+    partnerAsk: 'Who would you like to talk to? Each has a voice and a character of their own.',
     soundsHeader: '12 difficult sounds:',
     limit: (tests, voice, pro) =>
       pro
@@ -237,7 +246,6 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     waitlist: (count) =>
       `${count} people are on the Pro list. Payments open at 60, and we will tell you.`,
     langUpdated: 'The language is now English.',
-    newTalk: 'A new talk. What shall we talk about? Send a voice message in English.',
     tooLong: 'That message is too long. Send a voice message of up to 2 minutes.',
     noSpeech: 'I could not hear you. Speak closer to the microphone and send it again.',
     limitReached:
@@ -269,6 +277,7 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     inviteGone: 'This invitation no longer works. Ask your teacher for a new code.',
     commands: {
       talk: 'New talk',
+      partner: 'Choose a partner',
       quiz: 'Word quiz',
       remind: 'Daily reminder',
       limit: 'What is left for today',

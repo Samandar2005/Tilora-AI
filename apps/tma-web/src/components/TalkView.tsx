@@ -5,6 +5,8 @@ import {
   deleteChatThread,
   fetchChatThreadDetail,
   fetchChatThreads,
+  fetchPartners,
+  openTalk,
   readSavedThreadId,
   saveActiveThreadId,
   newClipUpload,
@@ -23,9 +25,9 @@ import {
   playSpeech,
   stopActiveAudioPlayback,
 } from '../lib/speechFallback.ts';
-import type { SolidName } from '../lib/solidNames.ts';
 import { readStored, writeStored } from '../lib/storage.ts';
 import { split } from '../lib/split.tsx';
+import { isRunning } from '../lib/talkAge.ts';
 import { useFollowEnd } from '../lib/useFollowEnd.ts';
 import { useSay } from '../lib/useSay.ts';
 import { pauseFor } from '../lib/utterance.ts';
@@ -36,6 +38,7 @@ import type {
   ChatTurnItem,
   DailyQuota,
   DiagnosticSentence,
+  Partner,
   TalkEvent,
   UiLang,
   UserProfile,
@@ -47,6 +50,7 @@ import { LiveInvite } from './LiveInvite.tsx';
 import { Icon } from './Icon.tsx';
 import { Model } from './Model.tsx';
 import { useSilkSignal } from './Silk.tsx';
+import { TalkStart } from './TalkStart.tsx';
 import { TalkSummarySheet } from './TalkSummarySheet.tsx';
 import { Arriving, ListenButton, Sheet } from './ui.tsx';
 import { VoiceDock } from './VoiceDock.tsx';
@@ -69,17 +73,10 @@ interface TalkViewProps {
   onVocabUsedInChat: () => void;
   onQuotaUpdated: (q: DailyQuota) => void;
   onProgressUpdated: (p: UserProgressSnapshot) => void;
+  /** The learner talks to somebody else from now on. */
+  onPartnerChosen: (partnerId: string) => void;
   onOpenWaitlist: () => void;
 }
-
-const THINGS: Record<(typeof TOPICS)[number], SolidName> = {
-  daily_life: 'piyola',
-  introduction: 'bubbles',
-  work_it: 'laptop',
-  travel_visa: 'plane',
-  dispatch: 'truck',
-  ielts_dtm: 'cap',
-};
 
 type CoachPhase = 'idle' | 'listening' | 'speaking' | 'thinking' | 'playing_uz' | 'playing_en';
 
@@ -101,7 +98,11 @@ const FEEDBACK_WAIT_MS = 7000;
 
 export function TalkView(props: TalkViewProps) {
   const t = TRANSLATIONS[props.uiLang];
+  const [partners, setPartners] = useState<Partner[]>([]);
+  const [partnerId, setPartnerId] = useState(props.user.partner ?? 'emma');
+  const partner = partners.find((item) => item.id === partnerId);
   const say = useSay(props.token, props.targetAccent);
+  const partnerSay = useSay(props.token, props.targetAccent, partner?.speaker);
 
   const [phase, setPhase] = useState<CoachPhase>('idle');
   const [topic, setTopic] = useState<Topic>('daily_life');
@@ -121,6 +122,10 @@ export function TalkView(props: TalkViewProps) {
     `${turns.length}:${pendingText}:${loadingThread}`,
     turns.length > 0 || pendingText !== null,
   );
+  const isNew = turns.length === 0 && !pendingText;
+  useEffect(() => {
+    if (isNew) feedRef.current?.scrollTo(0, 0);
+  }, [isNew]);
   const [note, setNote] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -156,7 +161,10 @@ export function TalkView(props: TalkViewProps) {
     props.practicePrompt?.sentence ||
     (drillIdx >= 0 ? (props.sentences[drillIdx]?.text ?? '') : '');
   const lastTurn = turns.at(-1);
-  const shownTurn = turns.find((turn) => turn.id === selectedTurnId) ?? lastTurn;
+  /** What the learner said themselves; the partner may have begun. */
+  const answers = turns.filter((turn) => turn.heardText || turn.intendedEnglish);
+  const shownTurn = turns.find((turn) => turn.id === selectedTurnId) ?? answers.at(-1);
+  const context = ownTopic.trim() ? `${topic}: ${ownTopic.trim()}` : topic;
   const isPlaying = phase === 'playing_uz' || phase === 'playing_en';
   const busy = phase === 'thinking' || isPlaying;
   const signal = useSilkSignal(
@@ -195,6 +203,7 @@ export function TalkView(props: TalkViewProps) {
     const known = TOPICS.find((item) => item === detail.contextPreset);
     if (known) setTopic(known);
     setOwnTopic(detail.customContext || '');
+    if (detail.partner) setPartnerId(detail.partner);
     setPendingRepair(detail.pendingRepair || '');
     setHistory(detail.historyJson ?? []);
     setTurns(detail.turnsJson ?? []);
@@ -218,7 +227,8 @@ export function TalkView(props: TalkViewProps) {
         }
         const savedId = readSavedThreadId(props.user.id);
         const target = list.find((item) => item.id === savedId) ?? list[0];
-        if (!target) return;
+        // Next day there is a new talk to begin; the old one is offered beside it
+        if (!target || !isRunning(target)) return;
         const detail = await fetchChatThreadDetail(props.token, target.id);
         if (mounted && !busyRef.current) openThread(detail);
       } catch {
@@ -228,6 +238,10 @@ export function TalkView(props: TalkViewProps) {
       }
     }
     void resumeLastThread();
+    fetchPartners(props.token).then(
+      (list) => mounted && setPartners(list),
+      () => undefined, // Everybody can talk to the first one without choosing
+    );
     return () => {
       mounted = false;
     };
@@ -347,8 +361,9 @@ export function TalkView(props: TalkViewProps) {
         clip: input.clip,
         textInput: input.textInput,
         threadId: activeThreadId ?? undefined,
+        partner: partnerId,
         expectedText: drillText || undefined,
-        conversationContext: ownTopic.trim() ? `${topic}: ${ownTopic.trim()}` : topic,
+        conversationContext: context,
         repairTarget: pendingRepair || undefined,
         history,
         activeSpeechSec: input.durationSec,
@@ -424,7 +439,7 @@ export function TalkView(props: TalkViewProps) {
         if (!mountedRef.current) return true;
         setPhase('playing_en');
         const { token, targetAccent } = props;
-        await playSpeech({ token, text: answer, targetAccent });
+        await playSpeech({ token, text: answer, targetAccent, speaker: partner?.speaker });
       }
       if (speakFeedbackRef.current) {
         await Promise.race([
@@ -459,6 +474,67 @@ export function TalkView(props: TalkViewProps) {
       } else {
         setPhase('idle');
       }
+    }
+  };
+
+  const choosePartner = (chosen: Partner) => {
+    setPartnerId(chosen.id);
+    props.onPartnerChosen(chosen.id);
+    triggerHaptic('light');
+    const { token, targetAccent } = props;
+    void playSpeech({
+      token,
+      text: `Hi! I’m ${chosen.name}.`,
+      targetAccent,
+      speaker: chosen.speaker,
+    });
+  };
+
+  /** The partner says the first word of a new talk. */
+  const beginTalk = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    stopActiveAudioPlayback();
+    setPhase('thinking');
+    setErrorMsg(null);
+    try {
+      const { token, targetAccent, uiLang } = props;
+      const opening = await openTalk({
+        token,
+        partner: partner?.id,
+        conversationContext: context,
+        targetAccent,
+        uiLang,
+      });
+      if (!mountedRef.current) return;
+      setTurns([
+        {
+          id: opening.turnId,
+          heardText: '',
+          intendedEnglish: '',
+          betterVariant: '',
+          upgradeReasonUz: '',
+          aiReply: opening.text,
+          nextReplyIdeas: opening.ideas,
+          turnStatus: 'continue_chat',
+          retryTarget: '',
+          intelligibilityPct: null,
+          cefr: '',
+        },
+      ]);
+      setHistory([{ role: 'ai', text: opening.text }]);
+      setActiveThreadId(opening.thread.id);
+      saveActiveThreadId(props.user.id, opening.thread.id);
+      props.onQuotaUpdated(opening.quota);
+      triggerHaptic('success');
+      void fetchChatThreads(token, 'live_coach').then(setThreads, () => undefined);
+      setPhase('playing_en');
+      await playSpeech({ token, text: opening.text, targetAccent, speaker: partner?.speaker });
+    } catch (err) {
+      if (mountedRef.current) setErrorMsg(errorText(err, t));
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setPhase('idle');
     }
   };
 
@@ -531,7 +607,7 @@ export function TalkView(props: TalkViewProps) {
     playing_en: { icon: 'skip', label: t.micSkip, onPress: stopActiveAudioPlayback },
   }[phase] as { icon: 'mic' | 'stop' | 'wait' | 'skip'; label: string; onPress: () => void };
   const status = {
-    idle: t.dockIdle,
+    idle: isNew && !drillText ? t.partnerOrSelf : t.dockIdle,
     listening: t.dockListening,
     speaking: t.dockHearing,
     thinking: t.dockThinking,
@@ -595,8 +671,9 @@ export function TalkView(props: TalkViewProps) {
           token={props.token}
           t={t}
           targetAccent={props.targetAccent}
-          who={ownTopic.trim() || `Tilora · ${topicLabels[topic]}`}
-          context={ownTopic.trim() ? `${topic}: ${ownTopic.trim()}` : topic}
+          who={[partner?.name ?? 'Tilora', ownTopic.trim() || topicLabels[topic]].join(' · ')}
+          context={context}
+          partner={partnerId}
           onQuotaUpdated={props.onQuotaUpdated}
           onLeave={(end) => {
             setCalling(false);
@@ -617,7 +694,15 @@ export function TalkView(props: TalkViewProps) {
       <section className="talk" aria-label={t.navTalk}>
         <header className="talk-head">
           <button type="button" className="talk-topic" onClick={() => setOpenSheet('settings')}>
-            <span>{ownTopic.trim() || topicLabels[topic]}</span>
+            {!isNew && partner && (
+              <span className="talk-who">
+                <Model subject={{ solid: partner.thing }} />
+              </span>
+            )}
+            <span className="talk-name">
+              {!isNew && partner && <strong>{partner.name}</strong>}
+              <span>{ownTopic.trim() || topicLabels[topic]}</span>
+            </span>
             <Icon name="down" size={18} />
           </button>
           <button
@@ -630,7 +715,7 @@ export function TalkView(props: TalkViewProps) {
           >
             <Icon name="phone" />
           </button>
-          {turns.length > 1 && activeThreadId && (
+          {answers.length > 1 && activeThreadId && (
             <button
               type="button"
               className="btn plain small"
@@ -664,39 +749,32 @@ export function TalkView(props: TalkViewProps) {
         </header>
 
         <div className="feed" ref={feedRef}>
-          {turns.length === 0 && !pendingText ? (
+          {isNew ? (
             !loadingThread && (
-              <div className="feed-inner">
-                <div>
-                  <h1>{t.talkPickTitle}</h1>
-                  <p className="muted">{t.talkPickSub}</p>
-                  <LiveInvite
-                    t={t}
-                    isPro={canCall}
-                    secondsLeft={props.quota?.liveSecRemaining ?? null}
-                    onCall={() => void call()}
-                  />
-                  <div className="topics">
-                    {TOPICS.map((item) => (
-                      <button
-                        key={item}
-                        type="button"
-                        aria-pressed={topic === item && !ownTopic.trim()}
-                        onClick={() => {
-                          setTopic(item);
-                          setOwnTopic('');
-                        }}
-                      >
-                        <span className="topic-thing">
-                          <Model subject={{ solid: THINGS[item] }} />
-                        </span>
-                        {topicLabels[item]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              <TalkStart
+                t={t}
+                uiLang={props.uiLang}
+                partners={partners}
+                partnerId={partnerId}
+                onPartner={choosePartner}
+                topics={TOPICS.map((id) => ({ id, label: topicLabels[id] }))}
+                topic={ownTopic.trim() ? null : topic}
+                ownTopic={ownTopic.trim()}
+                onTopic={(item) => {
+                  setTopic(item);
+                  setOwnTopic('');
+                }}
+                last={threads.find((thread) => thread.turnsCount > 1)}
+                onGoOn={(threadId) => void handleSelectThread(threadId)}
+              >
+                <LiveInvite
+                  t={t}
+                  isPro={canCall}
+                  secondsLeft={props.quota?.liveSecRemaining ?? null}
+                  onCall={() => void call()}
+                />
                 {useWords}
-              </div>
+              </TalkStart>
             )
           ) : (
             <div className="feed-inner has-turns">
@@ -707,7 +785,7 @@ export function TalkView(props: TalkViewProps) {
                   isLast={idx === turns.length - 1}
                   isShown={selectedTurnId === turn.id}
                   t={t}
-                  say={say}
+                  say={partnerSay}
                   onOpen={() => {
                     setSelectedTurnId(turn.id);
                     // On wide screens the panel beside the conversation already shows it
@@ -802,6 +880,18 @@ export function TalkView(props: TalkViewProps) {
                 <Icon name="close" />
               </button>
             </div>
+          ) : isNew ? (
+            !loadingThread && (
+              <button
+                type="button"
+                className="btn primary dock-begin"
+                disabled={phase !== 'idle'}
+                onClick={() => void beginTalk()}
+              >
+                {phase === 'thinking' ? <span className="spinner" /> : <Icon name="talk" />}
+                {t.partnerBegin(partner?.name ?? 'Emma')}
+              </button>
+            )
           ) : (
             !busy &&
             lastTurn &&
@@ -859,7 +949,7 @@ export function TalkView(props: TalkViewProps) {
           t={t}
           say={say}
           threadId={activeThreadId}
-          turnsCount={turns.filter((turn) => turn.heardText).length}
+          turnsCount={answers.length}
           clarity={averageClarity(turns)}
           againLabel={t.talkNew}
           onKept={props.onVocabUsedInChat}

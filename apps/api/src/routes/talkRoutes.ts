@@ -1,6 +1,7 @@
 import { PassThrough } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { PARTNER_IDS, PARTNERS } from '../domain/partners.js';
 import type { LiveCoachTurnMessage } from '../domain/uzbekAccentCalibration.js';
 import type { DualVoiceTurnResult } from '../integrations/liveVoiceCoach.js';
 import { describeContext, explainCorrection, summarizeTalk } from '../integrations/talkPartner.js';
@@ -8,6 +9,7 @@ import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import { appendLiveCoachTurnToThread } from '../services/accountService.js';
 import { noteMistakes } from '../services/mistakeNotebook.js';
 import { describeScene, findScene } from '../services/sceneBook.js';
+import { openTalk } from '../services/talkOpening.js';
 import { createTalk, threadInfo, type TurnRequest } from '../services/talkTurn.js';
 import type { UserRecord } from '../store/tiloraStore.js';
 import {
@@ -27,6 +29,7 @@ const JsonTurn = z.object({
   textInput: z.string().max(1000).optional().default(''),
   mimeType: z.string().default('audio/wav'),
   threadId: z.string().max(80).optional().default(''),
+  partner: z.string().max(20).optional().default(''),
   expectedText: z.string().optional().default(''),
   conversationContext: z.string().max(500).optional().default(''),
   repairTarget: z.string().max(300).optional().default(''),
@@ -65,6 +68,7 @@ async function readTurnRequest(
       textInput: (fields.textInput ?? '').slice(0, 1000).trim(),
       expectedText: fields.expectedText ?? '',
       threadId: (fields.threadId ?? '').slice(0, 80),
+      partner: fields.partner ?? '',
       context: (fields.conversationContext ?? '').slice(0, 500),
       repairTarget: (fields.repairTarget ?? '').slice(0, 300),
       history: fields.historyJson ? parseHistoryField(fields.historyJson) : [],
@@ -82,6 +86,7 @@ async function readTurnRequest(
       textInput: body.textInput.trim(),
       expectedText: body.expectedText,
       threadId: body.threadId,
+      partner: body.partner,
       context: body.conversationContext,
       repairTarget: body.repairTarget,
       history: body.history,
@@ -105,6 +110,39 @@ export function registerTalkRoutes(app: FastifyInstance, kit: RouteKit): void {
     const user = await kit.requireUser(req);
     return talk.prepare(user, await readTurnRequest(kit, req, user));
   };
+
+  app.get('/api/v1/partners', async (req) => {
+    await kit.requireAuth(req);
+    return {
+      partners: PARTNERS.map(({ id, name, speaker, thing, about }) => ({
+        id,
+        name,
+        speaker,
+        thing,
+        about,
+      })),
+    };
+  });
+
+  /** Begins a new talk: the partner says the first line. */
+  app.post('/api/v1/coach/open', async (req) => {
+    const user = await kit.requireUser(req);
+    const body = z
+      .object({
+        partner: z.enum(PARTNER_IDS).optional(),
+        conversationContext: z.string().max(500).default(''),
+        targetAccent: z.enum(ACCENTS).optional(),
+        uiLang: z.enum(LANGS).optional(),
+      })
+      .parse(req.body ?? {});
+    const { thread, ...opening } = await openTalk(kit, user, {
+      partner: body.partner ?? '',
+      context: body.conversationContext,
+      targetAccent: body.targetAccent ?? user.targetAccent,
+      uiLang: body.uiLang ?? user.uiLang,
+    });
+    return { ...opening, thread: threadInfo(thread) };
+  });
 
   // The whole turn in one answer: partner, corrections and both voices (mobile app)
   app.post('/api/v1/coach/live-voice-turn', async (req) => {

@@ -1,3 +1,4 @@
+import { mergeEvents, weekdayOf, type FoundEvent } from '../domain/learnerEvents.js';
 import { withoutForgotten } from '../domain/learnerFacts.js';
 import { UZBEK_L1_RULES, type UiLang } from '../domain/phonetics.js';
 import {
@@ -13,6 +14,7 @@ import type {
   UserMemoryProfileRecord,
 } from '../store/tiloraStore.js';
 import { parseJsonClean } from './jsonExtractor.js';
+import { getTashkentDateKey } from '../services/quotaGuard.js';
 import { generateWithFallback } from './zeroBudgetRouter.js';
 
 const UI_LANG_LABELS: Record<UiLang, string> = {
@@ -57,15 +59,26 @@ function withoutPii<T>(value: T): T {
 const MAX_LINES_PER_THREAD = 8;
 const MAX_LINES_TOTAL = 18;
 
+const withWeekday = (date: string) => `${date} (${weekdayOf(date)})`;
+
+/** Events as the AI wrote them; anything of another shape is left out. */
+const toFoundEvents = (raw: unknown): FoundEvent[] =>
+  (Array.isArray(raw) ? raw : []).flatMap((item: Record<string, unknown> | null) =>
+    typeof item?.what === 'string' && typeof item.date === 'string'
+      ? [{ what: item.what, date: item.date.slice(0, 10), told: item.already_told === true }]
+      : [],
+  );
+
 /** What the learner said in a thread, oldest first. Roleplay turns also store the partner's lines. */
 function learnerLines(thread: ChatThreadRecord) {
   if (thread.kind === 'roleplay') {
     return thread.historyJson
       .filter((item) => item.role === 'user')
-      .map((item) => ({ text: item.text }));
+      .map((item) => ({ text: item.text, inRolePlay: true }));
   }
   return thread.turnsJson.map((turn) => ({
     text: turn.intendedEnglish || turn.heardText,
+    saidOn: withWeekday(getTashkentDateKey(new Date(turn.createdAt))),
     cefr: turn.cefr,
     score: turn.intelligibilityPct,
     fixes: (turn.pinpointFixes ?? []).map((f) => `${f.word} (${f.wrong_part})`).slice(0, 2),
@@ -170,11 +183,13 @@ async function runMemoryAnalysis(
   );
 
   const forgotten = existing?.forgotten ?? [];
+  const today = getTashkentDateKey();
   const genFn = options.generateFn ?? generateWithFallback;
   const prompt = `You are Tilora's dedicated Long-Term Learner Profiler AI (NO PII allowed).
 Analyze this anonymous English learner profile across all chats, phonemes, and vocabulary to help future AI partners remember who they are, their interests, strengths, and focus areas.
 Learner stats: CEFR ${user.cefrLevel} (${user.cefrScore}/100), Goal: ${user.learningGoal}, Accent: ${user.targetAccent}, Sessions: ${user.sessionsCount}, Avg Clarity: ${Math.round(user.avgIntelligibility)}%.
 Previous memory facts: ${JSON.stringify(existing?.knownFacts ?? [])}
+Today: ${withWeekday(today)}. Known events: ${JSON.stringify((existing?.events ?? []).map(({ what, date }) => ({ what, date })))}
 Previous summary: ${existing?.personaSummary || 'none'}${
     forgotten.length > 0
       ? `\nThe learner said these are wrong or private. Never write or hint at them again: ${JSON.stringify(forgotten.map((fact) => sanitizeTextForFreeAi(fact, sessionUuid).sanitizedText))}`
@@ -185,10 +200,13 @@ Strong phonemes: ${strongPhonemes.join(', ') || 'none yet'}
 Active vocabulary: ${recentVocab.join(', ') || 'none yet'}
 Recent anonymized spoken turns: ${JSON.stringify(sanitizedUtterances)}
 
+EVENTS: up to 5 things with a day in the learner's own life that a friend would ask about (exam, interview, trip, wedding, match, first day at work). Work the date out from saidOn: "tomorrow" is the day after it. Leave out anything without a clear day and everything from lines marked inRolePlay. "already_told" is true when the learner has said how it went. Repeat a known event only if its date or already_told has changed.
+
 Output ONLY valid JSON:
 {
   "persona_summary": "1-2 concise sentences describing learner background, work/study/interests mentioned in chats (NO names/emails/phones)",
-  "known_facts": ["up to 8 durable facts remembered from past chats (work, tools, goals, habits)"],
+  "known_facts": ["up to 8 durable facts remembered from past chats (work, tools, goals, habits); what has a date belongs to events"],
+  "events": [{"what": "2-6 English words as they follow 'your', e.g. job interview at a bank", "date": "YYYY-MM-DD", "already_told": false}],
   "strengths": ["up to 4 English speaking strengths"],
   "weaknesses": ["up to 4 exact pronunciation/grammar/vocabulary focus points"],
   "recurring_interests": ["up to 5 conversation topics or domains"],
@@ -200,6 +218,7 @@ Output ONLY valid JSON:
   let aiData: Partial<{
     persona_summary: string;
     known_facts: string[];
+    events: unknown;
     strengths: string[];
     weaknesses: string[];
     recurring_interests: string[];
@@ -274,9 +293,20 @@ Output ONLY valid JSON:
     summaryLocalized: aiData.summary_localized?.trim() || fallbackSummaryUz[user.uiLang],
   });
 
+  // The learner may have deleted something, or talked about an event, while the AI was thinking
+  const latest = await store.getLearnerMemoryProfile(userId);
+  const nowForgotten = latest?.forgotten ?? forgotten;
   return store.upsertLearnerMemoryProfile({
     userId,
     ...profile,
+    knownFacts: withoutForgotten(profile.knownFacts, nowForgotten),
+    events: mergeEvents({
+      known: latest?.events ?? [],
+      found: withoutPii(toFoundEvents(aiData.events)),
+      lines: sanitizedUtterances.filter((it) => !('inRolePlay' in it)).map((it) => it.userSaid),
+      forgotten: nowForgotten,
+      today,
+    }),
     analyzedTurnsCount: totalTurns,
     lastAnalyzedAt: new Date().toISOString(),
   });
@@ -302,11 +332,14 @@ const VOCAB_ADVICE: Record<UiLang, { general: string; word: (word: string) => st
 };
 
 const BACKGROUND_ANALYSIS_INTERVAL_MS = 5 * 60_000;
+/** Learners who said something since their last analysis, which was too recent to repeat it. */
+const waiting = new Map<string, ReturnType<typeof setTimeout>>();
 
 /**
  * Triggers non-blocking background memory synthesis with per-user deduplication
  * so voice/chat latency stays zero-overhead. Runs at most once per interval for each learner:
- * every turn and vocabulary click asks for a refresh, and each run costs one AI call.
+ * every turn and vocabulary click asks for a refresh, and each run costs one AI call. What is said
+ * within the interval is looked at when it is over, or the end of a talk would never be remembered.
  */
 export function triggerBackgroundMemoryAnalysis(
   store: TiloraStore,
@@ -318,7 +351,18 @@ export function triggerBackgroundMemoryAnalysis(
     .getLearnerMemoryProfile(userId)
     .then((existing) => {
       const lastRunMs = existing?.lastAnalyzedAt ? Date.parse(existing.lastAnalyzedAt) : 0;
-      if (Date.now() - lastRunMs < BACKGROUND_ANALYSIS_INTERVAL_MS) return existing;
+      const tooSoonMs = lastRunMs + BACKGROUND_ANALYSIS_INTERVAL_MS - Date.now();
+      if (tooSoonMs > 0) {
+        if (!waiting.has(userId)) {
+          const timer = setTimeout(() => {
+            waiting.delete(userId);
+            triggerBackgroundMemoryAnalysis(store, userId, options);
+          }, tooSoonMs);
+          timer.unref();
+          waiting.set(userId, timer);
+        }
+        return existing;
+      }
       return analyzeAndUpdateLearnerMemory(store, userId, options);
     })
     .catch(() => null)

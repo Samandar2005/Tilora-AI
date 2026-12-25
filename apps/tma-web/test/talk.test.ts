@@ -3,10 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KeepPhrase, MistakeCard, Why } from '../src/components/Correction.tsx';
 import { Feedback } from '../src/components/Feedback.tsx';
+import { TalkStart } from '../src/components/TalkStart.tsx';
 import { loadLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
 import { ApiError, readLines, sendTalkTurn } from '../src/lib/apiClient.ts';
+import { isRunning } from '../src/lib/talkAge.ts';
 import type { Say } from '../src/lib/useSay.ts';
-import type { ChatTurnItem, TalkEvent, UiLang } from '../src/types.ts';
+import type { ChatThreadSummary, ChatTurnItem, Partner, TalkEvent, UiLang } from '../src/types.ts';
 
 await Promise.all((['uz_cyrl', 'ru', 'en'] as const).map(loadLanguage));
 afterEach(() => vi.unstubAllGlobals());
@@ -157,5 +159,79 @@ describe('Feedback on a turn', () => {
       const text = (content ?? '').replace(/<[^>]+>/g, '').trim();
       expect(text !== '' || button.includes('aria-label='), button).toBe(true);
     }
+  });
+});
+
+describe('Before a talk', () => {
+  const partners: Partner[] = [
+    {
+      id: 'emma',
+      name: 'Emma',
+      speaker: 'woman',
+      thing: 'piyola',
+      about: { uz_latn: 'Samimiy.', uz_cyrl: 'Самимий.', ru: 'Добрая.', en: 'Warm.' },
+    },
+    {
+      id: 'leo',
+      name: 'Leo',
+      speaker: 'man2',
+      thing: 'truck',
+      about: { uz_latn: 'Quvnoq.', uz_cyrl: 'Қувноқ.', ru: 'Весёлый.', en: 'Cheerful.' },
+    },
+  ];
+  const last = {
+    id: 'thr_1',
+    partner: 'leo',
+    lastMessagePreview: 'Do you like football?',
+  } as ChatThreadSummary;
+  const show = (over: object = {}, uiLang: UiLang = 'uz_latn') =>
+    renderToStaticMarkup(
+      createElement(TalkStart, {
+        t: TRANSLATIONS[uiLang],
+        uiLang,
+        partners,
+        partnerId: 'leo',
+        onPartner: () => undefined,
+        topics: [
+          { id: 'daily_life', label: 'Kundalik' },
+          { id: 'work_it', label: 'Ish' },
+        ],
+        topic: 'daily_life',
+        ownTopic: '',
+        onTopic: () => undefined,
+        last,
+        onGoOn: () => undefined,
+        ...over,
+      }),
+    );
+  const pressed = (html: string) =>
+    [...html.matchAll(/<button[^>]*aria-pressed="true"[^>]*>(.*?)<\/button>/gs)].map((found) =>
+      (found[1] ?? '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    );
+
+  it('offers somebody to talk to, a topic, and the last talk', () => {
+    for (const uiLang of LANGS) {
+      const html = show({}, uiLang);
+      expect(html).toContain(partners[0]!.about[uiLang]);
+      expect(pressed(html)).toEqual([`Leo ${partners[1]!.about[uiLang]}`, 'Kundalik']);
+      expect(html).toContain('Do you like football?');
+      expect(TRANSLATIONS[uiLang].partnerBegin('Leo')).toContain('Leo');
+    }
+  });
+
+  it('works without a list of partners, and shows the learner’s own topic as chosen', () => {
+    const html = show({ partners: [], topic: null, ownTopic: 'my new flat', last: undefined });
+    expect(pressed(html)).toEqual(['my new flat']);
+    expect(html).not.toContain(TRANSLATIONS.uz_latn.partnerPickTitle);
+    expect(html).not.toContain(TRANSLATIONS.uz_latn.talkGoOn);
+  });
+
+  it('goes on with a talk of this morning, but not with one of yesterday', () => {
+    const now = Date.parse('2026-12-25T18:00:00Z');
+    expect(isRunning({ updatedAt: '2026-12-25T13:00:00Z' }, now)).toBe(true);
+    expect(isRunning({ updatedAt: '2026-12-25T11:59:00Z' }, now)).toBe(false);
   });
 });

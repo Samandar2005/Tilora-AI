@@ -82,6 +82,7 @@ export async function saveExchanges(
     exchanges: ReadonlyArray<{ heard: string; said: string }>;
     /** A free talk has a topic, a role-play a scene. */
     context?: string;
+    partner?: string;
     scene?: { slug: string; mode: string; title: string };
     goalsDone?: string[];
   },
@@ -114,11 +115,49 @@ export async function saveExchanges(
     title: titleOf(params.context ?? '', first),
     contextPreset: preset,
     customContext: own,
+    partner: params.partner,
     turnsJson: exchanges
       .map(({ heard, said }) => newTurn(heard, said, { live: true }))
       .slice(-MAX_TURNS),
     historyJson: linesOf(exchanges).slice(-MAX_LINES),
   });
+}
+
+/** Saves the first line of a new talk, before the learner has said anything. */
+export async function saveOpening(
+  store: TiloraStore,
+  params: {
+    userId: string;
+    partner: string;
+    context: string;
+    targetAccent: AccentTarget;
+    answer: PartnerReply;
+    /** Earlier openings nobody answered; the new one takes their place. */
+    unanswered: readonly string[];
+  },
+): Promise<{ thread: ChatThreadRecord; turnId: string }> {
+  const { userId, answer } = params;
+  const { preset, own } = splitContext(params.context);
+  const turn = newTurn('', answer.reply, { nextReplyIdeas: answer.ideas });
+  const thread = await store.upsertChatThread({
+    userId,
+    kind: 'live_coach',
+    title: titleOf(params.context, ''),
+    contextPreset: preset,
+    customContext: own,
+    partner: params.partner,
+    targetAccent: params.targetAccent,
+    turnsJson: [turn],
+    historyJson: [{ role: 'ai', text: answer.reply }],
+  });
+  for (const id of params.unanswered) {
+    await inThreadOrder(id, async () => {
+      const old = await store.getChatThread(userId, id);
+      // It may have been answered on another device meanwhile
+      if (old?.turnsJson.every((it) => !it.heardText)) await store.deleteChatThread(userId, id);
+    });
+  }
+  return { thread, turnId: turn.id };
 }
 
 /** Saves what was said and what the partner answered; the analysis follows with `completeTurn`. */
@@ -128,6 +167,7 @@ export async function openTurn(
     userId: string;
     threadId?: string;
     context: string;
+    partner: string;
     targetAccent: AccentTarget;
     heard: string;
     answer: PartnerReply;
@@ -143,13 +183,16 @@ export async function openTurn(
       ? await store.getChatThread(params.userId, params.threadId)
       : null;
     const { preset, own } = splitContext(params.context);
+    // A talk the partner began gets its name from the learner's first words
+    const isNamed = existing?.title && existing.turnsJson.some((it) => it.heardText);
     return store.upsertChatThread({
       id: existing?.id,
       userId: params.userId,
       kind: 'live_coach',
-      title: existing?.title || titleOf(params.context, params.heard),
+      title: isNamed ? existing.title : titleOf(params.context, params.heard),
       contextPreset: existing?.contextPreset ?? preset,
       customContext: existing?.customContext ?? own,
+      partner: existing ? undefined : params.partner,
       targetAccent: params.targetAccent,
       turnsJson: [...(existing?.turnsJson ?? []), turn].slice(-MAX_TURNS),
       historyJson: [

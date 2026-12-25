@@ -12,6 +12,7 @@ import {
 import { cefrLevelToDefaultScore } from '../domain/cefrProgress.js';
 import type { PlanStep } from '../domain/dailyPlan.js';
 import type { ExamKind, ExamTask } from '../domain/exams.js';
+import type { LearnerEvent } from '../domain/learnerEvents.js';
 import { mistakeKey, type MistakeSource, type SpottedMistake } from '../domain/mistakes.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { SCENARIO_SEEDS } from '../domain/scenarios.js';
@@ -63,6 +64,8 @@ export interface UserRecord {
   levelTestedAt: string | null;
   /** Tashkent hour of the daily Telegram reminder; `null` unless the learner asked for one. */
   reminderHour: number | null;
+  /** The partner they talked to last, or empty. */
+  partner: string;
 }
 
 /** What deciding on a session or a password needs to know about an account. */
@@ -113,6 +116,8 @@ export interface ChatThreadRecord {
   title: string;
   contextPreset: string;
   customContext: string;
+  /** Who the talk is with, see `partners.ts`. Empty in role-plays and in older talks. */
+  partner: string;
   targetAccent: AccentTarget;
   pendingRepair: string;
   upgradesCount: number;
@@ -133,6 +138,7 @@ export interface UpsertChatThreadInput {
   title?: string;
   contextPreset?: string;
   customContext?: string;
+  partner?: string;
   targetAccent?: AccentTarget;
   pendingRepair?: string;
   upgradesCount?: number;
@@ -182,6 +188,7 @@ export interface UserProfilePatch {
   examDate?: string | null;
   levelTestedAt?: string;
   reminderHour?: number | null;
+  partner?: string;
 }
 
 export interface PhonemeStatRecord {
@@ -255,6 +262,8 @@ export interface UserMemoryProfileRecord {
   summaryLocalized: string;
   /** What the learner deleted or corrected; the AI must not write it again. */
   forgotten: string[];
+  /** What is coming up in the learner's life, and what has just been. */
+  events: LearnerEvent[];
   analyzedTurnsCount: number;
   lastAnalyzedAt: string | null;
   updatedAt: string;
@@ -272,6 +281,7 @@ export interface UpsertMemoryProfileInput {
   summaryLocalized: string;
   /** Kept as it is when left out. */
   forgotten?: string[];
+  events?: LearnerEvent[];
   analyzedTurnsCount: number;
   lastAnalyzedAt?: string | null;
 }
@@ -556,6 +566,7 @@ export class PrismaTiloraStore implements TiloraStore {
       examDate: string | null;
       levelTestedAt: Date | null;
       reminderHour: number | null;
+      partner: string;
     },
     isPro: boolean,
   ): UserRecord {
@@ -583,6 +594,7 @@ export class PrismaTiloraStore implements TiloraStore {
       examDate: user.examDate,
       levelTestedAt: user.levelTestedAt?.toISOString() ?? null,
       reminderHour: user.reminderHour,
+      partner: user.partner,
     };
   }
 
@@ -645,6 +657,7 @@ export class PrismaTiloraStore implements TiloraStore {
     recurringInterestsJson: Prisma.JsonValue;
     recommendedFocusJson: Prisma.JsonValue;
     forgottenJson: Prisma.JsonValue;
+    eventsJson: Prisma.JsonValue;
     coachDirective: string;
     summaryLocalized: string;
     analyzedTurnsCount: number;
@@ -662,6 +675,7 @@ export class PrismaTiloraStore implements TiloraStore {
       recurringInterests: toList(row.recurringInterestsJson),
       recommendedFocus: toList(row.recommendedFocusJson),
       forgotten: toList(row.forgottenJson),
+      events: row.eventsJson as unknown as LearnerEvent[],
       coachDirective: row.coachDirective,
       summaryLocalized: row.summaryLocalized,
       analyzedTurnsCount: row.analyzedTurnsCount,
@@ -677,6 +691,7 @@ export class PrismaTiloraStore implements TiloraStore {
     title: string;
     contextPreset: string;
     customContext: string;
+    partner: string;
     targetAccent: AccentTarget;
     pendingRepair: string;
     upgradesCount: number;
@@ -696,6 +711,7 @@ export class PrismaTiloraStore implements TiloraStore {
       title: row.title,
       contextPreset: row.contextPreset,
       customContext: row.customContext,
+      partner: row.partner,
       targetAccent: row.targetAccent,
       pendingRepair: row.pendingRepair,
       upgradesCount: row.upgradesCount,
@@ -855,6 +871,7 @@ export class PrismaTiloraStore implements TiloraStore {
         examDate: patch.examDate,
         levelTestedAt: patch.levelTestedAt,
         reminderHour: patch.reminderHour,
+        partner: patch.partner,
       },
     });
     const isPro = await this.hasActiveSubscription(userId);
@@ -1046,6 +1063,7 @@ export class PrismaTiloraStore implements TiloraStore {
             title: input.title ?? existing.title,
             contextPreset: input.contextPreset ?? existing.contextPreset,
             customContext: input.customContext ?? existing.customContext,
+            partner: input.partner ?? existing.partner,
             targetAccent: input.targetAccent ?? existing.targetAccent,
             pendingRepair: input.pendingRepair ?? existing.pendingRepair,
             upgradesCount: input.upgradesCount ?? existing.upgradesCount,
@@ -1069,6 +1087,7 @@ export class PrismaTiloraStore implements TiloraStore {
         title: input.title?.trim() || 'English Voice Session',
         contextPreset: input.contextPreset ?? 'daily_life',
         customContext: input.customContext ?? '',
+        partner: input.partner ?? '',
         targetAccent: input.targetAccent ?? 'US',
         pendingRepair: input.pendingRepair ?? '',
         upgradesCount: input.upgradesCount ?? 0,
@@ -1675,6 +1694,7 @@ export class PrismaTiloraStore implements TiloraStore {
         coachDirective: input.coachDirective,
         summaryLocalized: input.summaryLocalized,
         forgottenJson: input.forgotten,
+        eventsJson: input.events as unknown as Prisma.InputJsonValue | undefined,
         analyzedTurnsCount: input.analyzedTurnsCount,
         lastAnalyzedAt: now,
       },
@@ -1688,6 +1708,7 @@ export class PrismaTiloraStore implements TiloraStore {
         coachDirective: input.coachDirective,
         summaryLocalized: input.summaryLocalized,
         forgottenJson: input.forgotten,
+        eventsJson: input.events as unknown as Prisma.InputJsonValue | undefined,
         analyzedTurnsCount: input.analyzedTurnsCount,
         lastAnalyzedAt: now,
       },
@@ -1767,6 +1788,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       examDate: null,
       levelTestedAt: null,
       reminderHour: null,
+      partner: '',
     };
     this.users.set(user.id, user);
     this.usersByTg.set(params.telegramId, user.id);
@@ -1810,6 +1832,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       examDate: null,
       levelTestedAt: null,
       reminderHour: null,
+      partner: '',
     };
 
     this.users.set(user.id, user);
@@ -1883,6 +1906,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       examDate: null,
       levelTestedAt: null,
       reminderHour: null,
+      partner: '',
     };
 
     this.users.set(user.id, user);
@@ -1917,6 +1941,7 @@ export class InMemoryTiloraStore implements TiloraStore {
     if (patch.examDate !== undefined) u.examDate = patch.examDate;
     if (patch.levelTestedAt !== undefined) u.levelTestedAt = patch.levelTestedAt;
     if (patch.reminderHour !== undefined) u.reminderHour = patch.reminderHour;
+    if (patch.partner !== undefined) u.partner = patch.partner;
 
     this.onMutated();
     return { ...u };
@@ -2102,6 +2127,7 @@ export class InMemoryTiloraStore implements TiloraStore {
         title: input.title ?? existing.title,
         contextPreset: input.contextPreset ?? existing.contextPreset,
         customContext: input.customContext ?? existing.customContext,
+        partner: input.partner ?? existing.partner,
         targetAccent: input.targetAccent ?? existing.targetAccent,
         pendingRepair: input.pendingRepair ?? existing.pendingRepair,
         upgradesCount: input.upgradesCount ?? existing.upgradesCount,
@@ -2125,6 +2151,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       title: input.title?.trim() || 'English Voice Session',
       contextPreset: input.contextPreset ?? 'daily_life',
       customContext: input.customContext ?? '',
+      partner: input.partner ?? '',
       targetAccent: input.targetAccent ?? 'US',
       pendingRepair: input.pendingRepair ?? '',
       upgradesCount: input.upgradesCount ?? 0,
@@ -2316,6 +2343,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       coachDirective: input.coachDirective,
       summaryLocalized: input.summaryLocalized,
       forgotten: input.forgotten ?? this.memoryProfiles.get(input.userId)?.forgotten ?? [],
+      events: input.events ?? this.memoryProfiles.get(input.userId)?.events ?? [],
       analyzedTurnsCount: input.analyzedTurnsCount,
       lastAnalyzedAt: input.lastAnalyzedAt ?? now,
       updatedAt: now,
@@ -2754,6 +2782,7 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
           examDate: u.examDate ?? null,
           levelTestedAt: u.levelTestedAt ?? null,
           reminderHour: u.reminderHour ?? null,
+          partner: u.partner ?? '',
         };
         this.users.set(user.id, user);
         if (user.telegramId !== null) this.usersByTg.set(user.telegramId, user.id);
@@ -2770,13 +2799,17 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
         this.phonemeStats.set(uid, stats);
       }
       for (const thread of data.chatThreads ?? []) {
-        this.chatThreads.set(thread.id, thread);
+        this.chatThreads.set(thread.id, { ...thread, partner: thread.partner ?? '' });
       }
       for (const w of data.vocabWords ?? []) {
         this.vocabWords.set(w.id, { ...w, ownSentence: w.ownSentence ?? null });
       }
       for (const m of data.memoryProfiles ?? []) {
-        this.memoryProfiles.set(m.userId, { ...m, forgotten: m.forgotten ?? [] });
+        this.memoryProfiles.set(m.userId, {
+          ...m,
+          forgotten: m.forgotten ?? [],
+          events: m.events ?? [],
+        });
       }
       for (const exam of data.exams ?? []) {
         this.exams.set(exam.id, exam);

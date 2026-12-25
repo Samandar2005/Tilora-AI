@@ -26,6 +26,7 @@ import type {
   LearnerMemoryProfile,
   LearningGroup,
   MistakeNotebook,
+  Partner,
   PhonemeStat,
   PhoneticRule,
   ScenarioItem,
@@ -33,6 +34,7 @@ import type {
   SoundCourseContent,
   Speaker,
   TalkEvent,
+  TalkOpening,
   TalkSummary,
   TeachingGroup,
   UiLang,
@@ -629,6 +631,8 @@ export async function sendTalkTurn(
     clip?: SpokenClip;
     textInput?: string;
     threadId?: string;
+    /** Who a new talk is with. */
+    partner?: string;
     expectedText?: string;
     conversationContext?: string;
     repairTarget?: string;
@@ -642,6 +646,7 @@ export async function sendTalkTurn(
 ): Promise<void> {
   const fields = {
     threadId: params.threadId,
+    partner: params.partner,
     expectedText: params.expectedText,
     conversationContext: params.conversationContext,
     repairTarget: params.repairTarget,
@@ -665,6 +670,30 @@ export async function sendTalkTurn(
     if (event.type === 'error') throw new ApiError(event.status, event.error, event.message);
     onEvent(event);
   });
+}
+
+let partners: Promise<Partner[]> | null = null;
+/** The people to talk to. They are the same for everybody, so they are asked for once. */
+export function fetchPartners(token: string): Promise<Partner[]> {
+  partners ??= apiRequest<{ partners: Partner[] }>('/api/v1/partners', { method: 'GET' }, token)
+    .then((data) => data.partners)
+    .catch((err: unknown) => {
+      partners = null;
+      throw err;
+    });
+  return partners;
+}
+
+/** Lets the partner begin a new talk. */
+export async function openTalk(params: {
+  token: string;
+  partner?: string;
+  conversationContext: string;
+  targetAccent: AccentTarget;
+  uiLang: UiLang;
+}): Promise<TalkOpening> {
+  const { token, ...body } = params;
+  return apiRequest('/api/v1/coach/open', { method: 'POST', body: JSON.stringify(body) }, token);
 }
 
 export async function explainCorrection(
@@ -962,7 +991,10 @@ export async function deleteMistake(token: string, id: string): Promise<void> {
 }
 
 export type MemoryCorrection =
-  { forget: string } | { replace: string; by: string } | { clear: true };
+  | { forget: string }
+  | { replace: string; by: string }
+  | { forgetEvent: { what: string; date: string } }
+  | { clear: true };
 
 /** Tells the AI what it got wrong about the learner. It does not write that again. */
 export async function correctMemory(

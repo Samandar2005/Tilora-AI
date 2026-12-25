@@ -261,18 +261,36 @@ abstract class SpeakingViewModel extends ChangeNotifier {
   }
 
   Future<bool> _exchange({VoiceRecording? recording, String text = ''}) async {
+    try {
+      return await _waitFor(
+        (isCurrent) => deliver(recording: recording, text: text, isCurrent: isCurrent),
+      );
+    } finally {
+      if (recording != null) wipeAudio(recording.wav);
+    }
+  }
+
+  /// Lets the other person speak first: [begin] gets their line and shows it.
+  @protected
+  Future<bool> letThemBegin(Future<void> Function(bool Function() isCurrent) begin) async {
+    if (!isReady) return false;
+    _run += 1;
+    unawaited(speaker.stop());
+    return _waitFor(begin);
+  }
+
+  /// Waits for the other person's line. `false` means that it did not come.
+  Future<bool> _waitFor(Future<void> Function(bool Function() isCurrent) work) async {
     final conversation = _conversation;
     bool isCurrent() => !_disposed && conversation == _conversation;
     _deliveringRun = _run;
     _problem = null;
     _show(SpeakingPhase.thinking);
     try {
-      await deliver(recording: recording, text: text, isCurrent: isCurrent);
+      await work(isCurrent);
     } on ApiException catch (e) {
       if (isCurrent()) _fail(e.error.text);
       return false;
-    } finally {
-      if (recording != null) wipeAudio(recording.wav);
     }
     if (!isCurrent()) return false;
     if (_phase == SpeakingPhase.thinking) _show(SpeakingPhase.idle);

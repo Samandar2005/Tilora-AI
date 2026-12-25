@@ -2,6 +2,7 @@ import { env } from '../config/env.js';
 import type { UserProgressSnapshot } from '../domain/cefrProgress.js';
 import { isOwnLanguageSample } from '../domain/learnerText.js';
 import { realMistakes } from '../domain/mistakes.js';
+import { partnerOf, withoutIntroduction } from '../domain/partners.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { recallTalk, RECENT_TALK_LINES } from '../domain/talkMemory.js';
 import type { LiveCoachTurnMessage } from '../domain/uzbekAccentCalibration.js';
@@ -15,7 +16,8 @@ import { saveOptInTrainingSample } from '../training/datasetCollector.js';
 import { applyUserTurnProgression } from './accountService.js';
 import { noteMistakes } from './mistakeNotebook.js';
 import type { DailyQuotaState } from './quotaGuard.js';
-import { completeTurn, openTurn } from './talkThread.js';
+import { choosePartner, memoryForTalk } from './talkOpening.js';
+import { completeTurn, openTurn, splitContext } from './talkThread.js';
 
 /** One message of the learner, spoken or typed, as the clients send it. */
 export interface TurnRequest {
@@ -24,6 +26,8 @@ export interface TurnRequest {
   textInput: string;
   expectedText: string;
   threadId: string;
+  /** Who a new talk is with; empty for the one the learner had last. */
+  partner: string;
   context: string;
   repairTarget: string;
   history: LiveCoachTurnMessage[];
@@ -37,6 +41,7 @@ export interface TurnRequest {
 export interface ThreadInfo {
   id: string;
   title: string;
+  partner: string;
   turnsCount: number;
   updatedAt: string;
 }
@@ -65,6 +70,7 @@ export type TalkEvent =
 export const threadInfo = (thread: ChatThreadRecord): ThreadInfo => ({
   id: thread.id,
   title: thread.title,
+  partner: partnerOf(thread.partner).id,
   turnsCount: thread.turnsJson.length,
   updatedAt: thread.updatedAt,
 });
@@ -99,24 +105,26 @@ export function createTalk(kit: RouteKit) {
         amount: audio ? seconds : 1,
       };
       const personal = await kit.loadPersonalization(user.id);
-      const { memory } = personal;
+      // Whoever began a talk also goes on with it
+      const partner = thread
+        ? partnerOf(thread.partner)
+        : await choosePartner(store, user, turn.partner);
       return {
         user,
         turn,
         thread,
-        history,
+        partner,
+        // Both the partner and the analysis read it, and they share one list of hidden names
+        history: history.map((line) =>
+          line.role === 'ai' ? { ...line, text: withoutIntroduction(line.text, partner) } : line,
+        ),
         earlier,
         context,
         seconds,
         charge,
         personal,
         sessionUuid: createAnonymousSessionUuid(),
-        memoryForPrompt: memory && {
-          personaSummary: memory.personaSummary,
-          knownFacts: memory.knownFacts,
-          weaknesses: memory.weaknesses,
-          coachDirective: memory.coachDirective,
-        },
+        memoryForPrompt: memoryForTalk(personal.memory),
       };
     } catch (err) {
       audio?.fill(0);
@@ -283,6 +291,7 @@ export function createTalk(kit: RouteKit) {
         if (!words) throw new NoSpeechError();
         tell({ type: 'heard', text: words });
         const answered = await replyAsPartner({
+          partner: p.partner,
           heard: words,
           context: p.context || 'daily_life',
           history: p.history,
@@ -297,7 +306,12 @@ export function createTalk(kit: RouteKit) {
           generate: kit.generate,
         }).catch(async () => {
           // The slower way gives both at once
-          const { analysis: full, providers } = await analyse(p, { skipTts: true });
+          const { preset, own } = splitContext(p.context);
+          const { name, manner } = p.partner;
+          const { analysis: full, providers } = await analyse(p, {
+            skipTts: true,
+            conversationContext: `${preset}: ${own ? `${own}. ` : ''}In the talk you are ${name}, ${manner}`,
+          });
           if (!full.ai_partner_reply) throw httpError(503, 'Suhbatdosh hozir javob bera olmadi.');
           return {
             reply: full.ai_partner_reply,
@@ -312,6 +326,7 @@ export function createTalk(kit: RouteKit) {
         userId: p.user.id,
         threadId: p.thread?.id,
         context: p.context || 'daily_life',
+        partner: p.partner.id,
         targetAccent: p.turn.targetAccent,
         heard,
         answer,

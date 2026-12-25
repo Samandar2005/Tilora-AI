@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { shiftDateKeyDays } from '../domain/cefrProgress.js';
 import { buildDailyPlan, daysBetween, isStepDone, type PlanStep } from '../domain/dailyPlan.js';
-import { withoutForgotten } from '../domain/learnerFacts.js';
+import { forgottenEvent } from '../domain/learnerEvents.js';
+import { isSameFact, withoutForgotten } from '../domain/learnerFacts.js';
 import { mistakesToReview } from '../domain/mistakes.js';
 import { isVocabWordDueToday } from '../domain/vocabEngine.js';
 import { buildWeekReport } from '../domain/weekReport.js';
@@ -152,19 +153,39 @@ export function registerCoachRoutes(app: FastifyInstance, kit: RouteKit): void {
       .union([
         z.object({ forget: z.string().min(1).max(400) }),
         z.object({ replace: z.string().min(1).max(400), by: z.string().trim().min(2).max(200) }),
+        z.object({ forgetEvent: z.object({ what: z.string().max(200), date: z.string().max(10) }) }),
         z.object({ clear: z.literal(true) }),
       ])
       .parse(req.body ?? {});
     const memory = await store.getLearnerMemoryProfile(user.id);
     if (!memory) throw httpError(404, 'AI hali hech narsa eslab qolmagan.', 'MEMORY_EMPTY');
 
+    if ('forgetEvent' in body) {
+      const { what, date } = body.forgetEvent;
+      const isIt = (event: { what: string; date: string }) =>
+        event.what === what && event.date === date;
+      const gone = memory.events.filter(isIt).map(forgottenEvent);
+      return {
+        memory: await store.upsertLearnerMemoryProfile({
+          ...memory,
+          events: memory.events.filter((event) => !isIt(event)),
+          forgotten: [...new Set([...gone, ...memory.forgotten])].slice(0, MAX_FORGOTTEN),
+        }),
+      };
+    }
+
     const isWrong = 'forget' in body ? body.forget : 'replace' in body ? body.replace : null;
-    const gone = isWrong === null ? memory.knownFacts : [isWrong];
+    const gone =
+      isWrong === null ? [...memory.knownFacts, ...memory.events.map(forgottenEvent)] : [isWrong];
     const forgotten = [...new Set([...gone, ...memory.forgotten])].slice(0, MAX_FORGOTTEN);
     const kept: UserMemoryProfileRecord =
       'clear' in body
-        ? { ...memory, knownFacts: [], strengths: [], weaknesses: [], recurringInterests: [], recommendedFocus: [] }
-        : { ...memory, knownFacts: withoutForgotten(memory.knownFacts, gone) };
+        ? { ...memory, knownFacts: [], strengths: [], weaknesses: [], recurringInterests: [], recommendedFocus: [], events: [] }
+        : {
+            ...memory,
+            knownFacts: withoutForgotten(memory.knownFacts, gone),
+            events: memory.events.filter((event) => !gone.some((fact) => isSameFact(event.what, fact))),
+          };
     if ('by' in body) {
       // Typed by the learner, so names and contacts are taken out as everywhere else
       const fact = removePiiTokens(sanitizeTextForFreeAi(body.by).sanitizedText, 'learner');

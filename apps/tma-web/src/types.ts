@@ -1,3 +1,5 @@
+import type { SolidName } from './lib/solidNames.ts';
+
 export type UiLang = 'uz_latn' | 'uz_cyrl' | 'ru' | 'en';
 export type AccentTarget = 'US' | 'UK';
 export type SessionMode = 'FREE_TALK' | 'ROLEPLAY' | 'DTM_CEFR' | 'IELTS' | 'DISPATCH' | 'VISA';
@@ -49,6 +51,8 @@ export interface UserProfile {
   hasTelegram?: boolean;
   /** Hour of the daily reminder (Tashkent time). */
   reminderHour?: number | null;
+  /** Who they talked to last. */
+  partner?: string;
   progress: UserProgressSnapshot;
 }
 
@@ -198,12 +202,38 @@ export interface ChatTurnItem {
   userAudioUrl?: string;
 }
 
+/** Somebody to talk to. A thing stands for them; the app shows no faces. */
+export interface Partner {
+  id: string;
+  name: string;
+  speaker: Speaker;
+  thing: SolidName;
+  about: Record<UiLang, string>;
+}
+
+/** The first line of a new talk. */
+export interface TalkOpening {
+  turnId: string;
+  text: string;
+  ideas: NextReplyIdea[];
+  thread: { id: string; partner: string };
+  quota: DailyQuota;
+}
+
+/** Something with a day in the learner's life that the partners ask about. */
+export interface LearnerEvent {
+  what: string;
+  /** Tashkent day, YYYY-MM-DD. */
+  date: string;
+}
+
 export interface ChatThreadSummary {
   id: string;
   kind: 'live_coach' | 'roleplay';
   title: string;
   contextPreset: string;
   customContext: string;
+  partner?: string;
   targetAccent: AccentTarget;
   pendingRepair: string;
   upgradesCount: number;
@@ -373,6 +403,7 @@ export interface LearnerMemoryProfile {
   userId: string;
   personaSummary: string;
   knownFacts: string[];
+  events?: LearnerEvent[];
   strengths: string[];
   weaknesses: string[];
   recurringInterests: string[];
@@ -632,7 +663,13 @@ export type TalkEvent =
       turnId: string;
       text: string;
       ideas: NextReplyIdea[];
-      thread: { id: string; title: string; turnsCount: number; updatedAt: string };
+      thread: {
+        id: string;
+        title: string;
+        partner: string;
+        turnsCount: number;
+        updatedAt: string;
+      };
       quota: DailyQuota;
     }
   | {

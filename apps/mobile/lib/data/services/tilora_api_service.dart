@@ -8,6 +8,7 @@ import 'package:http_parser/http_parser.dart';
 import '../../domain/json_reader.dart';
 import '../../domain/models/account.dart';
 import '../../domain/models/coach_turn.dart';
+import '../../domain/models/partner.dart';
 import '../../domain/models/phonetic_rule.dart';
 import '../../domain/models/review_card.dart';
 import '../../domain/models/scene.dart';
@@ -248,6 +249,7 @@ class TiloraApiService {
     VoiceRecording? recording,
     String text = '',
     required String threadId,
+    String partnerId = '',
     required CoachTopic topic,
     required String repeatTarget,
     required UiLang uiLang,
@@ -260,6 +262,7 @@ class TiloraApiService {
         final request = http.MultipartRequest('POST', uri)
           ..fields.addAll({
             if (threadId.isNotEmpty) 'threadId': threadId,
+            if (threadId.isEmpty && partnerId.isNotEmpty) 'partner': partnerId,
             'conversationContext': topic.code,
             if (repeatTarget.isNotEmpty) 'repairTarget': repeatTarget,
             'targetAccent': accent.code,
@@ -278,12 +281,7 @@ class TiloraApiService {
         case 'heard':
           yield LearnerHeard(line.text('text'));
         case 'reply':
-          yield PartnerReplied(
-            turnId: line.text('turnId'),
-            text: line.text('text'),
-            ideas: [for (final idea in line.objects('ideas')) idea.text('english')],
-            threadId: line.object('thread').text('id'),
-          );
+          yield _partnerLine(line);
         case 'analysis':
           yield TurnReviewed(
             turnId: line.text('turnId'),
@@ -293,20 +291,47 @@ class TiloraApiService {
     }
   }
 
+  static PartnerReplied _partnerLine(Map<String, Object?> json) => PartnerReplied(
+    turnId: json.text('turnId'),
+    text: json.text('text'),
+    ideas: [for (final idea in json.objects('ideas')) idea.text('english')],
+    threadId: json.object('thread').text('id'),
+    partnerId: json.object('thread').text('partner'),
+  );
+
+  /// The people to talk to.
+  Future<List<Partner>> fetchPartners() async => [
+    for (final partner in (await _json('GET', '/api/v1/partners')).objects('partners'))
+      Partner.fromJson(partner),
+  ];
+
+  /// Lets the partner begin a new conversation.
+  Future<PartnerReplied> openTalk({
+    required String partnerId,
+    required CoachTopic topic,
+    required UiLang uiLang,
+    required AccentTarget accent,
+  }) async => _partnerLine(
+    await _json(
+      'POST',
+      '/api/v1/coach/open',
+      body: {
+        if (partnerId.isNotEmpty) 'partner': partnerId,
+        'conversationContext': topic.code,
+        'uiLang': uiLang.code,
+        'targetAccent': accent.code,
+      },
+      timeout: _aiTimeout,
+    ),
+  );
+
   /// The conversation the learner had last, on any device, or `null`.
-  Future<({String id, CoachTopic topic, List<CoachTurn> turns})?> fetchLastTalk() async {
+  Future<SavedTalk?> fetchLastTalk() async {
     final list = await _json('GET', '/api/v1/coach/conversations?kind=live_coach&limit=1');
     final id = list.objects('threads').firstOrNull?.text('id') ?? '';
     if (id.isEmpty) return null;
-    final thread = (await _json(
-      'GET',
-      '/api/v1/coach/conversations/${_part(id)}',
-    )).object('thread');
-    return (
-      id: id,
-      topic: CoachTopic.fromCode(thread.text('contextPreset')) ?? CoachTopic.daily,
-      turns: [for (final turn in thread.objects('turnsJson')) CoachTurn.saved(turn)],
-    );
+    final thread = await _json('GET', '/api/v1/coach/conversations/${_part(id)}');
+    return SavedTalk.fromJson(thread.object('thread'));
   }
 
   Future<TalkSummary> summarizeTalk(String threadId) async => TalkSummary.fromJson(

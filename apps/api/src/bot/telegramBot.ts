@@ -1,4 +1,5 @@
 import { transcodeToOggInRam } from '../audio/ramTranscoder.js';
+import { PARTNERS, partnerOf } from '../domain/partners.js';
 import { UZBEK_L1_RULES, type UiLang } from '../domain/phonetics.js';
 import { computeSm2ReviewUpdate, isVocabWordDueToday } from '../domain/vocabEngine.js';
 import type { LiveVoiceAnalysis } from '../integrations/liveVoiceCoach.js';
@@ -9,6 +10,7 @@ import { createAnonymousSessionUuid, runWithPiiVault } from '../security/piiFilt
 import { ensureDailyWords } from '../services/dailyWords.js';
 import { readInvitation } from '../services/groups.js';
 import { QuotaExceededError, type QuotaGuard } from '../services/quotaGuard.js';
+import { openTalk } from '../services/talkOpening.js';
 import { createTalk, type TalkEvent, type TurnRequest } from '../services/talkTurn.js';
 import { inThreadOrder } from '../services/talkThread.js';
 import type { TiloraStore, UserRecord, UserVocabWordRecord } from '../store/tiloraStore.js';
@@ -55,6 +57,10 @@ function mainKeyboard(lang: UiLang, tmaUrl?: string) {
   const copy = BOT_COPY[lang];
   return keyboard(
     appButton(copy, tmaUrl),
+    [
+      { text: copy.newTalkBtn, callback_data: 'talk:new' },
+      { text: copy.partnerBtn, callback_data: 'partner:ask' },
+    ],
     [
       { text: copy.quizBtn, callback_data: 'quiz:next' },
       { text: copy.remindBtn, callback_data: 'remind:ask' },
@@ -246,26 +252,56 @@ export function createBot(options: {
   const talk = createTalk(kit);
   const toVoice = options.toVoice ?? transcodeToOggInRam;
   const random = options.random ?? Math.random;
-  /** Chats whose next message begins a new talk. */
-  const fresh = new Set<number>();
 
   const send = (chatId: number, text: string, more: Record<string, unknown> = {}) =>
     api.call('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', ...more });
 
-  const speak = async (chatId: number, user: UserRecord, text: string) => {
+  const speak = async (
+    chatId: number,
+    user: UserRecord,
+    text: string,
+    partnerId: string,
+    more: Record<string, unknown> = {},
+  ) => {
     try {
       const { audioBuffer } = await kit.speakTo(user.id, {
         text,
         targetAccent: user.targetAccent,
+        speaker: partnerOf(partnerId).speaker,
       });
       const status = await api.sendVoice(chatId, await toVoice(audioBuffer), {
         caption: text.slice(0, 1000),
+        ...more,
       });
       if (status < 400) return;
     } catch (err) {
       console.warn('[TelegramBot] Ovoz tayyorlanmadi:', err instanceof Error ? err.message : err);
     }
-    await send(chatId, escapeHtml(text)); // the words matter more than the voice
+    await send(chatId, escapeHtml(text), more); // the words matter more than the voice
+  };
+
+  /** Begins a new talk: the partner says the first line. */
+  const beginTalk = async (chatId: number, user: UserRecord, partner = '') => {
+    await api.call('sendChatAction', { chat_id: chatId, action: 'record_voice' });
+    const { text, thread } = await openTalk(kit, user, {
+      partner,
+      context: '',
+      targetAccent: user.targetAccent,
+      uiLang: user.uiLang,
+    });
+    const change = [{ text: BOT_COPY[user.uiLang].partnerBtn, callback_data: 'partner:ask' }];
+    await speak(chatId, user, text, thread.partner, { reply_markup: keyboard(change) });
+  };
+
+  const choosePartner = async (chatId: number, user: UserRecord, choice: string) => {
+    if (PARTNERS.some((partner) => partner.id === choice)) return beginTalk(chatId, user, choice);
+    const copy = BOT_COPY[user.uiLang];
+    const lines = PARTNERS.map(({ name, about }) => `<b>${name}</b>: ${about[user.uiLang]}`);
+    return send(chatId, `${copy.partnerAsk}\n\n${lines.join('\n')}`, {
+      reply_markup: keyboard(
+        PARTNERS.map(({ id, name }) => ({ text: name, callback_data: `partner:${id}` })),
+      ),
+    });
   };
 
   const converse = async (
@@ -275,9 +311,7 @@ export function createBot(options: {
   ) => {
     const copy = BOT_COPY[user.uiLang];
     const [last] = await store.listChatThreads(user.id, 'live_coach', 1);
-    const goesOn =
-      last && !fresh.has(chatId) && Date.now() - Date.parse(last.updatedAt) < SAME_TALK_MS;
-    fresh.delete(chatId);
+    const goesOn = last && Date.now() - Date.parse(last.updatedAt) < SAME_TALK_MS;
     const prepared = await talk.prepare(user, {
       audio: input.audio,
       mimeType: input.mimeType ?? 'audio/ogg',
@@ -285,6 +319,7 @@ export function createBot(options: {
       claimedSec: input.claimedSec,
       expectedText: '',
       threadId: goesOn ? last.id : '',
+      partner: '',
       context: '',
       repairTarget: '',
       history: [],
@@ -301,7 +336,7 @@ export function createBot(options: {
       if (event.type === 'heard') heard = event.text;
       if (event.type === 'reply') {
         threadId = event.thread.id;
-        sending = sending.then(() => speak(chatId, user, event.text));
+        sending = sending.then(() => speak(chatId, user, event.text, event.thread.partner));
       }
       if (event.type === 'analysis' && event.analysis) {
         const { text, hasMistake } = describeAnalysis(event.analysis, heard, copy);
@@ -450,10 +485,8 @@ export function createBot(options: {
           await answerWord(chatId, query.message.message_id, user, data);
         } else if (data.startsWith('remind:')) await setReminder(chatId, user, data.slice(7));
         else if (data.startsWith('why|')) await explain(chatId, user, data);
-        else if (data === 'talk:new') {
-          fresh.add(chatId);
-          await send(chatId, copy.newTalk);
-        }
+        else if (data === 'talk:new') await beginTalk(chatId, user);
+        else if (data.startsWith('partner:')) await choosePartner(chatId, user, data.slice(8));
         return;
       }
       if (message?.voice) {
@@ -472,10 +505,9 @@ export function createBot(options: {
       }
       const text = message?.text?.trim() ?? '';
       const command = text.split(/[\s@]/)[0].toLowerCase();
-      if (command === '/talk' || command === '/new') {
-        fresh.add(chatId);
-        await send(chatId, copy.newTalk);
-      } else if (command === '/quiz') await askWord(chatId, user);
+      if (command === '/talk' || command === '/new') await beginTalk(chatId, user);
+      else if (command === '/partner') await choosePartner(chatId, user, '');
+      else if (command === '/quiz') await askWord(chatId, user);
       else if (command === '/remind') await setReminder(chatId, user, 'ask');
       else if (text && !text.startsWith('/')) {
         await api.call('sendChatAction', { chat_id: chatId, action: 'typing' });

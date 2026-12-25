@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tilora_mobile/data/repositories/offline_cache_repository.dart';
-import 'package:tilora_mobile/domain/models/coach_turn.dart';
+import 'package:tilora_mobile/domain/models/partner.dart';
 import 'package:tilora_mobile/domain/models/scene.dart';
 import 'package:tilora_mobile/ui/core/abr.dart';
 import 'package:tilora_mobile/ui/core/abr_icon.dart';
@@ -26,7 +26,7 @@ void main() {
     expect(files, Scene.pictures.union(ofSounds));
 
     final used = <String>{
-      for (final topic in CoachTopic.values) topic.thing,
+      ...Partner.pictures,
       for (final drill in OfflineCacheRepository().getOfflineDrills()) drill.type.thing,
       for (final slug in ['dispatch-rate-negotiation', 'visa-us-f1-student', 'something new'])
         Scene.fromJson({'slug': slug}).thing,

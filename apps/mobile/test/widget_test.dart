@@ -63,8 +63,11 @@ void main() {
     await pumps(tester);
   }
 
-  Future<void> tapSubmit(WidgetTester tester, Tr label) =>
-      tap(tester, find.widgetWithText(FilledButton, label.uzLatn));
+  Future<void> tapSubmit(WidgetTester tester, Tr label, [Map<String, Object> values = const {}]) =>
+      tap(
+        tester,
+        find.widgetWithText(FilledButton, const AppStrings(UiLang.uzLatn)(label, values)),
+      );
 
   Future<void> goTo(WidgetTester tester, AppTab tab) async {
     final label = switch (tab) {
@@ -112,6 +115,21 @@ void main() {
       await open(tester, token: 'saved', server: server);
       await goTo(tester, AppTab.talk);
     }
+
+    testWidgets('the partner can be chosen and begins the talk', (tester) async {
+      await enter(tester);
+      expect(text(Tr.partnerTitle), findsOneWidget);
+      expect(text(Tr.partnerOrSelf), findsOneWidget);
+      await tap(tester, find.text('Leo'));
+      await tapSubmit(tester, Tr.partnerBegin, {'name': 'Leo'});
+      expect(find.text('Leo'), findsOneWidget); // in the head of the page
+      expect(find.text('Hi! How was your day?'), findsOneWidget);
+      expect(find.text('It was good, thank you.'), findsOneWidget);
+      expect(text(Tr.talkFinish), findsNothing);
+      app.player.finish();
+      await pumps(tester);
+      expect(text(Tr.micIdle), findsOneWidget);
+    });
 
     testWidgets('the microphone records, sends the voice and shows the answer', (tester) async {
       await enter(tester);

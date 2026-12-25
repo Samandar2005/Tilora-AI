@@ -28,6 +28,7 @@ import {
   type AccentTarget,
   type UiLang,
 } from './domain/phonetics.js';
+import { partnerOf } from './domain/partners.js';
 import { averageByRule, type RuleScore } from './domain/sounds.js';
 import {
   analyzeAccent,
@@ -878,6 +879,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           title: t.title,
           contextPreset: t.contextPreset,
           customContext: t.customContext,
+          partner: partnerOf(t.partner).id,
           targetAccent: t.targetAccent,
           pendingRepair: t.pendingRepair,
           upgradesCount: t.upgradesCount,
@@ -901,7 +903,12 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     if (!thread) {
       return reply.status(404).send({ error: 'THREAD_NOT_FOUND', message: 'Suhbat topilmadi.' });
     }
-    return { thread };
+    return {
+      thread: {
+        ...thread,
+        partner: thread.kind === 'live_coach' ? partnerOf(thread.partner).id : '',
+      },
+    };
   });
 
   app.post('/api/v1/coach/conversations', async (req) => {

@@ -1,8 +1,8 @@
 import { AsyncResource } from 'node:async_hooks';
 import { z } from 'zod';
+import { eventToAskAbout, questionAbout } from '../domain/learnerEvents.js';
 import type { AccentTarget } from '../domain/phonetics.js';
 import { reachedGoals, type Scene } from '../domain/scenes.js';
-import { DEFAULT_SPEAKER } from '../domain/voices.js';
 import { askForJson } from '../integrations/askForJson.js';
 import type { LiveVoice, OpenLiveVoice } from '../integrations/geminiLive.js';
 import { describeContext } from '../integrations/talkPartner.js';
@@ -12,8 +12,9 @@ import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import type { ChatThreadRecord, UserRecord } from '../store/tiloraStore.js';
 import { applyUserTurnProgression } from './accountService.js';
 import { creditHomework, isGivenScene } from './homework.js';
-import { QuotaExceededError, type DailyQuotaState } from './quotaGuard.js';
+import { getTashkentDateKey, QuotaExceededError, type DailyQuotaState } from './quotaGuard.js';
 import { findScene } from './sceneBook.js';
+import { choosePartner, markAsked, memoryForTalk } from './talkOpening.js';
 import { saveExchanges } from './talkThread.js';
 
 export interface LiveRequest {
@@ -21,6 +22,8 @@ export interface LiveRequest {
   context: string;
   /** Or a scene. */
   scenarioSlug: string;
+  /** Who a free talk is with; empty for the one the learner had last. */
+  partner: string;
   targetAccent: AccentTarget;
 }
 
@@ -154,6 +157,7 @@ export async function startLiveTalk(params: {
 
   const scene = request.scenarioSlug ? await findScene(store, user.id, request.scenarioSlug) : null;
   const context = request.context || 'daily_life';
+  const partner = await choosePartner(store, user, scene ? '' : request.partner);
 
   /** Streak, level points, words that were used, and the week. */
   const count = async (said: Exchange[]) => {
@@ -195,7 +199,7 @@ export async function startLiveTalk(params: {
             scene: { slug: scene.slug, mode: scene.mode, title: scene.titleJson[user.uiLang] },
             goalsDone,
           }
-        : { context }),
+        : { context, partner: partner.id }),
     });
     await count(said).catch((err: unknown) => {
       console.error('[LiveTalk] Hisoblanmadi:', err instanceof Error ? err.message : err);
@@ -263,16 +267,21 @@ export async function startLiveTalk(params: {
 
   try {
     const { memory, targetVocab } = await kit.loadPersonalization(user.id);
+    const today = getTashkentDateKey();
+    const event =
+      !scene && context === 'daily_life' ? eventToAskAbout(memory?.events ?? [], today) : null;
     const { system, begin } = buildLivePrompt({
       cefrLevel: user.cefrLevel,
       targetAccent: request.targetAccent,
       topic: describeContext(context),
       scene,
-      memory,
+      partner,
+      memory: memoryForTalk(memory),
       targetWords: targetVocab.map((word) => word.word),
+      question: event ? questionAbout(event, today).text : undefined,
     });
     const opened = await params.openVoice(
-      { system, targetAccent: request.targetAccent, speaker: scene?.speaker ?? DEFAULT_SPEAKER },
+      { system, targetAccent: request.targetAccent, speaker: scene?.speaker ?? partner.speaker },
       {
         onAudio: (pcm) => {
           quiet = 0;
@@ -302,6 +311,7 @@ export async function startLiveTalk(params: {
     voice = opened;
     tell({ type: 'ready', secondsLeft: quota.liveSecRemaining });
     opened.sendText(begin);
+    if (event) await markAsked(store, user.id, event).catch(() => undefined);
   } catch (err) {
     console.warn('[LiveTalk] Ovoz ochilmadi:', err instanceof Error ? err.message : err);
     await stop('unavailable');

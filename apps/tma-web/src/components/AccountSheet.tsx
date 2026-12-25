@@ -200,6 +200,7 @@ export function AccountSheet(props: {
         <MemorySection
           token={props.token}
           t={t}
+          uiLang={props.uiLang}
           memory={props.memory}
           onMemoryUpdated={props.onMemoryUpdated}
         />

@@ -40,6 +40,7 @@ class UserProfile {
     required this.practisedToday,
     required this.turns,
     required this.clearPercent,
+    this.partnerId = '',
   });
 
   factory UserProfile.fromJson(Map<String, Object?> json) => UserProfile(
@@ -59,6 +60,7 @@ class UserProfile {
       final num pct when pct > 0 => pct.round(),
       _ => null,
     },
+    partnerId: json.text('partner'),
   );
 
   final String id;
@@ -84,6 +86,9 @@ class UserProfile {
 
   /// How clear the voice was on average, or `null` when it was never rated.
   final int? clearPercent;
+
+  /// Who they talked to last, or empty.
+  final String partnerId;
 }
 
 class AuthSession {

@@ -246,6 +246,7 @@ describe.each([
         personaSummary: 'Dasturchi',
         knownFacts: ['Toshkentda yashaydi'],
         forgotten: ['Dasturchi'],
+        events: [{ what: 'job interview', date: '2026-12-28', askedOn: null }],
         strengths: [],
         weaknesses: ['/θ/'],
         recurringInterests: [],
@@ -259,11 +260,29 @@ describe.each([
         personaSummary: 'Dasturchi',
         knownFacts: ['Toshkentda yashaydi'],
         forgotten: ['Dasturchi'],
+        events: [{ what: 'job interview', date: '2026-12-28', askedOn: null }],
         weaknesses: ['/θ/'],
       });
       // An analysis that says nothing about it keeps the list
-      const { forgotten: _forgotten, ...analysed } = profile!;
-      expect((await store.upsertLearnerMemoryProfile(analysed)).forgotten).toEqual(['Dasturchi']);
+      const { forgotten: _forgotten, events: _events, ...analysed } = profile!;
+      expect(await store.upsertLearnerMemoryProfile(analysed)).toMatchObject({
+        forgotten: ['Dasturchi'],
+        events: [{ what: 'job interview' }],
+      });
+    });
+
+    it('remembers who a talk is with', async () => {
+      const user = await createAccount();
+      expect(user.partner).toBe('');
+      await store.updateUserProfile(user.id, { partner: 'jack' });
+      const talk = await store.upsertChatThread({ userId: user.id, title: 'x', partner: 'leo' });
+      await store.upsertChatThread({ id: talk.id, userId: user.id, title: 'y' });
+      const later = opened.reopen();
+      expect((await later.getUserById(user.id))?.partner).toBe('jack');
+      expect(await later.getChatThread(user.id, talk.id)).toMatchObject({
+        title: 'y',
+        partner: 'leo',
+      });
     });
 
     it('keeps an exam with answers that arrive side by side', async () => {

@@ -2,18 +2,17 @@ import 'dart:typed_data';
 
 import '../json_reader.dart';
 
-/// What the conversation is about. [code] is what the API understands, [thing] the picture.
+/// What the conversation is about. [code] is what the API understands.
 enum CoachTopic {
-  daily('daily_life', 'piyola'),
-  introduction('introduction', 'bubbles'),
-  work('work_it', 'laptop'),
-  travel('travel_visa', 'plane'),
-  dispatch('dispatch', 'truck'),
-  exam('ielts_dtm', 'diploma');
+  daily('daily_life'),
+  introduction('introduction'),
+  work('work_it'),
+  travel('travel_visa'),
+  dispatch('dispatch'),
+  exam('ielts_dtm');
 
-  const CoachTopic(this.code, this.thing);
+  const CoachTopic(this.code);
   final String code;
-  final String thing;
 
   static CoachTopic? fromCode(String code) =>
       values.where((topic) => topic.code == code).firstOrNull;
@@ -136,6 +135,7 @@ class CoachTurn {
       learnerText: learnerText,
       typed: typed,
       partnerReply: json.text('aiReply'),
+      ideas: [for (final idea in json.objects('nextReplyIdeas')) idea.text('english')],
       // Said in a live talk, where single sentences are not looked at
       review: json.flag('live')
           ? null
@@ -194,12 +194,16 @@ class PartnerReplied extends TalkEvent {
     required this.text,
     required this.ideas,
     required this.threadId,
+    this.partnerId = '',
   });
 
   final String turnId;
   final String text;
   final List<String> ideas;
   final String threadId;
+
+  /// Who said it, or empty.
+  final String partnerId;
 }
 
 class TurnReviewed extends TalkEvent {
@@ -209,6 +213,34 @@ class TurnReviewed extends TalkEvent {
 
   /// `null` when it could not be made; the talk goes on without it.
   final Map<String, Object?>? analysis;
+}
+
+/// A conversation that was saved, on any device.
+class SavedTalk {
+  const SavedTalk({
+    required this.id,
+    required this.topic,
+    required this.partnerId,
+    required this.updatedAt,
+    required this.turns,
+  });
+
+  factory SavedTalk.fromJson(Map<String, Object?> json) => SavedTalk(
+    id: json.text('id'),
+    topic: CoachTopic.fromCode(json.text('contextPreset')) ?? CoachTopic.daily,
+    partnerId: json.text('partner'),
+    updatedAt: json.time('updatedAt'),
+    turns: [for (final turn in json.objects('turnsJson')) CoachTurn.saved(turn)],
+  );
+
+  final String id;
+  final CoachTopic topic;
+  final String partnerId;
+  final DateTime? updatedAt;
+  final List<CoachTurn> turns;
+
+  /// The learner said something in it.
+  bool get wasAnswered => turns.any((turn) => turn.learnerText.isNotEmpty);
 }
 
 /// What came out of a whole conversation.

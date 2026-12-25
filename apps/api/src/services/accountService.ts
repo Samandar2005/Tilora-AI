@@ -8,6 +8,7 @@ import {
   type CefrSample,
   type UserProgressSnapshot,
 } from '../domain/cefrProgress.js';
+import { partnerOf } from '../domain/partners.js';
 import type { AccentTarget } from '../domain/phonetics.js';
 import type { DualVoiceTurnResult } from '../integrations/liveVoiceCoach.js';
 import type { DailyQuotaState, QuotaGuard } from './quotaGuard.js';
@@ -50,6 +51,8 @@ export interface PublicUserPayload {
   /** Opened in Telegram, so the bot can write to them. */
   hasTelegram: boolean;
   reminderHour: number | null;
+  /** Who they talk to, until they choose somebody else. */
+  partner: string;
   progress: UserProgressSnapshot;
 }
 
@@ -99,6 +102,7 @@ export function serializePublicUser(
     levelTestedAt: user.levelTestedAt,
     hasTelegram: user.telegramId !== null,
     reminderHour: user.reminderHour,
+    partner: partnerOf(user.partner).id,
     progress,
   };
 }

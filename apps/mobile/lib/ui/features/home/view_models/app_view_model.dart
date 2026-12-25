@@ -151,7 +151,7 @@ class AppViewModel extends ChangeNotifier {
       }
       unawaited(words.open(user.id));
       unawaited(words.send().then((_) => hub.open()));
-      unawaited(coach.resume());
+      unawaited(coach.open(partnerId: user.partnerId));
     }
     if (session.status == SessionStatus.unreachable) words.openKept();
     if (session.status == SessionStatus.signedOut) {

@@ -33,6 +33,7 @@ export function LiveCallView(props: {
   /** A topic, or the scene to play. */
   context?: string;
   scenarioSlug?: string;
+  partner?: string;
   onQuotaUpdated: (q: DailyQuota) => void;
   /** Goes back; with the finished talk when there is one to look at. */
   onLeave: (end: LiveCallEnd | null) => void;
@@ -64,6 +65,7 @@ export function LiveCallView(props: {
         targetAccent: props.targetAccent,
         context: props.context,
         scenarioSlug: props.scenarioSlug,
+        partner: props.partner,
       },
       {
         onReady: (secondsLeft) => {

@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { env, getActiveGeminiKey } from '../config/env.js';
+import { PARTNER_NAMES } from '../domain/partners.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { castOf, DEFAULT_SPEAKER, type Speaker } from '../domain/voices.js';
 import { isAzureF0Configured, synthesizeWithAzureF0 } from './azureF0.js';
@@ -63,7 +64,9 @@ export function clampTtsSpeed(rawSpeed?: number): number {
 
 /** Text as it may be sent to a speech provider and cached: names and contact details are left out. */
 export function prepareSpeechText(text: string): string {
-  const speech = removePiiTokens(sanitizeTextForFreeAi(text).sanitizedText);
+  // "Hi, I'm Emma" is said by a partner; the names of learners never reach a speech service
+  const { sanitizedText } = sanitizeTextForFreeAi(text, undefined, PARTNER_NAMES);
+  const speech = removePiiTokens(sanitizedText);
   if (/[\p{L}\p{N}]/u.test(speech)) return speech;
   throw Object.assign(new Error("Bu matnda ovozga aylantiriladigan so'z yo'q."), { statusCode: 422 });
 }

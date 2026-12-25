@@ -102,10 +102,18 @@ class MicStage extends StatelessWidget {
 
 /// The one place to answer from: the microphone, or a text field for noisy places.
 class SpeakingDock extends StatefulWidget {
-  const SpeakingDock({super.key, required this.viewModel, required this.strings});
+  const SpeakingDock({
+    super.key,
+    required this.viewModel,
+    required this.strings,
+    this.invitation = Tr.micIdle,
+  });
 
   final SpeakingViewModel viewModel;
   final AppStrings strings;
+
+  /// What is said under the microphone while nothing happens.
+  final Tr invitation;
 
   @override
   State<SpeakingDock> createState() => _SpeakingDockState();
@@ -198,7 +206,7 @@ class _SpeakingDockState extends State<SpeakingDock> {
               icon: const AbrIcon(AbrIcons.keyboard, size: 22),
             ),
             Expanded(
-              child: SpeakingStatus(viewModel: vm, strings: s),
+              child: SpeakingStatus(viewModel: vm, strings: s, invitation: widget.invitation),
             ),
             // As wide as the keyboard button, so the text stays under the microphone
             if (vm.isPlaying)
@@ -219,17 +227,23 @@ class _SpeakingDockState extends State<SpeakingDock> {
 
 /// What is going on, in words.
 class SpeakingStatus extends StatelessWidget {
-  const SpeakingStatus({super.key, required this.viewModel, required this.strings});
+  const SpeakingStatus({
+    super.key,
+    required this.viewModel,
+    required this.strings,
+    this.invitation = Tr.micIdle,
+  });
 
   final SpeakingViewModel viewModel;
   final AppStrings strings;
+  final Tr invitation;
 
   @override
   Widget build(BuildContext context) => Semantics(
     liveRegion: true,
     child: Text(
       strings(switch (viewModel.phase) {
-        SpeakingPhase.idle => Tr.micIdle,
+        SpeakingPhase.idle => invitation,
         SpeakingPhase.starting => Tr.micStarting,
         SpeakingPhase.listening => Tr.micListening,
         SpeakingPhase.hearing => viewModel.endsAtPause ? Tr.micHearing : Tr.homeworkTapStop,

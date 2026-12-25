@@ -18,6 +18,7 @@ const StartMessage = z.object({
   token: z.string().min(10).max(4000),
   context: z.string().max(500).default(''),
   scenarioSlug: z.string().max(80).default(''),
+  partner: z.string().max(20).default(''),
   targetAccent: z.enum(['US', 'UK']).optional(),
 });
 

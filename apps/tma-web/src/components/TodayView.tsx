@@ -5,6 +5,7 @@ import { dayText, LEARNING_GOALS } from '../lib/profileHelpers.ts';
 import { soundName } from '../lib/soundName.ts';
 import { solidOfSound } from '../lib/soundThings.ts';
 import { readStored, writeStored } from '../lib/storage.ts';
+import { isRunning } from '../lib/talkAge.ts';
 import type {
   ChatThreadSummary,
   DailyVocabPayload,
@@ -176,7 +177,7 @@ export function TodayView(props: {
   useEffect(() => {
     let mounted = true;
     fetchChatThreads(props.token, 'live_coach').then(
-      (list) => mounted && setLastTalk(list[0] ?? null),
+      ([last]) => mounted && setLastTalk(last && isRunning(last) ? last : null),
       () => undefined, // The page is useful without it
     );
     return () => {

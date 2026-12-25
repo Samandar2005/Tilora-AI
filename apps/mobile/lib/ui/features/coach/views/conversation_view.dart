@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../domain/models/coach_turn.dart';
+import '../../../../domain/models/partner.dart';
 import '../../../../l10n/app_strings.dart';
 import '../../../core/abr.dart';
 import '../../../core/abr_icon.dart';
@@ -30,42 +31,76 @@ class ConversationView extends StatelessWidget {
           final isEmpty = coach.turns.isEmpty && coach.pendingText == null;
           return Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 8, 8, 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: Text(s(coach.topic.text), style: AbrText.title),
+              if (!isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 8, 8, 4),
+                  child: Row(
+                    children: [
+                      if (coach.partner case final partner?)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: _PartnerBadge(partner),
+                        ),
+                      Expanded(
+                        child: Semantics(
+                          header: true,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(coach.partner?.name ?? 'Tilora', style: AbrText.title),
+                              Text(
+                                s(coach.topic.text),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AbrText.small.copyWith(color: muted),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                    if (coach.turns.length > 1)
-                      TextButton(
-                        onPressed: coach.isReady
-                            ? () => openPage<void>(
-                                context,
-                                TalkSummaryPage(viewModel: viewModel, threadId: coach.threadId),
-                              )
-                            : null,
-                        child: Text(s(Tr.talkFinish)),
-                      ),
-                    if (!isEmpty)
+                      if (coach.answersCount > 1)
+                        TextButton(
+                          onPressed: coach.isReady
+                              ? () => openPage<void>(
+                                  context,
+                                  TalkSummaryPage(viewModel: viewModel, threadId: coach.threadId),
+                                )
+                              : null,
+                          child: Text(s(Tr.talkFinish)),
+                        ),
                       IconButton(
                         onPressed: coach.isReady ? coach.startOver : null,
                         tooltip: s(Tr.newConversation),
                         color: muted,
                         icon: const AbrIcon(AbrIcons.plus, size: 22),
                       ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
               Expanded(
                 child: isEmpty
-                    ? _TopicPicker(coach: coach, s: s)
+                    ? _TalkStart(coach: coach, s: s)
                     : _Dialogue(viewModel: viewModel, s: s),
               ),
-              SpeakingDock(viewModel: coach, strings: s),
+              if (coach.partner case final partner? when isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: coach.isReady ? coach.begin : null,
+                      child: Text(
+                        s(Tr.partnerBegin, {'name': partner.name}),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                ),
+              SpeakingDock(
+                viewModel: coach,
+                strings: s,
+                invitation: isEmpty && coach.partner != null ? Tr.partnerOrSelf : Tr.micIdle,
+              ),
             ],
           );
         },
@@ -85,40 +120,73 @@ extension CoachTopicText on CoachTopic {
   };
 }
 
-class _TopicPicker extends StatelessWidget {
-  const _TopicPicker({required this.coach, required this.s});
+/// The thing that stands for the partner, small, beside their name.
+class _PartnerBadge extends StatelessWidget {
+  const _PartnerBadge(this.partner);
+
+  final Partner partner;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 46,
+    height: 42,
+    padding: const EdgeInsets.all(3),
+    decoration: BoxDecoration(
+      gradient: Abr.of(context).window,
+      borderRadius: BorderRadius.circular(13),
+    ),
+    child: Thing(partner.thing),
+  );
+}
+
+/// Before a conversation: who with, and what about. The partner can then say the first word.
+class _TalkStart extends StatelessWidget {
+  const _TalkStart({required this.coach, required this.s});
 
   final CoachViewModel coach;
   final AppStrings s;
 
   @override
   Widget build(BuildContext context) {
+    final partners = coach.partners;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       children: [
-        Text(s(Tr.topicTitle), style: AbrText.page.copyWith(fontSize: 26)),
-        const SizedBox(height: 14),
-        for (var i = 0; i < CoachTopic.values.length; i += 2)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: _topic(context, CoachTopic.values[i])),
-                  const SizedBox(width: 10),
-                  Expanded(child: _topic(context, CoachTopic.values[i + 1])),
-                ],
+        if (partners.isNotEmpty) ...[
+          Text(s(Tr.partnerTitle), style: AbrText.page.copyWith(fontSize: 26)),
+          const SizedBox(height: 14),
+          for (var i = 0; i < partners.length; i += 2)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (n, partner) in partners.skip(i).take(2).indexed) ...[
+                      if (n > 0) const SizedBox(width: 10),
+                      Expanded(child: _partner(context, partner)),
+                    ],
+                  ],
+                ),
               ),
             ),
-          ),
+          const SizedBox(height: 8),
+        ],
+        Text(s(Tr.topicTitle), style: AbrText.title),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [for (final topic in CoachTopic.values) _topic(context, topic)],
+        ),
+        if (coach.older case final older?) ...[const SizedBox(height: 18), _older(context, older)],
       ],
     );
   }
 
-  Widget _topic(BuildContext context, CoachTopic topic) {
+  Widget _partner(BuildContext context, Partner partner) {
     final abr = Abr.of(context);
-    final isChosen = coach.topic == topic;
+    final isChosen = coach.partner?.id == partner.id;
     const shape = BorderRadius.all(Radius.circular(20));
     return Semantics(
       button: true,
@@ -134,7 +202,7 @@ class _TopicPicker extends StatelessWidget {
           type: MaterialType.transparency,
           child: InkWell(
             borderRadius: shape,
-            onTap: () => coach.topic = topic,
+            onTap: () => coach.choose(partner),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 6, 10, 12),
               child: Column(
@@ -146,22 +214,96 @@ class _TopicPicker extends StatelessWidget {
                       scale: isChosen ? 1.12 : 1,
                       duration: motion(context, 260),
                       curve: Curves.easeOutBack,
-                      child: SizedBox(height: 88, width: 112, child: Thing(topic.thing)),
+                      child: SizedBox(height: 88, width: 112, child: Thing(partner.thing)),
                     ),
                   ),
-                  const Spacer(),
                   const SizedBox(height: 4),
                   Text(
-                    s(topic.text),
+                    partner.name,
                     style: TextStyle(
-                      height: 1.2,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
                       color: isChosen ? Colors.white : null,
+                    ),
+                  ),
+                  Text(
+                    partner.about[s.lang] ?? '',
+                    style: AbrText.small.copyWith(
+                      height: 1.35,
+                      color: isChosen ? const Color(0xFFDFE4FF) : abr.muted,
                     ),
                   ),
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _topic(BuildContext context, CoachTopic topic) {
+    final abr = Abr.of(context);
+    final isChosen = coach.topic == topic;
+    const shape = BorderRadius.all(Radius.circular(24));
+    return Semantics(
+      button: true,
+      selected: isChosen,
+      child: Material(
+        color: isChosen ? abr.brand : abr.surface,
+        borderRadius: shape,
+        child: InkWell(
+          borderRadius: shape,
+          onTap: () => coach.topic = topic,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Text(
+                s(topic.text),
+                style: TextStyle(
+                  fontSize: 15,
+                  height: 1.5,
+                  fontWeight: FontWeight.w600,
+                  color: isChosen ? Colors.white : null,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _older(BuildContext context, SavedTalk talk) {
+    final abr = Abr.of(context);
+    const shape = BorderRadius.all(Radius.circular(20));
+    return Material(
+      color: abr.surface,
+      borderRadius: shape,
+      child: InkWell(
+        borderRadius: shape,
+        onTap: coach.isReady ? () => coach.goOnWith(talk) : null,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(s(Tr.talkGoOn), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    Text(
+                      talk.turns.last.partnerReply,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AbrText.english(16).copyWith(color: abr.muted),
+                    ),
+                  ],
+                ),
+              ),
+              AbrIcon(AbrIcons.right, size: 20, color: abr.muted),
+            ],
           ),
         ),
       ),
@@ -304,7 +446,12 @@ class _TurnViewState extends State<_TurnView> {
           PartnerLine(
             turn.partnerReply,
             isLatest: widget.isLast,
-            listen: ListenButton(turn.partnerReply, speaker: viewModel.speaker, strings: s),
+            listen: ListenButton(
+              turn.partnerReply,
+              speaker: viewModel.speaker,
+              strings: s,
+              voice: viewModel.coach.partner?.voice ?? '',
+            ),
           ),
       ],
     );

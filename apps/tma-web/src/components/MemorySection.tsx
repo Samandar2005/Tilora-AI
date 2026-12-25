@@ -2,13 +2,15 @@ import { useState } from 'react';
 import type { TranslationPack } from '../i18n/translations.ts';
 import { correctMemory, refreshLearnerMemory, type MemoryCorrection } from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
-import type { LearnerMemoryProfile } from '../types.ts';
+import { nearDayText } from '../lib/profileHelpers.ts';
+import type { LearnerMemoryProfile, UiLang } from '../types.ts';
 import { Icon } from './Icon.tsx';
 
 /** What the AI remembers. Every fact can be corrected or deleted, and all of it wiped. */
 export function MemorySection(props: {
   token: string;
   t: TranslationPack;
+  uiLang: UiLang;
   memory: LearnerMemoryProfile | null;
   onMemoryUpdated: (memory: LearnerMemoryProfile | null) => void;
 }) {
@@ -40,7 +42,8 @@ export function MemorySection(props: {
       ]
     : [];
   const summary = memory && (memory.summaryLocalized || memory.personaSummary);
-  const isEmpty = !memory || (memory.knownFacts.length === 0 && !summary);
+  const events = memory?.events ?? [];
+  const isEmpty = !memory || (memory.knownFacts.length === 0 && events.length === 0 && !summary);
 
   return (
     <section className="memory stack">
@@ -118,6 +121,34 @@ export function MemorySection(props: {
                 </li>
               ),
             )}
+          </ul>
+        </div>
+      )}
+
+      {events.length > 0 && (
+        <div>
+          <h3 className="muted">{t.memoryEvents}</h3>
+          <ul className="memory-facts">
+            {events.map((event) => (
+              <li key={`${event.what} ${event.date}`}>
+                <span>
+                  <span lang="en">{event.what}</span>,{' '}
+                  <span className="muted">{nearDayText(event.date, props.uiLang)}</span>
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={busy}
+                  aria-label={`${t.memoryForget}: ${event.what}`}
+                  title={t.memoryForget}
+                  onClick={() =>
+                    void correct({ forgetEvent: { what: event.what, date: event.date } })
+                  }
+                >
+                  <Icon name="trash" size={18} />
+                </button>
+              </li>
+            ))}
           </ul>
         </div>
       )}
