@@ -62,6 +62,17 @@ export interface BotCopy {
   joined: (group: string) => string;
   inviteGone: string;
 
+  /** Signing in on the site or in the app, and giving an account its Telegram: agreed to here. */
+  doorLogin: string;
+  doorLink: (account: string) => string;
+  doorNo: string;
+  doorClosed: string;
+  doorWrong: string;
+  doorGone: string;
+  doorOpen: string;
+  doorJoined: string;
+  doorTaken: string;
+
   commands: Record<
     'talk' | 'partner' | 'how' | 'quiz' | 'remind' | 'limit' | 'sounds' | 'help',
     string
@@ -133,6 +144,17 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     joined: (group) =>
       `“${group}” guruhiga qo‘shildingiz. Uy vazifalari ilovaning “Bugun” sahifasida chiqadi.`,
     inviteGone: 'Bu taklif endi ishlamaydi. Ustozingizdan yangi kod so‘rang.',
+    doorLogin:
+      'Tilora’ga shu Telegram bilan kirmoqchimisiz?\n\nSayt yoki ilovada ko‘ringan raqamni tanlang. Buni siz boshlamagan bo‘lsangiz, rad eting.',
+    doorLink: (account) =>
+      `“${account}” akkauntiga shu Telegram’ni ulamoqchimisiz?\n\nShunda bot, sayt va ilovada akkauntingiz bitta bo‘ladi. Ekranda ko‘ringan raqamni tanlang.\n\nBu akkaunt sizniki bo‘lmasa, rad eting: ulasangiz, egasi suhbatlaringizni ko‘radi.`,
+    doorNo: 'Rad etish',
+    doorClosed: 'Rad etildi.',
+    doorWrong: 'Raqam boshqa ekan. Sayt yoki ilovada qaytadan boshlang.',
+    doorGone: 'Bu havola eskirgan. Sayt yoki ilovada qaytadan boshlang.',
+    doorOpen: 'Tayyor. Sayt yoki ilovaga qayting.',
+    doorJoined: 'Ulandi. Endi bot, sayt va ilovada akkauntingiz bitta.',
+    doorTaken: 'Bu Telegram boshqa akkauntga ulangan.',
     commands: {
       talk: 'Yangi suhbat',
       partner: 'Suhbatdosh tanlash',
@@ -205,6 +227,17 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     joined: (group) =>
       `“${group}” гуруҳига қўшилдингиз. Уй вазифалари илованинг “Бугун” саҳифасида чиқади.`,
     inviteGone: 'Бу таклиф энди ишламайди. Устозингиздан янги код сўранг.',
+    doorLogin:
+      'Tilora’га шу Telegram билан кирмоқчимисиз?\n\nСайт ёки иловада кўринган рақамни танланг. Буни сиз бошламаган бўлсангиз, рад этинг.',
+    doorLink: (account) =>
+      `“${account}” аккаунтига шу Telegram’ни уламоқчимисиз?\n\nШунда бот, сайт ва иловада аккаунтингиз битта бўлади. Экранда кўринган рақамни танланг.\n\nБу аккаунт сизники бўлмаса, рад этинг: уласангиз, эгаси суҳбатларингизни кўради.`,
+    doorNo: 'Рад этиш',
+    doorClosed: 'Рад этилди.',
+    doorWrong: 'Рақам бошқа экан. Сайт ёки иловада қайтадан бошланг.',
+    doorGone: 'Бу ҳавола эскирган. Сайт ёки иловада қайтадан бошланг.',
+    doorOpen: 'Тайёр. Сайт ёки иловага қайтинг.',
+    doorJoined: 'Уланди. Энди бот, сайт ва иловада аккаунтингиз битта.',
+    doorTaken: 'Бу Telegram бошқа аккаунтга уланган.',
     commands: {
       talk: 'Янги суҳбат',
       partner: 'Суҳбатдош танлаш',
@@ -277,6 +310,17 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     joined: (group) =>
       `Вы в группе “${group}”. Домашние задания появятся в приложении на странице “Сегодня”.`,
     inviteGone: 'Это приглашение больше не действует. Попросите у преподавателя новый код.',
+    doorLogin:
+      'Войти в Tilora с этим Telegram?\n\nВыберите число, которое видите на сайте или в приложении. Если это начали не вы, откажитесь.',
+    doorLink: (account) =>
+      `Привязать этот Telegram к аккаунту «${account}»?\n\nТогда у бота, сайта и приложения будет один аккаунт. Выберите число, которое видите на экране.\n\nЕсли это не ваш аккаунт, откажитесь: иначе его владелец увидит ваши разговоры.`,
+    doorNo: 'Отказаться',
+    doorClosed: 'Отклонено.',
+    doorWrong: 'Число не совпало. Начните заново на сайте или в приложении.',
+    doorGone: 'Эта ссылка устарела. Начните заново на сайте или в приложении.',
+    doorOpen: 'Готово. Вернитесь на сайт или в приложение.',
+    doorJoined: 'Готово. Теперь у бота, сайта и приложения один аккаунт.',
+    doorTaken: 'Этот Telegram привязан к другому аккаунту.',
     commands: {
       talk: 'Новый разговор',
       partner: 'Выбрать собеседника',
@@ -349,6 +393,17 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     joined: (group) =>
       `You are in the group “${group}”. Homework appears on the Today page of the app.`,
     inviteGone: 'This invitation no longer works. Ask your teacher for a new code.',
+    doorLogin:
+      'Do you want to sign in to Tilora with this Telegram?\n\nChoose the number you see on the site or in the app. If you did not start this, refuse.',
+    doorLink: (account) =>
+      `Do you want to connect this Telegram to the account “${account}”?\n\nThe bot, the site and the app will then share one account. Choose the number you see on the screen.\n\nIf the account is not yours, refuse: its owner would see your talks.`,
+    doorNo: 'Refuse',
+    doorClosed: 'Refused.',
+    doorWrong: 'That is another number. Start again on the site or in the app.',
+    doorGone: 'This link is out of date. Start again on the site or in the app.',
+    doorOpen: 'Done. Go back to the site or the app.',
+    doorJoined: 'Connected. The bot, the site and the app share one account now.',
+    doorTaken: 'This Telegram is connected to another account.',
     commands: {
       talk: 'New talk',
       partner: 'Choose a partner',

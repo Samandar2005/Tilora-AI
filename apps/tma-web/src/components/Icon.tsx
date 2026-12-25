@@ -73,6 +73,7 @@ const PATHS = {
     </>
   ),
   send: <path d="M5 12h13M12.5 6 18.5 12l-6 6" />,
+  telegram: <path d="M20.5 4.5 3.5 11l5.4 2 2.1 6 3-3.7 4.3 3.2 2.2-14ZM8.9 13l7.4-5" />,
   keyboard: (
     <>
       <rect x="3" y="6" width="18" height="12" rx="2.5" />

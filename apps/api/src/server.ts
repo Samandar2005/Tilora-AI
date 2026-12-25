@@ -70,6 +70,7 @@ import { registerLiveRoutes } from './routes/liveRoutes.js';
 import { registerClipRoutes } from './routes/clipRoutes.js';
 import { registerSceneRoutes } from './routes/sceneRoutes.js';
 import { registerTalkRoutes } from './routes/talkRoutes.js';
+import { registerTelegramRoutes } from './routes/telegramRoutes.js';
 import { ClipPieces } from './services/clipPieces.js';
 import { UsualVoice } from './services/usualVoice.js';
 import { registerWordRoutes } from './routes/wordRoutes.js';
@@ -87,6 +88,7 @@ import { AttemptLimiter } from './services/attemptLimiter.js';
 import { ensureDailyWords } from './services/dailyWords.js';
 import { whenRated } from './services/liveRating.js';
 import { buildPasswordResetMail, createMailer, type SendMail } from './services/mailer.js';
+import { TelegramDoors } from './services/telegramDoors.js';
 import {
   getTashkentDateKey,
   QuotaExceededError,
@@ -474,9 +476,11 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     loadPersonalization: loadChatPersonalization,
     recordVocabUsage: recordChatVocabUsage,
   };
+  const doors = new TelegramDoors();
   app.decorate(
     'tiloraBot',
     createBot({
+      doors,
       kit,
       api: deps.telegramApi ?? createTelegramApi(env.TELEGRAM_BOT_TOKEN),
       tmaWebUrl: env.TMA_WEB_URL,
@@ -1368,6 +1372,14 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   registerLiveRoutes(app, kit, deps.openLiveVoiceFn ?? openGeminiLive);
   registerSoundRoutes(app, kit);
   registerWordRoutes(app, kit);
+  registerTelegramRoutes(app, kit, {
+    doors,
+    addressOf: clientIp,
+    limit: async (key, { max, windowSec }) => {
+      const res = await attempts.hit(key, max, windowSec);
+      return res.allowed ? null : res.retryAfterSec;
+    },
+  });
 
   return app;
 }

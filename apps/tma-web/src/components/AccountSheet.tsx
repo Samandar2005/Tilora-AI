@@ -18,6 +18,7 @@ import { GroupsSection } from './GroupsSection.tsx';
 import { Icon } from './Icon.tsx';
 import { MemorySection } from './MemorySection.tsx';
 import { SecuritySection } from './SecuritySection.tsx';
+import { TelegramDoor } from './TelegramDoor.tsx';
 import { LevelScale } from './TodayView.tsx';
 import { Avatar, Segmented, Sheet } from './ui.tsx';
 import { VoicePicker, VoiceRow } from './VoicePicker.tsx';
@@ -362,6 +363,21 @@ export function AccountSheet(props: {
               ))}
             </select>
           </label>
+        )}
+
+        {user.hasTelegram ? (
+          props.authMode === 'local' && <p className="small muted">{t.tgLinked}</p>
+        ) : (
+          <section className="stack" style={{ gap: 10 }}>
+            <h3>Telegram</h3>
+            <p className="small muted">{t.tgLinkAbout}</p>
+            <TelegramDoor
+              t={t}
+              token={props.token}
+              // The words and talks of the bot have come with it, so everything is loaded again
+              onOpened={(session) => props.onAuthenticated({ ...session, mode: 'local' })}
+            />
+          </section>
         )}
 
         <SecuritySection

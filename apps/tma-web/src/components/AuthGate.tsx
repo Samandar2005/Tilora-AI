@@ -11,6 +11,7 @@ import {
 import { BrandMark } from './BrandMark.tsx';
 import { Icon } from './Icon.tsx';
 import { Silk } from './Silk.tsx';
+import { TelegramDoor } from './TelegramDoor.tsx';
 import { Segmented } from './ui.tsx';
 
 /**
@@ -26,6 +27,7 @@ export function AuthGate(props: {
 }) {
   const t = TRANSLATIONS[props.uiLang];
   const [view, setView] = useState<'login' | 'register' | 'forgot'>('login');
+  const [atDoor, setAtDoor] = useState(false);
 
   return (
     <main className="gate">
@@ -68,7 +70,11 @@ export function AuthGate(props: {
             </button>
           </>
         ) : (
+          <TelegramDoor t={t} onOpened={props.onAuthenticated} onWaiting={setAtDoor} />
+        )}
+        {!props.resetToken && view !== 'forgot' && !atDoor && (
           <>
+            <p className="or">{t.or}</p>
             <Segmented
               label={t.accountTitle}
               value={view}

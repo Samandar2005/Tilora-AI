@@ -40,6 +40,29 @@ import {
   type QuotaPersistenceAdapter,
 } from '../services/quotaGuard.js';
 
+/**
+ * Everything that belongs to a learner. `same` tells which rows are about one thing and cannot stand
+ * twice for one learner ("one": a single row each), and `worth` which of two such rows stays.
+ */
+const OWNED_TABLES: ReadonlyArray<{ table: string; same?: string; worth?: string }> = [
+  { table: 'ChatThread' },
+  { table: 'ConversationSession' },
+  { table: 'Subscription' },
+  { table: 'OwnScene' },
+  { table: 'ExamAttempt' },
+  { table: 'StudyGroup' },
+  { table: 'UserVocabWord', same: 'word', worth: 'intervalDays' },
+  { table: 'LearnerMistake', same: 'key', worth: 'seenCount' },
+  { table: 'PhonemeStat', same: 'ruleId', worth: 'attempts' },
+  { table: 'SoundCourse', same: 'ruleId', worth: 'updatedAt' },
+  { table: 'DailyQuota', same: 'dateKey' },
+  { table: 'DailyPlan', same: 'dateKey' },
+  { table: 'GroupMember', same: 'groupId' },
+  { table: 'HomeworkResult', same: 'homeworkId', worth: 'score' },
+  { table: 'UserMemoryProfile', same: 'one', worth: 'analyzedTurnsCount' },
+  { table: 'WaitlistEntry', same: 'one' },
+];
+
 export interface UserRecord {
   id: string;
   telegramId: bigint | null;
@@ -379,6 +402,11 @@ export interface TiloraStore extends QuotaPersistenceAdapter {
   setEmail(userId: string, email: string): Promise<UserRecord | null>;
   /** Deletes the account with everything that belongs to it. */
   deleteUser(userId: string): Promise<boolean>;
+  /**
+   * Makes one account of two: `into` gets the Telegram of `from` and everything that belongs to it, and
+   * `from` is gone. Of two rows about the same thing the one with more behind it stays.
+   */
+  joinAccounts(fromId: string, intoId: string): Promise<UserRecord | null>;
   setUserPro?(userId: string, isPro: boolean): Promise<void> | void;
   listScenarios(mode?: SessionMode): Promise<ScenarioRecord[]>;
   getScenarioBySlug(slug: string): Promise<ScenarioRecord | null>;
@@ -949,6 +977,54 @@ export class PrismaTiloraStore implements TiloraStore {
     // Every table that refers to a user is declared with ON DELETE CASCADE
     const { count } = await this.prisma.user.deleteMany({ where: { id: userId } });
     return count > 0;
+  }
+
+  public async joinAccounts(fromId: string, intoId: string): Promise<UserRecord | null> {
+    const isDone = await this.prisma.$transaction(async (tx) => {
+      const from = await tx.user.findUnique({ where: { id: fromId } });
+      const into = await tx.user.findUnique({ where: { id: intoId } });
+      if (!from || !into || fromId === intoId) return false;
+
+      // What was used today by either counts against the one account
+      const sums = Object.keys(EMPTY_DAILY_USAGE)
+        .map((column) => `"${column}" = i."${column}" + f."${column}"`)
+        .join(', ');
+      await tx.$executeRawUnsafe(
+        `UPDATE "DailyQuota" i SET ${sums} FROM "DailyQuota" f
+         WHERE f."userId" = $1 AND i."userId" = $2 AND i."dateKey" = f."dateKey"`,
+        fromId,
+        intoId,
+      );
+      // Raw, since an update through the client would make every talk look like one of today
+      for (const { table, same, worth } of OWNED_TABLES) {
+        if (same) {
+          await tx.$executeRawUnsafe(
+            `DELETE FROM "${table}" a USING "${table}" b
+             WHERE a."userId" IN ($1, $2) AND b."userId" IN ($1, $2) AND a."userId" <> b."userId"
+               AND ${same === 'one' ? 'TRUE' : `a."${same}" = b."${same}"`}
+               AND (${worth ? `a."${worth}" < b."${worth}" OR (a."${worth}" = b."${worth}" AND a."userId" = $1)` : `a."userId" = $1`})`,
+            fromId,
+            intoId,
+          );
+        }
+        const owner = table === 'StudyGroup' ? 'teacherId' : 'userId';
+        await tx.$executeRawUnsafe(
+          `UPDATE "${table}" SET "${owner}" = $2 WHERE "${owner}" = $1`,
+          fromId,
+          intoId,
+        );
+      }
+      await tx.user.delete({ where: { id: fromId } });
+      await tx.user.update({
+        where: { id: intoId },
+        data: {
+          telegramId: into.telegramId ?? from.telegramId,
+          lastReminderDate: from.lastReminderDate ?? into.lastReminderDate,
+        },
+      });
+      return true;
+    });
+    return isDone ? this.getUserById(intoId) : null;
   }
 
   public async setUserPro(userId: string, isPro: boolean): Promise<void> {
@@ -2075,6 +2151,105 @@ export class InMemoryTiloraStore implements TiloraStore {
     }
     this.onMutated();
     return true;
+  }
+
+  public async joinAccounts(fromId: string, intoId: string): Promise<UserRecord | null> {
+    const from = this.users.get(fromId);
+    const into = this.users.get(intoId);
+    if (!from || !into || fromId === intoId) return null;
+
+    const move = (rows: Iterable<{ userId: string }>) => {
+      for (const row of rows) if (row.userId === fromId) row.userId = intoId;
+    };
+    /** Rows that cannot stand twice: the one with more behind it stays. */
+    const merge = <T>(ours: T[], theirs: T[], keyOf: (row: T) => unknown, worth: (row: T) => number) => {
+      const best = new Map(ours.map((row) => [keyOf(row), row]));
+      for (const row of theirs) {
+        const rival = best.get(keyOf(row));
+        if (!rival || worth(row) > worth(rival)) best.set(keyOf(row), row);
+      }
+      return [...best.values()];
+    };
+    const mergeMap = <T extends { userId: string }>(
+      rows: Map<string, T>,
+      keyOf: (row: T) => string,
+      worth: (row: T) => number,
+    ) => {
+      const of = (id: string) => [...rows.values()].filter((row) => row.userId === id);
+      const stay = new Set(merge(of(intoId), of(fromId), keyOf, worth));
+      for (const [id, row] of [...rows]) {
+        if (row.userId !== fromId && row.userId !== intoId) continue;
+        if (stay.has(row)) row.userId = intoId;
+        else rows.delete(id);
+      }
+    };
+
+    move(this.chatThreads.values());
+    move(this.sessions);
+    move(this.exams.values());
+    move(this.ownScenes);
+    for (const group of this.groups) if (group.teacherId === fromId) group.teacherId = intoId;
+    mergeMap(this.vocabWords, (word) => word.word, (word) => word.intervalDays);
+    mergeMap(this.mistakes, mistakeKey, (mistake) => mistake.seenCount);
+    this.phonemeStats.set(
+      intoId,
+      merge(
+        this.phonemeStats.get(intoId) ?? [],
+        this.phonemeStats.get(fromId) ?? [],
+        (stat) => stat.ruleId,
+        (stat) => stat.attempts,
+      ),
+    );
+    this.courses.set(
+      intoId,
+      merge(
+        this.courses.get(intoId) ?? [],
+        this.courses.get(fromId) ?? [],
+        (course) => course.ruleId,
+        (course) => Object.keys(course.best).length,
+      ),
+    );
+    const others = this.members.filter(({ userId }) => userId !== fromId);
+    const joined = this.members.filter(
+      ({ userId, groupId }) =>
+        userId === fromId &&
+        !others.some((member) => member.userId === intoId && member.groupId === groupId),
+    );
+    this.members = [...others, ...joined.map((member) => ({ ...member, userId: intoId }))];
+    const results = (id: string) => this.homeworkResults.filter((item) => item.userId === id);
+    const best = merge(results(intoId), results(fromId), (item) => item.homeworkId, (item) => item.score);
+    this.homeworkResults = [
+      ...this.homeworkResults.filter((item) => item.userId !== fromId && item.userId !== intoId),
+      ...best.map((item) => ({ ...item, userId: intoId })),
+    ];
+    for (const [key, usage] of [...this.quotas]) {
+      if (!key.startsWith(`${fromId}:`)) continue;
+      const own = `${intoId}:${key.slice(fromId.length + 1)}`;
+      const sum = { ...(this.quotas.get(own) ?? EMPTY_DAILY_USAGE) };
+      for (const metric of Object.keys(sum) as Array<keyof DailyUsage>) sum[metric] += usage[metric];
+      this.quotas.set(own, sum);
+    }
+    for (const [key, plan] of [...this.plans]) {
+      const own = `${intoId}:${key.slice(fromId.length + 1)}`;
+      if (key.startsWith(`${fromId}:`) && !this.plans.has(own)) this.plans.set(own, plan);
+    }
+    const memory = this.memoryProfiles.get(fromId);
+    const known = this.memoryProfiles.get(intoId);
+    if (memory && (!known || memory.analyzedTurnsCount > known.analyzedTurnsCount)) {
+      this.memoryProfiles.set(intoId, { ...memory, userId: intoId });
+    }
+    const waiting = this.waitlist.get(fromId);
+    if (waiting && !this.waitlist.has(intoId)) this.waitlist.set(intoId, waiting);
+    const reminded = this.remindedOn.get(fromId);
+    if (reminded) this.remindedOn.set(intoId, reminded);
+
+    into.isPro ||= from.isPro;
+    const telegramId = into.telegramId ?? from.telegramId;
+    await this.deleteUser(fromId);
+    into.telegramId = telegramId;
+    if (telegramId !== null) this.usersByTg.set(telegramId, intoId);
+    this.onMutated();
+    return { ...into };
   }
 
   public setUserPro(userId: string, isPro: boolean): void {

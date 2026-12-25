@@ -495,6 +495,79 @@ describe.each([
       expect((await after.getUserById(stays.id))?.id).toBe(stays.id);
     });
 
+    it('makes one account of two, and loses nothing the learner has done', async () => {
+      const site = await createAccount();
+      const teacher = await createAccount();
+      const telegramId = BigInt(Math.floor(Math.random() * 1e12));
+      const bot = await store.upsertTelegramUser({ telegramId, displayName: 'Ali' });
+      const word = (userId: string, name: string, intervalDays: number) =>
+        store.upsertVocabWord({ userId, assignedDate: DAY, word: name, meaningLocalized: 'm', intervalDays });
+      const slip = { why: '', kind: 'grammar' as const, source: 'talk' as const };
+      const scene = SCENARIO_SEEDS[0];
+
+      await word(site.id, 'reliable', 1);
+      await word(site.id, 'careful', 30);
+      await word(bot.id, 'reliable', 12); // further along in the bot
+      await word(bot.id, 'careful', 2);
+      await word(bot.id, 'honest', 1);
+      await store.noteMistake(site.id, { ...slip, said: 'a go', correct: 'a goes' });
+      await store.noteMistake(bot.id, { ...slip, said: 'a go', correct: 'a goes' });
+      await store.noteMistake(bot.id, { ...slip, said: 'a go', correct: 'a goes' });
+      await store.noteMistake(bot.id, { ...slip, said: 'he have', correct: 'he has' });
+      await store.upsertPhonemeStat(site.id, 1, 50);
+      await store.upsertPhonemeStat(bot.id, 1, 70);
+      await store.upsertPhonemeStat(bot.id, 1, 90);
+      await store.upsertPhonemeStat(bot.id, 5, 60);
+      await store.saveSoundCourse(bot.id, 2, { hear: 1 } as never);
+      await store.incrementDailyUsage(site.id, DAY, 'voiceSecUsed', 40);
+      await store.incrementDailyUsage(bot.id, DAY, 'voiceSecUsed', 100);
+      await store.incrementDailyUsage(bot.id, '2026-12-24', 'textTurnsUsed', 3);
+      await store.saveDailyPlan(site.id, DAY, [{ kind: 'talk' }]);
+      await store.saveDailyPlan(bot.id, DAY, [{ kind: 'talk' }]);
+      const talk = await store.upsertChatThread({ userId: bot.id, title: 'In the bot', turnsJson: [turn('hello')] });
+      await store.upsertChatThread({ userId: site.id, title: 'On the site' });
+      await store.createExamAttempt({ userId: bot.id, kind: 'IELTS', setId: 'x', tasks: [] });
+      await store.createConversationSession({ userId: bot.id, mode: 'FREE_TALK', scenarioSlug: scene.slug, llmProvider: 't', accentProvider: 't', activeSpeechSec: 5 });
+      await store.setUserPro?.(bot.id, true);
+      const codes = [0, 1].map(() => `J${Math.random().toString(36).slice(2, 7).toUpperCase()}`);
+      const both = await store.createGroup(teacher.id, 'Both', codes[0]);
+      const one = await store.createGroup(teacher.id, 'Bot only', codes[1]);
+      await store.addMember(both.id, site.id);
+      await store.addMember(both.id, bot.id);
+      await store.addMember(one.id, bot.id);
+      const homework = await store.createHomework({ groupId: both.id, task: { kind: 'sound', ruleId: 1 }, note: '', dueDate: '2027-01-09' });
+      await store.saveHomeworkResult({ homeworkId: homework.id, userId: site.id, score: 40, detail: null });
+      await store.saveHomeworkResult({ homeworkId: homework.id, userId: bot.id, score: 90, detail: null });
+
+      expect(await store.joinAccounts(bot.id, site.id)).toMatchObject({ id: site.id, telegramId, isPro: true });
+      expect(await store.joinAccounts(bot.id, site.id)).toBeNull();
+
+      const after = opened.reopen();
+      expect(await after.getUserById(bot.id)).toBeNull();
+      expect((await after.upsertTelegramUser({ telegramId })).id).toBe(site.id);
+      expect((await after.getUserById(site.id))?.hasPassword).toBe(true);
+      const words = await after.listVocabWords(site.id);
+      expect(Object.fromEntries(words.map((it) => [it.word, it.intervalDays]))).toEqual({ reliable: 12, careful: 30, honest: 1 });
+      const mistakes = await after.listMistakes(site.id);
+      expect(Object.fromEntries(mistakes.map((it) => [it.said, it.seenCount]))).toEqual({ 'a go': 2, 'he have': 1 });
+      const sounds = await after.listPhonemeStats(site.id);
+      expect(Object.fromEntries(sounds.map((it) => [it.ruleId, it.attempts]))).toEqual({ 1: 2, 5: 1 });
+      expect((await after.listSoundCourses(site.id)).map((it) => it.ruleId)).toEqual([2]);
+      // The limits of the day are not doubled by having had two accounts
+      expect((await after.getDailyQuota(site.id, DAY)).voiceSecUsed).toBe(140);
+      expect((await after.getDailyQuota(site.id, '2026-12-24')).textTurnsUsed).toBe(3);
+      expect(await after.getDailyPlan(site.id, DAY)).toHaveLength(1);
+      const talks = await after.listChatThreads(site.id);
+      expect(talks.map((it) => it.title).sort()).toEqual(['In the bot', 'On the site']);
+      // A talk of last week is still one of last week
+      expect(talks.find((it) => it.id === talk.id)?.updatedAt).toBe(talk.updatedAt);
+      expect(await after.listExamAttempts(site.id)).toHaveLength(1);
+      expect(await after.listActivity(site.id, new Date(0))).toHaveLength(1);
+      expect((await after.listMemberships(site.id)).map((it) => it.name).sort()).toEqual(['Bot only', 'Both']);
+      expect(await after.listMembers(both.id)).toHaveLength(1);
+      expect(await after.listHomeworkResults([homework.id], site.id)).toMatchObject([{ score: 90 }]);
+    });
+
     it('keeps groups, their members and the best result of each homework', async () => {
       const [teacher, first, second] = [await createAccount(), await createAccount(), await createAccount()];
       const code = `C${Math.random().toString(36).slice(2, 7).toUpperCase()}`;

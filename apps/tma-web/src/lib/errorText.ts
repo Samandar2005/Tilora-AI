@@ -42,6 +42,9 @@ export function errorText(err: unknown, t: TranslationPack): string {
     WRITE_INSTEAD: t.errWriteInstead,
     NOT_UNDERSTOOD: t.errNotUnderstood,
     HOMEWORK_CLOSED: t.errHomeworkClosed,
+    TELEGRAM_OFF: t.errTelegramOff,
+    TELEGRAM_TAKEN: t.errTelegramTaken,
+    DOOR_GONE: t.tgGone,
   };
   if (known[err.code]) return known[err.code];
   if (err.status === 409) return t.errTaken;

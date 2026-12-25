@@ -255,6 +255,32 @@ export interface SessionResponse {
   quota: DailyQuota;
 }
 
+/** What is begun here and agreed to in the bot; see `TelegramDoor`. */
+export interface TelegramDoorOffer {
+  url: string;
+  number: number;
+  secret: string;
+}
+
+/** Begins a sign-in with Telegram, or gives the signed-in account its Telegram. */
+export const openTelegramDoor = (token?: string): Promise<TelegramDoorOffer> =>
+  apiRequest<TelegramDoorOffer>(
+    token ? '/api/v1/account/telegram/door' : '/api/v1/auth/telegram/door',
+    { method: 'POST', body: '{}' },
+    token,
+  );
+
+/** The session behind the door once somebody has agreed in Telegram, and `null` until then. */
+export async function lookAtDoor(secret: string): Promise<SessionResponse | null> {
+  const res = await apiRequest<{ status: 'waiting' } | ({ status: 'open' } & SessionResponse)>(
+    '/api/v1/auth/telegram/door/wait',
+    { method: 'POST', body: JSON.stringify({ secret }) },
+  );
+  if (res.status !== 'open') return null;
+  saveAuthToken(res.token);
+  return { token: res.token, user: res.user, quota: res.quota };
+}
+
 /** Asks for a reset letter. Succeeds whether or not the address belongs to an account. */
 export async function requestPasswordReset(email: string): Promise<void> {
   await apiRequest('/api/v1/auth/password/forgot', {

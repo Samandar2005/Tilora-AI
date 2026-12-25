@@ -10,11 +10,13 @@ import type { RouteKit } from '../routes/routeKit.js';
 import { createAnonymousSessionUuid, runWithPiiVault } from '../security/piiFilter.js';
 import { ensureDailyWords } from '../services/dailyWords.js';
 import { readInvitation } from '../services/groups.js';
+import { joinAccounts } from '../services/joinAccounts.js';
 import { QuotaExceededError, type QuotaGuard } from '../services/quotaGuard.js';
 import { fixMistake } from '../services/mistakeFix.js';
 import { createHelp } from '../services/talkHelp.js';
 import { openTalk } from '../services/talkOpening.js';
 import { createTalk, type TalkEvent, type TurnRequest } from '../services/talkTurn.js';
+import type { TelegramDoors } from '../services/telegramDoors.js';
 import { inThreadOrder } from '../services/talkThread.js';
 import type { TiloraStore, UserRecord, UserVocabWordRecord } from '../store/tiloraStore.js';
 import { BOT_COPY, inferLang, type BotCopy } from './botCopy.js';
@@ -86,6 +88,7 @@ export interface BotCommandDeps {
   quotaGuard: QuotaGuard;
   tmaWebUrl?: string;
   allowDevPro?: boolean;
+  doors?: TelegramDoors;
 }
 
 const learnerOf = (store: TiloraStore, from: TelegramPerson): Promise<UserRecord> =>
@@ -165,6 +168,49 @@ export async function handleTelegramUpdate(
     }
     await store.addMember(group.id, user.id);
     return say(copy.joined(group.name), keyboard(appButton(copy, deps.tmaWebUrl)));
+  }
+
+  // Begun on the site or in the app, agreed to here: "/start login_…", "/start link_…"
+  const knock = /^\/start(?:@\w+)?\s+(?:login|link)_([\w-]{8,40})$/.exec(query ? '' : asked)?.[1];
+  const picked = query ? /^door\|([\w-]{8,40})\|(\d{1,3})$/.exec(asked) : null;
+  const code = knock ?? picked?.[1];
+  if (deps.doors && code) {
+    const { doors } = deps;
+    const user = await learnerOf(store, from);
+    const copy = BOT_COPY[user.uiLang];
+    const door = doors.at(code);
+    const owner = door?.kind === 'link' ? await store.getUserById(door.userId) : null;
+    if (!door || (door.kind === 'link' && !owner)) return say(copy.doorGone);
+    if (!picked) {
+      return say(
+        owner ? copy.doorLink(owner.displayName) : copy.doorLogin,
+        keyboard(
+          door.choices.map((n) => ({ text: String(n), callback_data: `door|${code}|${n}` })),
+          [{ text: copy.doorNo, callback_data: `door|${code}|0` }],
+        ),
+      );
+    }
+    const number = Number(picked[2]);
+    if (number !== door.number) {
+      doors.close(code);
+      return say(number === 0 ? copy.doorClosed : copy.doorWrong);
+    }
+    if (!owner) {
+      doors.openFor(code, user.id);
+      return say(copy.doorOpen);
+    }
+    // Two accounts with a password are two people's, or were made on purpose: they are not made one
+    if (user.id !== owner.id && (user.hasPassword || owner.telegramId !== null)) {
+      doors.close(code);
+      return say(copy.doorTaken);
+    }
+    const joined = user.id === owner.id ? owner : await joinAccounts(store, user, owner);
+    if (!joined) return say(copy.doorGone);
+    doors.openFor(code, joined.id);
+    return say(
+      BOT_COPY[joined.uiLang].doorJoined,
+      keyboard(appButton(BOT_COPY[joined.uiLang], deps.tmaWebUrl)),
+    );
   }
 
   // "/start@tiloraAi_bot ref" is the command "/start"
@@ -265,6 +311,8 @@ export function createBot(options: {
   allowDevPro?: boolean;
   toVoice?: (audio: Buffer) => Promise<Buffer>;
   random?: () => number;
+  /** What was begun on the site or in the app and waits for an answer here. */
+  doors?: TelegramDoors;
 }): TiloraBot {
   const { kit, api } = options;
   const { store } = kit;
@@ -733,6 +781,7 @@ export function createBot(options: {
         quotaGuard: kit.quotaGuard,
         tmaWebUrl: options.tmaWebUrl,
         allowDevPro: options.allowDevPro,
+        doors: options.doors,
       });
       if (quick.length > 0) {
         for (const action of quick) await api.call(action.method, action.payload);
