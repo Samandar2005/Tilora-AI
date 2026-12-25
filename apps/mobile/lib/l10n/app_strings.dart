@@ -410,10 +410,10 @@ enum Tr {
     'heard as /{sound}/',
   ),
   soundsHint(
-    'Tovushni bosing: og‘iz holati va misollarni ko‘rasiz.',
-    'Товушни босинг: оғиз ҳолати ва мисолларни кўрасиз.',
-    'Нажмите на звук: положение губ и языка, примеры.',
-    'Tap a sound to see the mouth position and examples.',
+    'Tovushni bosing: qanday aytilishi va misollarni ko‘rasiz.',
+    'Товушни босинг: қандай айтилиши ва мисолларни кўрасиз.',
+    'Нажмите на звук: как его произносить и примеры.',
+    'Tap a sound to see how to say it, with examples.',
   ),
   mistakeLabel('Ko‘p uchraydigan xato', 'Кўп учрайдиган хато', 'Частая ошибка', 'Common mistake'),
 

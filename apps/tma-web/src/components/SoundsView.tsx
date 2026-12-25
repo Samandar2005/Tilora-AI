@@ -4,7 +4,9 @@ import { analyzeAccentAudio, ApiError, triggerHaptic } from '../lib/apiClient.ts
 import { errorText } from '../lib/errorText.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import { playAudioUrl, stopActiveAudioPlayback } from '../lib/speechFallback.ts';
+import { markedParts, plainText } from '../lib/marked.ts';
 import { PAIRS, poseOf, soundName } from '../lib/soundName.ts';
+import { solidOfSound, symbolOf, thingsOfSound } from '../lib/soundThings.ts';
 import { split } from '../lib/split.tsx';
 import { useSay, type Say } from '../lib/useSay.ts';
 import type {
@@ -64,11 +66,10 @@ export function SoundsView(props: SoundsViewProps) {
   const say = useSay(props.token, props.targetAccent);
   const statByRule = new Map(props.stats.map((s) => [s.ruleId, s]));
   const [chosen, setChosen] = useState<number | null>(props.focusRuleId);
-  /** One sound of a pair, or both in turn. */
-  const [pose, setPose] = useState<number | null>(null);
-  const [posing, setPosing] = useState(0);
-  /** Where the living mouth is: there is one 3D canvas, and the microphone's silk needs it too. */
-  const [stage, setStage] = useState<'studio' | 'advice' | 'silk'>('studio');
+  /** Which sound of a pair is shown. */
+  const [side, setSide] = useState(0);
+  /** There is one 3D canvas, and the microphone's silk needs it too. */
+  const [micIsOn, setMicIsOn] = useState(false);
   const studioRef = useRef<HTMLElement | null>(null);
   /** The sound whose course is open. */
   const [courseOf, setCourseOf] = useState<number | null>(null);
@@ -76,7 +77,7 @@ export function SoundsView(props: SoundsViewProps) {
   const passedOf = (ruleId: number) =>
     props.courses.find((course) => course.ruleId === ruleId)?.passed ?? [];
 
-  // Until the learner picks one, the mouth shows the sound that needs most practice
+  // Until the learner picks one, the sound that needs most practice is shown
   const weakest = [...props.stats]
     .filter((s) => s.attempts > 0 && s.avgScore < 80)
     .sort((x, y) => x.avgScore - y.avgScore)[0];
@@ -84,7 +85,7 @@ export function SoundsView(props: SoundsViewProps) {
 
   const show = (ruleId: number, sound?: string) => {
     setChosen(ruleId);
-    setPose(poseOf(ruleId, sound));
+    setSide(poseOf(ruleId, sound) ?? 0);
   };
   const bringToView = () =>
     studioRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -119,7 +120,7 @@ export function SoundsView(props: SoundsViewProps) {
 
   const pair = rule ? PAIRS[rule.id] : undefined;
   const passed = rule ? passedOf(rule.id) : [];
-  const symbol = pair && pose !== null ? pair[pose] : rule?.ipa.replaceAll('/', '');
+  const symbol = rule && symbolOf(rule, side).replaceAll('/', '');
 
   return (
     <div className="page">
@@ -132,13 +133,9 @@ export function SoundsView(props: SoundsViewProps) {
         {...props}
         t={t}
         say={say}
-        mouthIsHere={stage === 'advice'}
         micIsTaken={tuning}
-        onBusy={(busy) => setStage(busy ? 'silk' : 'studio')}
-        onExplain={(ruleId, sound) => {
-          show(ruleId, sound);
-          setStage('advice');
-        }}
+        onBusy={setMicIsOn}
+        onExplain={show}
       />
 
       {rule && (
@@ -148,37 +145,36 @@ export function SoundsView(props: SoundsViewProps) {
           aria-label={soundName(rule.title[props.uiLang])}
         >
           <div className="studio-stage">
-            <Model
-              subject={{ mouth: rule.id, pose }}
-              live={stage === 'studio'}
-              onPose={setPosing}
-            />
-            {!pair && (
-              <p className="studio-ipa read" key={rule.id}>
-                {rule.ipa}
-              </p>
-            )}
-            {symbol && rule.id < 11 && (!pair || pose !== null) && (
+            <Model subject={{ solid: solidOfSound(rule.id, side) }} live={!micIsOn} />
+            <p className="studio-ipa read" key={`${rule.id} ${side}`}>
+              {symbolOf(rule, side)}
+            </p>
+            {symbol && rule.id < 11 && (
               <p className="studio-air">{VOICELESS.has(symbol) ? t.airOnly : t.withVoice}</p>
             )}
-            {pair && (
-              <div className="studio-pair" role="group" aria-label={rule.ipa}>
-                {pair.map((sound, i) => (
-                  <button
-                    key={sound}
-                    type="button"
-                    className={pose === null && posing === i ? 'read now' : 'read'}
-                    aria-pressed={pose === i}
-                    onClick={() => {
-                      setPose(pose === i ? null : i);
-                      setStage('studio');
-                    }}
-                  >
-                    /{sound}/
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="studio-words" role="group" aria-label={rule.ipa}>
+              {thingsOfSound(rule.id).map(({ word }, i) => (
+                <button
+                  key={word}
+                  type="button"
+                  className="read"
+                  lang="en"
+                  aria-label={`${t.listen}: ${plainText(word)}`}
+                  aria-pressed={pair ? side === i : undefined}
+                  onClick={() => {
+                    setSide(i);
+                    void say.say(plainText(word));
+                  }}
+                >
+                  <Icon name={say.isSaying(plainText(word)) ? 'playing' : 'play'} size={16} />
+                  <span>
+                    {markedParts(word).map((part, k) =>
+                      part.hot ? <mark key={k}>{part.text}</mark> : part.text,
+                    )}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
           <div className="studio-text">
             <div className="block-top">
@@ -234,14 +230,22 @@ export function SoundsView(props: SoundsViewProps) {
                 aria-label={soundName(item.title[props.uiLang])}
                 onClick={() => {
                   show(item.id);
-                  setStage('studio');
                   bringToView();
                 }}
               >
                 <span className="tile-photo">
-                  <Model subject={{ mouth: item.id, close: true }} />
+                  {thingsOfSound(item.id).map(({ solid }) => (
+                    <span key={solid}>
+                      <Model subject={{ solid }} />
+                    </span>
+                  ))}
                 </span>
                 <span className="read">{item.ipa}</span>
+                <span className="tile-word" lang="en">
+                  {thingsOfSound(item.id)
+                    .map(({ word }) => plainText(word))
+                    .join(' · ')}
+                </span>
                 <Meter stat={statByRule.get(item.id)} t={t} />
                 <CourseDots
                   passed={passedOf(item.id).length}
@@ -299,13 +303,11 @@ function ReadingTest(
   props: SoundsViewProps & {
     t: TranslationPack;
     say: Say;
-    /** The living mouth belongs to the advice about the picked word. */
-    mouthIsHere: boolean;
     /** Another exercise on the page is recording. */
     micIsTaken: boolean;
     /** The microphone is on or the voice is being checked. */
     onBusy: (busy: boolean) => void;
-    /** Shows on the mouth how to say what went wrong. */
+    /** Shows the sound that went wrong. */
     onExplain: (ruleId: number, sound?: string) => void;
   },
 ) {
@@ -439,17 +441,6 @@ function ReadingTest(
 
       {picked && (
         <div className="test-coach">
-          {pickedRule && (
-            <div className="coach-stage">
-              <Model
-                subject={{
-                  mouth: pickedRule.id,
-                  pose: poseOf(pickedRule.id, picked.sound?.expected),
-                }}
-                live={props.mouthIsHere}
-              />
-            </div>
-          )}
           {pickedSound && <span className="ipa">{pickedSound}</span>}
           <div>
             <strong className="read" lang="en" style={{ fontSize: 20 }}>

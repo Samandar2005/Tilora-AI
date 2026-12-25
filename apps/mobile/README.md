@@ -74,7 +74,7 @@ A relative `storeFile` is looked up in the `android` folder.
 * `lib/ui/features` – the screens and their view models.
 * `shaders/silk.frag` – the ikat silk. It rests when nobody can see it, and a flat pattern takes its place
   on phones that cannot run it.
-* `assets/things` – pictures of the web app's 3D things and mouths. A scene of one's own can have any of
+* `assets/things` – pictures of the web app's 3D things. A scene of one's own can have any of
   them, so a new thing in the web app (`apps/tma-web/src/lib/solids.ts`) needs its picture here.
 
 The review schedule is the server's (`computeSm2ReviewUpdate`). `test/fixtures/review_schedule.json` holds

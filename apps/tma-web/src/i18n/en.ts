@@ -225,7 +225,7 @@ export const en: TranslationPack = {
   resultClear: (pct) => `Your speech is ${pct}% clear`,
   share: 'Share the result',
   soundsTitle: '12 sounds that are hard for Uzbek speakers',
-  soundsSub: 'Tap a sound to see the mouth position and examples.',
+  soundsSub: 'Tap a sound to see how to say it, with examples.',
   mistakeLabel: 'Common mistake',
   heardInstead: (expected, heard) => `/${heard}/ was heard instead of /${expected}/`,
   notTested: 'Not checked yet',

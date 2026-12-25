@@ -231,7 +231,7 @@ export const ru: TranslationPack = {
   resultClear: (pct) => `Вашу речь понятно на ${pct}%`,
   share: 'Поделиться результатом',
   soundsTitle: '12 трудных звуков для носителей узбекского',
-  soundsSub: 'Нажмите на звук: положение губ и языка, примеры.',
+  soundsSub: 'Нажмите на звук: как его произносить и примеры.',
   mistakeLabel: 'Частая ошибка',
   heardInstead: (expected, heard) => `Вместо /${expected}/ слышно /${heard}/`,
   notTested: 'Ещё не проверяли',

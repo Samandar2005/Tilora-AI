@@ -105,8 +105,27 @@
 }
 
 .course-window:has(.absent) {
-  height: 14px;
-  border-radius: 7px;
+  height: 104px;
+}
+
+.course-word {
+  position: absolute;
+  left: 18px;
+  top: 12px;
+  color: #ffffff;
+}
+
+.course-word > span {
+  font-size: 32px;
+  line-height: 1.15;
+}
+
+.course-word .marked {
+  font-size: 21px;
+}
+
+.course-word .marked mark {
+  color: #ffc65c;
 }
 
 .pairs {

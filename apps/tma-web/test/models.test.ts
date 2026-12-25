@@ -7,9 +7,9 @@ import { CountUp } from '../src/components/CountUp.tsx';
 import { SoundsView } from '../src/components/SoundsView.tsx';
 import { loadLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
 import { celebrate, flightOf, heldAt, throwCard } from '../src/lib/motion.ts';
-import { poseCount } from '../src/lib/mouth.ts';
 import { PAIRS, soundName } from '../src/lib/soundName.ts';
 import { MAX_PARTS, SOLIDS } from '../src/lib/solids.ts';
+import { solidOfSound, symbolOf, thingsOfSound } from '../src/lib/soundThings.ts';
 import { thingOf } from '../src/lib/things.ts';
 import type { PhoneticRule, ScenarioItem, UiLang } from '../src/types.ts';
 
@@ -35,7 +35,7 @@ describe('3D things', () => {
   });
 });
 
-describe('The mouth', () => {
+describe('The 12 sounds', () => {
   const rules = UZBEK_L1_RULES as unknown as PhoneticRule[];
   const render = (uiLang: UiLang, over: Partial<ComponentProps<typeof SoundsView>> = {}) =>
     renderToStaticMarkup(
@@ -60,8 +60,18 @@ describe('The mouth', () => {
       }),
     );
 
-  it('knows a position for each of the 12 sounds, and two for each pair', () => {
-    for (const { id } of rules) expect(poseCount(id), `rule ${id}`).toBe(PAIRS[id] ? 2 : 1);
+  it('have a thing of their own whose name has the sound, and pairs have two', () => {
+    const things = rules.flatMap(({ id }) => thingsOfSound(id));
+    expect(new Set(things.map((thing) => thing.solid)).size).toBe(things.length);
+    for (const { solid, word } of things) {
+      expect(SOLIDS[solid]).toBeDefined();
+      expect(word).toMatch(/\{[a-z]+\}/);
+    }
+    for (const rule of rules) {
+      expect(thingsOfSound(rule.id), `rule ${rule.id}`).toHaveLength(PAIRS[rule.id] ? 2 : 1);
+    }
+    expect([solidOfSound(10, 1), solidOfSound(1, 1)]).toEqual(['sheep', 'thread']);
+    expect([symbolOf(rules[2], 1), symbolOf(rules[0], 0)]).toEqual(['/v/', '/θ/']);
   });
 
   it('starts with the weakest sound, and with the one the learner came for', () => {
@@ -86,11 +96,11 @@ describe('The mouth', () => {
     }
     expect(html).toContain(t.airOnly);
     expect(render('uz_latn', { focusRuleId: 2 })).toContain(t.withVoice);
-    // Of a pair one sound may have the voice and the other not: that is told once one is chosen
+    // Both words of a pair can be heard, and the first one is shown
     const pair = render('uz_latn', { focusRuleId: 5 });
-    expect(pair).not.toContain(t.airOnly);
     expect(pair).toContain('/p/');
-    expect(pair).toContain('/f/');
+    expect(pair).toContain('aria-label="Eshitish: plane"');
+    expect(pair).toContain('aria-label="Eshitish: phone"');
   });
 });
 

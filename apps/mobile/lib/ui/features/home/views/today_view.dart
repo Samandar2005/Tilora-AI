@@ -155,7 +155,7 @@ class _Today extends StatelessWidget {
       picture: switch (item.kind) {
         HomeworkKind.speak => const Thing('mic'),
         HomeworkKind.scene => Thing(vm.hub.sceneOf(item.slug)?.thing ?? 'bubbles'),
-        HomeworkKind.sound => Mouth(item.ruleId ?? 1),
+        HomeworkKind.sound => SoundThing(item.ruleId ?? 1),
         HomeworkKind.words => const Thing('deck'),
         HomeworkKind.exam => Thing(item.isIelts ? 'headset' : 'diploma'),
       },
@@ -230,7 +230,7 @@ class _Today extends StatelessWidget {
         () => _review(context, vm.words.dueWords),
       ),
       PlanKind.sound => (
-        Mouth(step.ruleId ?? 1),
+        SoundThing(step.ruleId ?? 1),
         Tr.planSound,
         rule == null
             ? s(Tr.planSoundTodo)
@@ -421,7 +421,7 @@ class _WithoutServer extends StatelessWidget {
                 onTap: () => vm.setTab(AppTab.words),
               ),
               LinkRow(
-                picture: const Mouth(1),
+                picture: const SoundThing(1),
                 title: s(Tr.tabSounds),
                 text: s(Tr.planSoundTodo),
                 onTap: () => vm.setTab(AppTab.sounds),

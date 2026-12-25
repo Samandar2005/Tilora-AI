@@ -23,5 +23,17 @@ export const SOLID_NAMES = [
   'medicine',
   'bag',
   'phone',
+  // Words with the 12 sounds, see soundThings.ts
+  'thread',
+  'weather',
+  'watch',
+  'vase',
+  'house',
+  'rocket',
+  'ring',
+  'pan',
+  'pen',
+  'ship',
+  'sheep',
 ] as const;
 export type SolidName = (typeof SOLID_NAMES)[number];

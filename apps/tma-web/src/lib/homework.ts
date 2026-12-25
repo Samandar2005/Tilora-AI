@@ -1,5 +1,6 @@
 import type { Subject } from '../components/Model.tsx';
 import type { HomeworkItem, HomeworkTask, ScenarioItem } from '../types.ts';
+import { solidOfSound } from './soundThings.ts';
 import { thingOf } from './things.ts';
 
 /** "K7M2PX" is easier to read out as "K7M 2PX". */
@@ -15,7 +16,7 @@ export function thingOfHomework(task: HomeworkTask, scenarios: ScenarioItem[]): 
       return { solid: scene ? thingOf(scene) : 'bubbles' };
     }
     case 'sound':
-      return { mouth: task.ruleId, close: true };
+      return { solid: solidOfSound(task.ruleId) };
     case 'words':
       return { solid: 'deck' };
     case 'exam':

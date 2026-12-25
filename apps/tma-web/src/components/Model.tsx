@@ -6,9 +6,7 @@ import type { SolidName } from '../lib/solidNames.ts';
 export type Subject =
   | { solid: SolidName }
   /** A whole scene, for exam questions about pictures. It is only ever photographed. */
-  | { picture: PictureName }
-  /** `pose` picks one position of a pair such as /w/ and /v/; without it both are shown in turn. */
-  | { mouth: number; pose?: number | null; /** Fills small places. */ close?: boolean };
+  | { picture: PictureName };
 
 /** Photographs are taken once per size and kept for the visit. */
 const album = new Map<string, HTMLCanvasElement>();
@@ -39,24 +37,19 @@ const whenIdle = () =>
 async function takePhoto(target: HTMLCanvasElement, subject: Subject): Promise<boolean> {
   if (prefersFlat()) return false;
   await whenIdle();
-  const theme = document.documentElement.dataset.theme;
-  const key = JSON.stringify([subject, target.width, target.height, 'mouth' in subject && theme]);
+  const key = JSON.stringify([subject, target.width, target.height]);
   let develop: ((picture: HTMLCanvasElement) => void) | null = null;
   if ('solid' in subject) {
     const { photographSolid, prepareSolids } = await import('../lib/solids.ts');
     const kit = await prepareSolids();
     if (kit) develop = (picture) => photographSolid(picture, kit, subject.solid);
-  } else if ('picture' in subject) {
+  } else {
     const [{ photographPicture }, { prepareSolids }] = await Promise.all([
       import('../lib/pictures.ts'),
       import('../lib/solids.ts'),
     ]);
     const kit = await prepareSolids();
     if (kit) develop = (picture) => photographPicture(picture, kit, subject.picture);
-  } else {
-    const { photographMouth, prepareMouth } = await import('../lib/mouth.ts');
-    const cast = await prepareMouth();
-    if (cast) develop = (picture) => photographMouth(picture, cast, subject);
   }
   if (!develop) return false;
   return new Promise((resolve) => {
@@ -79,16 +72,7 @@ async function takePhoto(target: HTMLCanvasElement, subject: Subject): Promise<b
  * A 3D thing that fills its parent. It is a photograph, which costs nothing, until it is `live`:
  * then the one 3D canvas of the app comes here, and it moves and can be turned with a finger.
  */
-export function Model({
-  subject,
-  live = false,
-  onPose,
-}: {
-  subject: Subject;
-  live?: boolean;
-  /** Tells which sound of a pair the live mouth is saying. */
-  onPose?: (pose: number) => void;
-}) {
+export function Model({ subject, live = false }: { subject: Subject; live?: boolean }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const photoRef = useRef<HTMLCanvasElement | null>(null);
   const [losses, setLosses] = useState(0);
@@ -124,18 +108,10 @@ export function Model({
     const options = { still: reducesMotion(), onLost: () => setLosses((n) => n + 1) };
     void (async () => {
       const { whenFree } = await import('../lib/gpu.ts');
-      if ('solid' in subject) {
-        const { prepareSolids, showSolid } = await import('../lib/solids.ts');
-        const kit = await prepareSolids();
-        await whenFree();
-        if (kit && !left) takeDown = showSolid(host, kit, subject.solid, options);
-      } else {
-        const { prepareMouth, showMouth } = await import('../lib/mouth.ts');
-        const cast = await prepareMouth();
-        await whenFree();
-        const shown = { ruleId: subject.mouth, pose: subject.pose ?? null };
-        if (cast && !left) takeDown = showMouth(host, cast, shown, { ...options, onPose });
-      }
+      const { prepareSolids, showSolid } = await import('../lib/solids.ts');
+      const kit = await prepareSolids();
+      await whenFree();
+      if (kit && !left) takeDown = showSolid(host, kit, subject.solid, options);
       if (takeDown) host.classList.add('hung');
     })().catch(() => undefined);
     return () => {

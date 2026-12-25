@@ -3,6 +3,7 @@ import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import { fetchChatThreads } from '../lib/apiClient.ts';
 import { dayText, LEARNING_GOALS } from '../lib/profileHelpers.ts';
 import { soundName } from '../lib/soundName.ts';
+import { solidOfSound } from '../lib/soundThings.ts';
 import { readStored, writeStored } from '../lib/storage.ts';
 import type {
   ChatThreadSummary,
@@ -218,7 +219,7 @@ export function TodayView(props: {
         onOpen: () => props.onReview('words'),
       },
       sound: {
-        picture: { mouth: step.ruleId ?? 1, close: true },
+        picture: { solid: solidOfSound(step.ruleId ?? 1) },
         title: t.planSound,
         todo: sound ? t.planSoundWeak(sound) : t.planSoundTodo,
         done: t.planSoundDone,
@@ -393,7 +394,7 @@ export function TodayView(props: {
         {weakRule && (
           <section className="block weak-sound">
             <div className="weak-photo">
-              <Model subject={{ mouth: weakRule.id, close: true }} />
+              <Model subject={{ solid: solidOfSound(weakRule.id) }} />
             </div>
             <div className="block-top">
               <h2>{t.weakSoundTitle}</h2>

@@ -224,7 +224,7 @@ export const uz_cyrl: TranslationPack = {
   resultClear: (pct) => `Нутқингиз ${pct}% тушунарли`,
   share: 'Натижани улашиш',
   soundsTitle: 'Ўзбеклар учун қийин 12 товуш',
-  soundsSub: 'Товушни босинг: оғиз ҳолати ва мисолларни кўрасиз.',
+  soundsSub: 'Товушни босинг: қандай айтилиши ва мисолларни кўрасиз.',
   mistakeLabel: 'Кўп учрайдиган хато',
   heardInstead: (expected, heard) => `/${expected}/ ўрнига /${heard}/ эшитилди`,
   notTested: 'Ҳали текширилмаган',

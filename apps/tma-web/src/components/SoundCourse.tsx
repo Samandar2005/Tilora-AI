@@ -14,7 +14,8 @@ import { COURSE_STEPS, nextStep, pickSome, quizOf, type QuizRound } from '../lib
 import { errorText } from '../lib/errorText.ts';
 import { markedParts, plainText } from '../lib/marked.ts';
 import { celebrate } from '../lib/motion.ts';
-import { PAIRS, poseOf, soundName } from '../lib/soundName.ts';
+import { PAIRS, soundName } from '../lib/soundName.ts';
+import { solidOfSound, symbolOf, thingsOfSound } from '../lib/soundThings.ts';
 import { playAudioUrl, playSpeech, stopActiveAudioPlayback } from '../lib/speechFallback.ts';
 import { useSay, type Say } from '../lib/useSay.ts';
 import type {
@@ -162,7 +163,7 @@ type StepProps = CourseProps & {
 
 const PAIRS_AT_ONCE = 5;
 
-/** The mouth, the advice, and pairs of words that differ only in this sound. */
+/** The sound’s own word, the advice, and pairs of words that differ only in this sound. */
 function ListenStep(props: StepProps) {
   const { t, rule, course } = props;
   const [playing, setPlaying] = useState<[pair: number, side: 0 | 1] | null>(null);
@@ -198,12 +199,17 @@ function ListenStep(props: StepProps) {
     stopActiveAudioPlayback();
     setPlaying(null);
   };
-  const isPair = Boolean(PAIRS[rule.id]);
+  // While a pair is heard, the word for the side that is being said is shown
+  const side = PAIRS[rule.id] && playing ? playing[1] : 0;
 
   return (
     <>
       <div className="course-window">
-        <Model subject={{ mouth: rule.id, pose: isPair && playing ? playing[1] : null }} live />
+        <Model subject={{ solid: solidOfSound(rule.id, side) }} live />
+        <div className="course-word">
+          <span className="read">{symbolOf(rule, side)}</span>
+          <Marked text={(thingsOfSound(rule.id)[side] ?? thingsOfSound(rule.id)[0]).word} />
+        </div>
       </div>
       <p>{rule.tip[props.uiLang]}</p>
       <ul className="pairs">
@@ -522,9 +528,6 @@ function SayStep(props: StepProps & { step: 'word' | 'sentence' | 'talk' }) {
       .split(/\s+/)
       .map((word) => ratings.get(keyOf(word)))
       .find((word) => word && word.score !== null);
-  // Of a pair, the sound that should have come out instead of the one that was heard
-  const instead = poseOf(rule.id, picked?.heard);
-  const wanted = instead === null ? null : 1 - instead;
   const isLast = step === 'talk';
 
   return (
@@ -611,9 +614,6 @@ function SayStep(props: StepProps & { step: 'word' | 'sentence' | 'talk' }) {
       )}
       {result && picked && (
         <div className="test-coach">
-          <div className="coach-stage">
-            <Model subject={{ mouth: rule.id, pose: wanted }} live />
-          </div>
           <div>
             <strong className="read" lang="en" style={{ fontSize: 20 }}>
               {picked.word}

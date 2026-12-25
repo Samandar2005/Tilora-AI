@@ -88,7 +88,7 @@ describe('Homework on the Today page', () => {
       solid: 'passport',
     });
     expect(thingOfHomework({ kind: 'scene', slug: 'gone' }, [])).toEqual({ solid: 'bubbles' });
-    expect(thingOfHomework({ kind: 'sound', ruleId: 7 }, [])).toMatchObject({ mouth: 7 });
+    expect(thingOfHomework({ kind: 'sound', ruleId: 7 }, [])).toEqual({ solid: 'bag' });
   });
 
   it('opens a deck of its own words: the unlearned ones, or all for another round', () => {

@@ -19,8 +19,11 @@ void main() {
   };
 
   test('every picture the app shows is part of it', () {
-    final things = files.where((name) => !name.startsWith('mouth-')).toSet();
-    expect(things, Scene.pictures);
+    final ofSounds = {
+      for (final things in SoundThing.all.values)
+        for (final thing in things) thing.thing,
+    };
+    expect(files, Scene.pictures.union(ofSounds));
 
     final used = <String>{
       for (final topic in CoachTopic.values) topic.thing,
@@ -33,16 +36,17 @@ void main() {
           for (final name in RegExp("'([a-z]+)'").allMatches(call.group(1)!)) name.group(1)!,
     };
     expect(used.length, greaterThan(10));
-    expect(things, containsAll(used));
+    expect(files, containsAll(used));
   });
 
-  test('every sound has its mouth, light and dark, and pairs have two', () {
-    for (final rule in OfflineCacheRepository().getTop12Rules()) {
-      for (final theme in ['light', 'dark']) {
-        for (final position in [0, if (Mouth.pairs.containsKey(rule.id)) 1]) {
-          expect(files, contains('mouth-$theme-${rule.id}-$position'));
-        }
-      }
+  test('every sound has a thing of its own, and pairs have two', () {
+    final rules = OfflineCacheRepository().getTop12Rules();
+    expect(SoundThing.all.keys, rules.map((rule) => rule.id));
+    final all = SoundThing.all.values.expand((things) => things);
+    expect(all.map((thing) => thing.thing).toSet(), hasLength(all.length));
+    for (final MapEntry(key: ruleId, value: things) in SoundThing.all.entries) {
+      expect(things.map((thing) => thing.sound.isNotEmpty), everyElement(things.length == 2));
+      expect(things, hasLength({3, 5, 9, 10}.contains(ruleId) ? 2 : 1));
     }
   });
 

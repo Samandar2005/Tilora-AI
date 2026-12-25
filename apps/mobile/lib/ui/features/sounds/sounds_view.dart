@@ -69,7 +69,7 @@ class SoundsView extends StatelessWidget {
         children: [
           Stack(
             children: [
-              ThingWindow(height: 104, radius: 0, child: Mouth(rule.id)),
+              ThingWindow(height: 104, radius: 0, child: SoundThing.sides(rule.id)),
               if (score != null) Positioned(top: 8, right: 8, child: ScoreMark(score, suffix: '%')),
             ],
           ),
@@ -99,7 +99,7 @@ class SoundsView extends StatelessWidget {
   }
 }
 
-/// One sound: how the mouth stands, what usually goes wrong, and examples to listen to.
+/// One sound: a word that has it, how it is said, what usually goes wrong, and examples to listen to.
 class SoundPage extends StatelessWidget {
   const SoundPage({super.key, required this.viewModel, required this.rule});
 
@@ -111,7 +111,8 @@ class SoundPage extends StatelessWidget {
     final lang = viewModel.uiLang;
     final s = AppStrings(lang);
     final abr = Abr.of(context);
-    final pair = Mouth.pairs[rule.id];
+    final things = SoundThing.of(rule.id);
+    final isPair = things.length > 1;
     final score = viewModel.hub.soundScores[rule.id];
     return AbrPage(
       title: soundName(rule.titles[lang] ?? ''),
@@ -119,33 +120,36 @@ class SoundPage extends StatelessWidget {
       children: [
         Row(
           children: [
-            for (final (position, sound)
-                in pair == null ? const [(0, null)] : [(0, pair.$1), (1, pair.$2)]) ...[
-              if (position > 0) const SizedBox(width: 10),
+            for (final (side, (:sound, thing: _, :word)) in things.indexed) ...[
+              if (side > 0) const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   children: [
                     ThingWindow(
-                      height: pair == null ? 240 : 190,
+                      height: isPair ? 190 : 240,
                       radius: 26,
                       hasBand: true,
                       padding: const EdgeInsets.all(8),
-                      child: Mouth(rule.id, position: position),
+                      child: SoundThing(rule.id, side: side),
                     ),
-                    if (sound != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text('/$sound/', style: AbrText.sounds.copyWith(fontSize: 22)),
-                      ),
+                    const SizedBox(height: 6),
+                    if (isPair) Text(sound, style: AbrText.sounds.copyWith(fontSize: 22)),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Flexible(child: Text(word, style: AbrText.english(20))),
+                        ListenButton(word, speaker: viewModel.speaker, strings: s),
+                      ],
+                    ),
                   ],
                 ),
               ),
             ],
           ],
         ),
-        if (pair == null)
+        if (!isPair)
           Padding(
-            padding: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.only(top: 4),
             child: Text(
               rule.ipa,
               textAlign: TextAlign.center,

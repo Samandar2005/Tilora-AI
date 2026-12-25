@@ -2,7 +2,7 @@
  * What every 3D part of the app shares: one WebGL canvas that moves from place to place, a loop that
  * draws only what somebody can see, and photographs of 3D things for places that need no motion.
  *
- * It replaces a 3D library: the silk, the mouth and the solids are parametric surfaces on plain
+ * It replaces a 3D library: the silk and the solids are parametric surfaces on plain
  * grids, so all of them together are smaller than the loader of one ready-made model.
  */
 

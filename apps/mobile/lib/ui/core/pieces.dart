@@ -250,26 +250,58 @@ class Thing extends StatelessWidget {
   );
 }
 
-/// The mouth while it says one of the 12 sounds. Pairs have two positions.
-class Mouth extends StatelessWidget {
-  const Mouth(this.ruleId, {super.key, this.position = 0});
+/// What stands for each of the 12 sounds, the same as in the web app: a thing whose name has the
+/// sound. Pairs have two; [sides] draws both of them.
+class SoundThing extends StatelessWidget {
+  const SoundThing(this.ruleId, {super.key, this.side = 0});
 
-  /// The two sounds of a pair, in the order of their positions.
-  static const Map<int, (String, String)> pairs = {
-    3: ('w', 'v'),
-    5: ('p', 'f'),
-    9: ('æ', 'e'),
-    10: ('ɪ', 'i:'),
+  /// The sound as it is written (empty when the rule is about more than one), the picture and the
+  /// word.
+  static const Map<int, List<({String sound, String thing, String word})>> all = {
+    1: [(sound: '', thing: 'thread', word: 'thread')],
+    2: [(sound: '', thing: 'weather', word: 'weather')],
+    3: [(sound: '/w/', thing: 'watch', word: 'watch'), (sound: '/v/', thing: 'vase', word: 'vase')],
+    4: [(sound: '', thing: 'house', word: 'house')],
+    5: [
+      (sound: '/p/', thing: 'plane', word: 'plane'),
+      (sound: '/f/', thing: 'phone', word: 'phone'),
+    ],
+    6: [(sound: '', thing: 'rocket', word: 'rocket')],
+    7: [(sound: '', thing: 'bag', word: 'bag')],
+    8: [(sound: '', thing: 'ring', word: 'ring')],
+    9: [(sound: '/æ/', thing: 'pan', word: 'pan'), (sound: '/e/', thing: 'pen', word: 'pen')],
+    10: [
+      (sound: '/ɪ/', thing: 'ship', word: 'ship'),
+      (sound: '/i:/', thing: 'sheep', word: 'sheep'),
+    ],
+    11: [(sound: '', thing: 'laptop', word: 'developer')],
+    12: [(sound: '', thing: 'piyola', word: 'a cup of tea')],
   };
 
+  static List<({String sound, String thing, String word})> of(int ruleId) =>
+      all[ruleId] ?? all[12]!;
+
   final int ruleId;
-  final int position;
+  final int side;
+
+  /// Both things of a pair, one behind the other; the only thing of the other sounds.
+  static Widget sides(int ruleId) => of(ruleId).length == 1
+      ? SoundThing(ruleId)
+      : Stack(
+          fit: StackFit.expand,
+          children: [
+            for (final (side, at) in const [Alignment.topLeft, Alignment.bottomRight].indexed)
+              FractionallySizedBox(
+                alignment: at,
+                widthFactor: 0.72,
+                heightFactor: 0.8,
+                child: SoundThing(ruleId, side: side),
+              ),
+          ],
+        );
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context).brightness == Brightness.dark ? 'dark' : 'light';
-    return Thing('mouth-$theme-$ruleId-$position');
-  }
+  Widget build(BuildContext context) => Thing(of(ruleId)[side].thing);
 }
 
 /// The window of night lapis in which 3D things stand.

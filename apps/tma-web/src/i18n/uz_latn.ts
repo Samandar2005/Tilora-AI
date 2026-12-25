@@ -223,7 +223,7 @@ export const uz_latn = {
   resultClear: (pct: number) => `Nutqingiz ${pct}% tushunarli`,
   share: 'Natijani ulashish',
   soundsTitle: 'O‘zbeklar uchun qiyin 12 tovush',
-  soundsSub: 'Tovushni bosing: og‘iz holati va misollarni ko‘rasiz.',
+  soundsSub: 'Tovushni bosing: qanday aytilishi va misollarni ko‘rasiz.',
   mistakeLabel: 'Ko‘p uchraydigan xato',
   heardInstead: (expected: string, heard: string) => `/${expected}/ o‘rniga /${heard}/ eshitildi`,
   notTested: 'Hali tekshirilmagan',
