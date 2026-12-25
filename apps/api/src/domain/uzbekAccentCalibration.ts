@@ -118,10 +118,14 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
     ? `Conversation Mode: ${presetDesc} Custom context: "${customDetail}".`
     : `Conversation Mode: ${presetDesc}`;
 
+  // A model that hears a clip tends to write down the learner's line it can read instead. Whoever only
+  // looks at the language of the clip gets the partner's side of the talk.
+  const isListening = !textOnly && analysisOnly;
   const historyLines = (params.history ?? [])
+    .filter((m) => !isListening || m.role === 'ai')
     .map((m) => `${m.role === 'user' ? 'Learner' : 'AI Partner'}: "${m.text}"`)
     .join('\n');
-  const earlierLine = params.earlier?.length
+  const earlierLine = params.earlier?.length && !isListening
     ? `Earlier in this talk the learner said: ${params.earlier.map((text) => `"${text}"`).join('; ')}\n`
     : '';
 
@@ -180,7 +184,7 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
 ${scenarioLine}
 ${expectedContext}
 Learner level: ${levelGuide(level)}. "ai_partner_reply" and the first of "next_reply_ideas" stay at this level; the second idea may be one level higher.
-${memoryBlock}${vocabBlock}${earlierLine}${historyLines ? `Recent Dialogue:\n${historyLines}\n` : ''}Target Accent: ${params.targetAccent}. Feedback Language: ${feedbackLanguage}.
+${memoryBlock}${vocabBlock}${earlierLine}${historyLines ? `Recent Dialogue:\n${historyLines}\n` : ''}${textOnly ? '' : 'THE ATTACHED CLIP is what the learner says now, after all lines above. Transcribe and rate only the clip; none of those lines is in it.\n'}Target Accent: ${params.targetAccent}. Feedback Language: ${feedbackLanguage}.
 
 STRICT COACHING & STYLE RULES:
 1. ${listenRule}

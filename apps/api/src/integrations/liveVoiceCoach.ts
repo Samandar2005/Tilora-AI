@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { detectAudioContainer } from '../audio/ramTranscoder.js';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { MistakeListSchema } from '../domain/mistakes.js';
+import { isSameSpeech } from '../domain/learnerText.js';
 import { getRuleById, type AccentTarget, type UiLang } from '../domain/phonetics.js';
 import {
   buildCalibratedLiveVoiceCoachPrompt,
@@ -302,6 +303,30 @@ export async function runDualVoiceCoachTurn(params: {
     return runTextLlmTurn(stt.transcript, stt.provider);
   };
 
+  /**
+   * Whether the model wrote down the clip and not a line of the talk. Its corrections and scores
+   * would belong to that line.
+   */
+  const wasListening = async (heard: string): Promise<boolean> => {
+    const isEarlierLine = (params.history ?? []).some(
+      ({ role, text }) => role === 'user' && isSameSpeech(text, heard),
+    );
+    // Without a second listener at hand, one is asked only when there is a reason
+    if (!params.transcribeFallbackFn && !isEarlierLine) return true;
+    const words = await (params.transcribeFallbackFn ?? transcribeWithFallback)({
+      audioBuffer: audioBuf,
+      mimeType: normalizedMime,
+      timeoutMs: 12_000,
+      sessionUuid,
+    }).then(
+      ({ transcript }) => transcript,
+      () => '',
+    );
+    if (!words.trim() || isSameSpeech(words, heard)) return true;
+    console.warn('[LiveVoiceCoach] Tahlil boshqa gapga tegishli, matndan qayta olinadi.');
+    return false;
+  };
+
   if (rawTextInput && !hasAudio) {
     const textResult = await runTextLlmTurn(rawTextInput, 'text');
     parsed = textResult.analysis;
@@ -430,7 +455,7 @@ export async function runDualVoiceCoachTurn(params: {
       }
     }
 
-    if (geminiParsed) {
+    if (geminiParsed && (await wasListening(geminiParsed.heard_transcript))) {
       parsed = geminiParsed;
     } else {
       const crossProvider = await runSttLlmFallback();

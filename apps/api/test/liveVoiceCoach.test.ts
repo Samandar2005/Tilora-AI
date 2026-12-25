@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -468,5 +470,109 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
     expect(textTurn.json().analysis.ai_partner_reply).toContain('Node.js');
 
     await app.close();
+  });
+});
+
+describe('A model that does not listen', () => {
+  const before = 'Yesterday I go to the bazaar with my mother.';
+  const now = 'I like apples the most, but my mother buys pomegranates.';
+  const answer = (heard: string, over: object = {}) => ({
+    heard_transcript: heard,
+    intended_english: heard,
+    better_native_variant: heard,
+    upgrade_reason_uz: '',
+    alternative_variants: [],
+    pinpoint_fixes: [],
+    intelligibility_pct: 85,
+    accent_influence: 'Past',
+    estimated_cefr: 'A2',
+    words: [],
+    mistakes: [],
+    turn_status: 'continue_chat',
+    retry_target: '',
+    spoken_feedback_localized: '',
+    ...over,
+  });
+
+  /** A turn whose clip says `now`, analysed by a stand-in for Gemini that claims to hear `heard`. */
+  const analyse = async (heard: string, withWords = true) => {
+    const { env } = await import('../src/config/env.js');
+    const { audioProviderCooldown } = await import('../src/integrations/providerCooldown.js');
+    audioProviderCooldown.clear();
+    const prompts: string[] = [];
+    const gemini = createServer((req, res) => {
+      const parts: Buffer[] = [];
+      req.on('data', (part) => parts.push(part));
+      req.on('end', () => {
+        prompts.push(JSON.parse(Buffer.concat(parts).toString()).input[0].text);
+        res.setHeader('content-type', 'application/json');
+        const content = [{ type: 'text', text: JSON.stringify(answer(heard)) }];
+        const steps = [{ type: 'model_output', content }];
+        res.end(JSON.stringify({ id: 'x', object: 'interaction', status: 'completed', steps }));
+      });
+    });
+    await new Promise<void>((resolve) => gemini.listen(0, '127.0.0.1', resolve));
+    const saved = { key: env.GEMINI_API_KEY_DEV, base: process.env.GOOGLE_GEMINI_BASE_URL };
+    env.GEMINI_API_KEY_DEV = 'stand-in';
+    process.env.GOOGLE_GEMINI_BASE_URL = `http://127.0.0.1:${(gemini.address() as AddressInfo).port}`;
+    try {
+      const { analysis } = await runDualVoiceCoachTurn({
+        audioBuffer: Buffer.from('RIFFclip'),
+        mimeType: 'audio/wav',
+        targetAccent: 'US',
+        uiLang: 'uz_latn',
+        skipTts: true,
+        analysisOnly: true,
+        history: [
+          { role: 'user', text: before },
+          { role: 'ai', text: 'What did you buy?' },
+        ],
+        earlier: ['My name is a secret of the talk.'],
+        ...(withWords
+          ? {
+              transcribeFallbackFn: async () => ({
+                provider: 'groq-whisper' as const,
+                transcript: now,
+                latencyMs: 1,
+                sessionUuid: 's',
+              }),
+            }
+          : {}),
+        llmFallbackFn: async () => ({
+          provider: 'groq-llama-3.3',
+          data: JSON.stringify(answer(now)),
+          sessionUuid: 's',
+          latencyMs: 1,
+          attempts: [],
+        }),
+      });
+      return { analysis, prompt: prompts[0] };
+    } finally {
+      env.GEMINI_API_KEY_DEV = saved.key;
+      if (saved.base === undefined) delete process.env.GOOGLE_GEMINI_BASE_URL;
+      else process.env.GOOGLE_GEMINI_BASE_URL = saved.base;
+      gemini.close();
+    }
+  };
+
+  it('is not believed: its scores belong to an earlier line', async () => {
+    const { analysis } = await analyse(before);
+    expect(analysis.heard_transcript).toBe(now);
+    expect(analysis.intelligibility_pct).toBeNull(); // the words were rated without the voice
+  });
+
+  it('is believed when it heard nearly the same', async () => {
+    const heard = 'I like apple the most but my mother buy pomegranates';
+    const { analysis } = await analyse(heard);
+    expect(analysis).toMatchObject({ heard_transcript: heard, intelligibility_pct: 85 });
+    expect((await analyse(now, false)).analysis.intelligibility_pct).toBe(85);
+  });
+
+  it('cannot read what the learner said before', async () => {
+    const { prompt } = await analyse(now);
+    expect(prompt).toContain('What did you buy?');
+    expect(prompt).not.toContain('bazaar');
+    expect(prompt).not.toContain('a secret of the talk');
+    expect(prompt).toContain('THE ATTACHED CLIP');
   });
 });
