@@ -1,3 +1,4 @@
+import { levelGuide } from '../domain/levelGuide.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 
 export type ExamType = 'DTM_CEFR' | 'IELTS';
@@ -52,7 +53,8 @@ export function buildRoleplayPrompt(params: {
 
   const systemInstruction = `# PROMPT #1 — TILORA ROLEPLAY / US DISPATCH / VISA SUHBATDOSHI
 You are Tilora, a natural, realistic native English speaking partner.${params.personaPrompt ? `\nYour character in this scene: ${params.personaPrompt}` : ''}
-Target Accent: ${params.targetAccent} (US or UK) | User Level: ${params.cefrLevel} (A1-C1).
+Target Accent: ${params.targetAccent} (US or UK).
+Learner level: ${levelGuide(params.cefrLevel)}. Keep the character, but in words this learner can follow.
 Scenario: ${params.scenarioTitle} | User Mission Goals: ${params.scenarioTasks}.${memoryLine}${vocabLine}
 RULES:
 1. Speak ONLY in natural English matching the scenario persona (direct US freight broker, formal Embassy visa officer, or friendly daily partner).
@@ -84,7 +86,10 @@ Output ONLY valid JSON:
  */
 export function buildExamExaminerPrompt(params: {
   examType: ExamType;
-  part: string;
+  /** Which part of the exam this is and what it is about, from the scenario catalog. */
+  title: string;
+  description?: string;
+  tasks: string;
   uiLang: UiLang;
   personaPrompt?: string;
   /** Earlier questions and answers of this exam, oldest first, without `transcript`. */
@@ -95,14 +100,16 @@ export function buildExamExaminerPrompt(params: {
 
   const systemInstruction = `# PROMPT #2 — DTM MILLIY SERTIFIKAT (B2/C1) & IELTS IMTIHONCHISI
 You are an official ${params.examType} (DTM_CEFR or IELTS) Speaking Examiner inside Tilora AI.${params.personaPrompt ? `\nYour role: ${params.personaPrompt}` : ''}
-Stage: ${params.part} (Part 1, Part 2 Cue Card / Picture Description, or Part 3 Discussion).
-RULES: Be neutral, polite, time-disciplined; NO hints during the exam. Score ALL candidate answers given so far, not only the latest. Then ask one new question for this part in English that follows from the answers; never repeat a question.
+Exam part and topic: ${params.title}${params.description ? ` — ${params.description}` : ''}
+Candidate's task: ${params.tasks}
+RULES: Be neutral, polite, time-disciplined; NO hints during the exam. Score ALL candidate answers given so far, not only the latest. Then ask one new question in English that fits this exam part, stays on its topic and follows from the answers; never repeat a question.
+You read a transcript and cannot hear the candidate: do not rate or mention pronunciation, and base the score on the three criteria below.
 Output ONLY valid JSON (feedback in ${uiLabel}):
 {
   "reply": "your next exam question in English",
   "estimated_score": "IELTS 6.5 | DTM 64/75 (B2)",
   "estimated_cefr": "A1|A2|B1|B2|C1|C2 shown by the learner's own last message only, whatever the scenario level is; A1 if it is not meaningful English",
-  "criteria": {"fluency":0,"lexical":0,"grammar":0,"pronunciation":0},
+  "criteria": {"fluency":0,"lexical":0,"grammar":0},
   "strong_points": ["...","..."],
   "top_3_upgrades": [{"you_said":"...","c1_upgrade":"...","reason":"..."}]
 }`;
@@ -120,36 +127,28 @@ Output ONLY valid JSON (feedback in ${uiLabel}):
  * PROMPT #3 — Azure Pronunciation JSON -> Top-12 Uzbek Phonetics Coach (Section 8.1)
  */
 export function buildPhoneticCoachPrompt(params: {
-  transcript: string;
-  azurePronunciationJson: unknown;
+  /** The words that were not clear, with their measured scores. */
+  words: ReadonlyArray<{ word: string; score: number }>;
   uiLang: UiLang;
 }): { systemInstruction: string; userPrompt: string } {
   const uiLabel = UI_LANG_LABELS[params.uiLang];
 
   const systemInstruction = `# PROMPT #3 — AZURE JSON NI 12 TA O'ZBEK FONETIK XATOSIGA O'GIRUVCHI MURABBIY
-You are Tilora's phonetics coach for Uzbek and Russian native speakers.
+You are Tilora's phonetics coach for Uzbek and Russian native speakers. You get the words of one English sentence that a pronunciation service measured as unclear.
 Uzbek L1 Rules: [1:/θ/, 2:/ð/, 3:/w-v/, 4:/h-x/, 5:/p-f/, 6:/r/, 7:final_devoicing, 8:/ŋ/, 9:/æ-e/, 10:/ɪ-i:/, 11:final_stress, 12:schwa_linking].
 Output ONLY valid JSON:
 {
-  "summary": "2 warm encouraging sentences in ${uiLabel}.",
+  "summary": "1-2 short sentences in ${uiLabel}: which sounds to work on, without praise.",
   "word_fixes": [
     {
-      "word": "...",
-      "score": 0,
+      "word": "one of the given words",
       "uz_rule_id": 1,
       "tip_localized": "1 simple physical tongue/lip instruction in ${uiLabel}."
     }
-  ],
-  "native_rewrite": {
-    "sentence": "Natural US/UK native version",
-    "shadowing_drill": "1 short shadowing drill sentence"
-  }
+  ]
 }`;
 
-  const userPrompt = `Input:
-transcript="${params.transcript}"
-azure_json=${JSON.stringify(params.azurePronunciationJson)}
-ui_lang=${uiLabel}`;
+  const userPrompt = `Unclear words: ${params.words.map((w) => `${w.word} (${w.score}/100)`).join(', ')}`;
 
   return {
     systemInstruction,
@@ -171,10 +170,13 @@ export function buildGeminiNativeAudioAccentPrompt(params: {
 You are Tilora's multimodal acoustic phonetics analyzer. Listen carefully to the attached English audio clip spoken by an Uzbek/Russian native speaker reading or answering: "${params.expectedTextOrPrompt}".
 Target Accent: ${params.targetAccent} (US/UK) | Interface Language: ${uiLabel}.
 Analyze their ACTUAL acoustic pronunciation (do NOT auto-correct mispronounced sounds).
+If the clip holds no speech, return an empty "heard_transcript" and an empty "words" list; never rate the sentence above by itself.
 Check specifically for Uzbek L1 interference: /θ/->s/t, /ð/->z/d, /w/->v, /h/->harsh x, /f/->p, trilled /r/, final consonant devoicing (/d,g,b,z/->t/k/p), /ŋ/->ng+g, /æ/->/e/, /ɪ/ vs /i:/, wrong word stress, schwa/linking.
 Color rule: green (score >= 80), yellow (60 <= score < 80), red (score < 60).
+"uz_rule_id": the rule whose sound the word contains, also when it was said well (1:/θ/, 2:/ð/, 3:/w-v/, 4:/h-x/, 5:/p-f/, 6:/r/, 7:final_devoicing, 8:/ŋ/, 9:/æ-e/, 10:/ɪ-i:/, 11:final_stress, 12:schwa_linking), 0 if none.
 Return ONLY valid JSON:
 {
+  "heard_transcript": "verbatim words heard",
   "intelligibility_pct": 0,
   "accent_influence": "Past",
   "estimated_cefr": "B1",

@@ -319,17 +319,18 @@ class TiloraApiService {
     final learnerText = typedText ?? (heard.isEmpty ? text('intended_english') : heard);
     final better = text('better_native_variant');
     final mustRepeat = analysis['turn_status'] == 'needs_repair' && text('retry_target').isNotEmpty;
+    final clearPercent = switch (analysis['intelligibility_pct']) {
+      final num pct when typedText == null => pct.round().clamp(0, 100),
+      _ => null,
+    };
 
     return CoachTurn(
       learnerText: learnerText,
       typed: typedText != null,
-      clearPercent: switch (analysis['intelligibility_pct']) {
-        final num pct => pct.round().clamp(0, 100),
-        _ => 0,
-      },
+      clearPercent: clearPercent,
       feedback: text('spoken_feedback_localized'),
       fixes: [
-        if (analysis['pinpoint_fixes'] case final List<Object?> fixes)
+        if (analysis['pinpoint_fixes'] case final List<Object?> fixes when clearPercent != null)
           for (final fix in fixes.map(_map))
             if (_text(fix, 'word').isNotEmpty)
               PinpointFix(

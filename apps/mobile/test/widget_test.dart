@@ -76,6 +76,29 @@ void main() {
       expect(app.player.isPlaying, isTrue);
     });
 
+    testWidgets('a voice that was not rated is explained, a typed answer is not', (tester) async {
+      await open(tester, token: 'saved');
+      app.server.answers['POST /api/v1/coach/live-voice-turn'] =
+          (_) => jsonAnswer(coachAnswer(clear: null));
+      await tester.tap(button(Tr.micStart));
+      await pumps(tester);
+      app.recorder.hear(pcm(1500));
+      app.recorder.hear(silence(1000));
+      await pumps(tester);
+      expect(text(Tr.notRated), findsOneWidget);
+      expect(find.textContaining('%'), findsNothing);
+      expect(find.text('Why do you like it?'), findsOneWidget);
+
+      app.player.finish();
+      await pumps(tester);
+      app.player.finish();
+      await pumps(tester);
+      await app.viewModel.coach.sendText('Typed answer');
+      await pumps(tester);
+      expect(find.text('Typed answer'), findsOneWidget);
+      expect(text(Tr.notRated), findsNothing); // the older feedback is folded away
+    });
+
     testWidgets('earlier turns stay visible, with the partner’s last line next to the microphone',
         (tester) async {
       await open(tester, token: 'saved');

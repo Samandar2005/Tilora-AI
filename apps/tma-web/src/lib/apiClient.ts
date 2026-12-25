@@ -513,7 +513,7 @@ export async function sendLiveVoiceCoachTurn(params: {
           expectedText: params.expectedText ?? '',
           conversationContext: params.conversationContext ?? '',
           repairTarget: params.repairTarget ?? '',
-          history: (params.history ?? []).slice(-6),
+          history: params.history ?? [],
           activeSpeechSec: 0,
           targetAccent: params.targetAccent,
           uiLang: params.uiLang,
@@ -533,7 +533,7 @@ export async function sendLiveVoiceCoachTurn(params: {
   if (params.conversationContext) form.append('conversationContext', params.conversationContext);
   if (params.repairTarget) form.append('repairTarget', params.repairTarget);
   if (params.history && params.history.length > 0) {
-    form.append('historyJson', JSON.stringify(params.history.slice(-6)));
+    form.append('historyJson', JSON.stringify(params.history));
   }
   form.append('activeSpeechSec', String(params.activeSpeechSec));
   form.append('targetAccent', params.targetAccent);

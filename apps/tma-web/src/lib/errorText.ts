@@ -12,9 +12,11 @@ export function errorText(err: unknown, t: TranslationPack): string {
     TOO_MANY_ATTEMPTS: t.errTooMany,
     RESET_LINK_INVALID: t.errResetLink,
     MAIL_NOT_CONFIGURED: t.errMailOff,
+    PRONUNCIATION_UNAVAILABLE: t.errNotRated,
   };
   if (known[err.code]) return known[err.code];
   if (err.status === 409) return t.errTaken;
+  if (err.status === 422) return t.errNoSpeech;
   if (err.status >= 500 || err.code === 'VALIDATION_ERROR') return t.error;
   return err.message; // written by the API for the learner
 }

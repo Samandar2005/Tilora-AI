@@ -44,6 +44,7 @@ describe('Tilora Fastify API Endpoints', () => {
           },
         ],
         summary_localized: 'Yaxshi boshlanish! /θ/ tovushini mashq qiling.',
+        sounds: [{ ruleId: 1, score: 52 }],
         accentProvider: 'gemini-native-audio',
         sessionUuid: 'anon-1',
         latencyMs: 320,

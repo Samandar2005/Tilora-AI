@@ -47,9 +47,11 @@ class CoachTurn {
 
   final String learnerText;
 
-  /// Typed answers have no pronunciation, so [clearPercent] and [fixes] say nothing about them.
   final bool typed;
-  final int clearPercent;
+
+  /// How clear the voice was, or `null` when it was not rated: the answer was typed, or the AI got
+  /// only its words. Then there are no [fixes] either.
+  final int? clearPercent;
   final String feedback;
   final List<PinpointFix> fixes;
 

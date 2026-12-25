@@ -37,6 +37,7 @@ const accentResult = {
   accent_influence: "O'rta",
   estimated_cefr: 'B1' as const,
   words: [],
+  sounds: [],
   summary_localized: 'ok',
   accentProvider: 'test',
   sessionUuid: 'test',

@@ -98,6 +98,8 @@ export const en: TranslationPack = {
   sampleSlow: 'Slow',
   replayFeedback: 'Hear the feedback',
   tapWord: 'Tap a word to see how to say it',
+  notRated:
+    'This time the AI only got your words and couldn’t listen to your voice, so pronunciation was not rated.',
 
   wordsTitle: 'Words',
   reviewTitle: (n) => `${n} ${n === 1 ? 'word is' : 'words are'} ready to review`,
@@ -142,12 +144,14 @@ export const en: TranslationPack = {
   testAnalyzing: 'Checking your sounds',
   testAnother: 'Another sentence',
   testAgain: 'Read it again',
-  testsLeft: (n) => (n > 0 ? `${n} ${n === 1 ? 'check' : 'checks'} left today` : 'Today’s check is done'),
+  testsLeft: (n) =>
+    n > 0 ? `${n} ${n === 1 ? 'check' : 'checks'} left today` : 'Today’s check is done',
   resultClear: (pct) => `Your speech is ${pct}% clear`,
   share: 'Share the result',
   soundsTitle: '12 sounds that are hard for Uzbek speakers',
   soundsSub: 'Tap a sound to see the mouth position and examples.',
   mistakeLabel: 'Common mistake',
+  heardInstead: (expected, heard) => `/${heard}/ was heard instead of /${expected}/`,
   notTested: 'Not checked yet',
 
   scenesTitle: 'Scenes',
@@ -163,6 +167,7 @@ export const en: TranslationPack = {
   hintMedium: 'Medium',
   hintNative: 'Natural',
   examScore: 'Score so far',
+  examNoVoice: 'The score is based on your words. Pronunciation is not included.',
   dockTapStop: 'Tap again when you finish',
 
   accountTitle: 'Profile',
@@ -217,6 +222,9 @@ export const en: TranslationPack = {
   errTaken: 'This username or email is taken.',
   errResetLink: 'This link has expired or was already used. Ask for a new one.',
   errMailOff: 'Password recovery by email is not available yet.',
+  errNoSpeech: 'We couldn’t hear you. Speak closer to the microphone and try again.',
+  errNotRated:
+    'Pronunciation can’t be rated right now. This test doesn’t count, so try again a little later.',
   statClarity: 'Average clarity',
   statTurns: 'Turns spoken',
   statXp: 'Experience (XP)',

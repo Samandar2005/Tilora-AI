@@ -277,3 +277,26 @@ export const POC_DIAGNOSTIC_SENTENCES: readonly PocDiagnosticSentence[] = [
   { id: 14, domain: 'DTM_C1', targetRules: [9, 11, 12], text: 'Every candidate deserves an equal salary and a fair opportunity.' },
   { id: 15, domain: 'IT', targetRules: [3, 5, 6], text: 'We verify every voice feature very carefully before release.' },
 ] as const;
+
+const TEST_SENTENCES_PER_DAY = 3;
+
+/**
+ * Sentences for one day's pronunciation test. They change every day until all have been used, and
+ * a learner with a weak sound gets a sentence full of it first, also a different one each day.
+ */
+export function pickTestSentences(
+  stats: ReadonlyArray<{ ruleId: number; attempts: number; avgScore: number }>,
+  dateKey: string,
+): PocDiagnosticSentence[] {
+  const all = POC_DIAGNOSTIC_SENTENCES;
+  const day = Math.floor(Date.parse(dateKey) / 86_400_000);
+  const from = (day * TEST_SENTENCES_PER_DAY) % all.length;
+  const ofTheDay = [...all.slice(from), ...all.slice(0, from)];
+
+  const [weakest] = stats
+    .filter((s) => s.attempts > 0 && s.avgScore < 80)
+    .sort((a, b) => a.avgScore - b.avgScore);
+  const withWeakSound = weakest ? all.filter((s) => s.targetRules.includes(weakest.ruleId)) : [];
+  const first = withWeakSound.length > 0 ? [withWeakSound[day % withWeakSound.length]] : [];
+  return [...new Set([...first, ...ofTheDay])].slice(0, TEST_SENTENCES_PER_DAY);
+}

@@ -188,9 +188,9 @@ class _TurnViewState extends State<_TurnView> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 8,
                 children: [
-                  if (!turn.typed)
+                  if (turn.clearPercent case final pct?)
                     Text(
-                      s(Tr.clearPercent, {'pct': turn.clearPercent}),
+                      s(Tr.clearPercent, {'pct': pct}),
                       style: const TextStyle(fontSize: 13, color: TiloraTheme.mutedText),
                     ),
                   TextButton.icon(
@@ -249,7 +249,9 @@ class _Feedback extends StatelessWidget {
                 icon: const Icon(Icons.volume_up_outlined, size: 20),
                 label: Text(s(Tr.listenFeedback)),
               ),
-            if (!turn.typed && turn.fixes.isNotEmpty) ...[
+            if (!turn.typed && turn.clearPercent == null)
+              Text(s(Tr.notRated), style: const TextStyle(color: TiloraTheme.mutedText)),
+            if (turn.fixes.isNotEmpty) ...[
               const SizedBox(height: 10),
               Text(s(Tr.fixesTitle), style: heading),
               for (final fix in turn.fixes)

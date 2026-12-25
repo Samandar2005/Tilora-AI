@@ -216,6 +216,16 @@ void main() {
       expect(coach.turns, hasLength(3));
       expect(coach.turns.last.typed, isTrue);
       expect(coach.turns.last.learnerText, 'Because it saves time.');
+      expect(coach.turns.last.clearPercent, isNull); // whatever number the answer carries
+    });
+
+    test('shows no score and no sound advice when the voice was not rated', () async {
+      app.server.answers['POST /api/v1/coach/live-voice-turn'] =
+          (_) => jsonAnswer(coachAnswer(clear: null));
+      await speak();
+      expect(coach.turns.single.clearPercent, isNull);
+      expect(coach.turns.single.fixes, isEmpty);
+      expect(coach.turns.single.partnerReply, 'Why do you like it?');
     });
 
     test('a new conversation starts a new thread', () async {

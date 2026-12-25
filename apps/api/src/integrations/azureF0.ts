@@ -1,34 +1,84 @@
 import { env } from '../config/env.js';
 import type { AccentTarget } from '../domain/phonetics.js';
+import { ruleOfSound, soundSymbol, type MeasuredSound } from '../domain/sounds.js';
 
-export interface AzurePronunciationWord {
-  Word: string;
-  PronunciationAssessment?: {
-    AccuracyScore?: number;
-    ErrorType?: string;
-  };
-  Phonemes?: Array<{
-    Phoneme: string;
-    PronunciationAssessment?: {
-      AccuracyScore?: number;
-    };
-  }>;
+interface AzureScores {
+  PronScore?: number;
+  AccuracyScore?: number;
+  ErrorType?: string;
+  /** Sounds the voice came closest to, best match first. Only for American English. */
+  NBestPhonemes?: Array<{ Phoneme: string; Score: number }>;
 }
 
-export interface AzurePronunciationResult {
-  RecognitionStatus: string;
+/** REST answers carry the scores on the item itself, SDK ones inside `PronunciationAssessment`. */
+type Scored<T> = T & AzureScores & { PronunciationAssessment?: AzureScores };
+
+export interface AzurePronunciationAnswer {
+  RecognitionStatus?: string | number;
   DisplayText?: string;
   Duration?: number;
-  NBest?: Array<{
-    Display?: string;
-    PronunciationAssessment?: {
-      AccuracyScore?: number;
-      FluencyScore?: number;
-      CompletenessScore?: number;
-      PronScore?: number;
-    };
-    Words?: AzurePronunciationWord[];
-  }>;
+  NBest?: Array<
+    Scored<{ Words?: Array<Scored<{ Word: string; Phonemes?: Array<Scored<{ Phoneme?: string }>> }>> }>
+  >;
+}
+
+export interface MeasuredWord {
+  word: string;
+  score: number;
+  /** The word is in the sentence but was not said. */
+  skipped: boolean;
+  /** Empty when Azure does not name the sounds, as in British English. */
+  sounds: MeasuredSound[];
+}
+
+export interface MeasuredPronunciation {
+  score: number;
+  words: MeasuredWord[];
+}
+
+const scoresOf = (item: Scored<object>): AzureScores => ({ ...item, ...item.PronunciationAssessment });
+
+/**
+ * Reads what Azure measured. Returns `null` when the clip holds no speech, and throws when there is
+ * no score: a missing score must never turn into an invented one.
+ */
+export function readAzurePronunciation(
+  answer: AzurePronunciationAnswer,
+): MeasuredPronunciation | null {
+  if (['InitialSilenceTimeout', 'BabbleTimeout'].includes(String(answer.RecognitionStatus))) {
+    return null;
+  }
+  const best = answer.NBest?.[0];
+  const overall = best && (scoresOf(best).PronScore ?? scoresOf(best).AccuracyScore);
+  if (!best || overall === undefined) {
+    throw new Error(`Azure gave no pronunciation score (${answer.RecognitionStatus})`);
+  }
+
+  const words = (best.Words ?? []).flatMap((item): MeasuredWord[] => {
+    const { AccuracyScore, ErrorType } = scoresOf(item);
+    if (ErrorType === 'Insertion') return []; // said, but not part of the sentence
+    if (ErrorType === 'Omission') return [{ word: item.Word, score: 0, skipped: true, sounds: [] }];
+    if (AccuracyScore === undefined) return [];
+
+    const phonemes = item.Phonemes ?? [];
+    const sounds = phonemes.flatMap((phoneme, idx): MeasuredSound[] => {
+      const scores = scoresOf(phoneme);
+      if (!phoneme.Phoneme || scores.AccuracyScore === undefined) return [];
+      const sound = soundSymbol(phoneme.Phoneme);
+      const closest = soundSymbol(scores.NBestPhonemes?.[0]?.Phoneme ?? '');
+      const heard = closest && closest !== sound ? closest : null;
+      return [
+        {
+          sound,
+          score: Math.round(scores.AccuracyScore),
+          heard,
+          ruleId: ruleOfSound(sound, heard, idx === phonemes.length - 1),
+        },
+      ];
+    });
+    return [{ word: item.Word, score: Math.round(AccuracyScore), skipped: false, sounds }];
+  });
+  return { score: Math.round(overall), words };
 }
 
 /**
@@ -36,7 +86,8 @@ export interface AzurePronunciationResult {
  * and enforces automatic switchover to Gemini Native Audio at 85% (Section 8.2 #4).
  */
 export class AzureF0QuotaTracker {
-  private usedSecondsThisMonth = 0;
+  private usedSeconds = 0;
+  private month = '';
 
   constructor(
     private readonly monthlyLimitSec: number = env.AZURE_F0_MONTHLY_LIMIT_SEC,
@@ -44,15 +95,21 @@ export class AzureF0QuotaTracker {
   ) {}
 
   public recordUsage(seconds: number): void {
-    this.usedSecondsThisMonth += Math.max(0, seconds);
+    this.usedSeconds = this.getUsedSeconds() + Math.max(0, seconds);
   }
 
-  public getUsedSeconds(): number {
-    return this.usedSecondsThisMonth;
+  /** Seconds used in the current month: Azure starts a new quota on the first day of each. */
+  public getUsedSeconds(now: Date = new Date()): number {
+    const month = now.toISOString().slice(0, 7);
+    if (month !== this.month) {
+      this.month = month;
+      this.usedSeconds = 0;
+    }
+    return this.usedSeconds;
   }
 
   public getUsageRatio(): number {
-    return this.usedSecondsThisMonth / this.monthlyLimitSec;
+    return this.getUsedSeconds() / this.monthlyLimitSec;
   }
 
   public isNearMonthlyLimit(): boolean {
@@ -66,16 +123,20 @@ export function isAzureF0Configured(): boolean {
   return Boolean(env.AZURE_SPEECH_KEY.trim() && env.AZURE_SPEECH_REGION.trim());
 }
 
+/** Longest clip the short-audio REST API scores for pronunciation. */
+export const AZURE_PRONUNCIATION_MAX_SEC = 30;
+
 /**
  * Assesses WAV (16kHz PCM) audio pronunciation via Azure Speech F0 REST API.
  * Never persists audio to disk; works strictly with in-memory Buffers.
+ * Returns `null` when the clip holds no speech.
  */
 export async function assessPronunciationWithAzureF0(params: {
   wavBuffer: Buffer;
   referenceText: string;
   targetAccent: AccentTarget;
   timeoutMs?: number;
-}): Promise<AzurePronunciationResult> {
+}): Promise<MeasuredPronunciation | null> {
   if (!isAzureF0Configured()) {
     throw new Error('Azure Speech F0 is not configured');
   }
@@ -87,6 +148,8 @@ export async function assessPronunciationWithAzureF0(params: {
     Granularity: 'Phoneme',
     Dimension: 'Comprehensive',
     EnableMiscue: true,
+    // Azure tells which sound was said instead only in American English
+    ...(locale === 'en-US' ? { NBestPhonemeCount: 5 } : {}),
   };
   const paHeader = Buffer.from(JSON.stringify(paConfig), 'utf8').toString('base64');
 
@@ -116,10 +179,9 @@ export async function assessPronunciationWithAzureF0(params: {
       throw err;
     }
 
-    const result = (await response.json()) as AzurePronunciationResult;
-    const durationSec = result.Duration ? result.Duration / 10_000_000 : 15;
-    azureQuotaTracker.recordUsage(durationSec);
-    return result;
+    const answer = (await response.json()) as AzurePronunciationAnswer;
+    azureQuotaTracker.recordUsage(answer.Duration ? answer.Duration / 10_000_000 : 15);
+    return readAzurePronunciation(answer);
   } finally {
     clearTimeout(timer);
   }

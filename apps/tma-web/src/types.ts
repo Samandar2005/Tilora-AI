@@ -60,6 +60,8 @@ export interface WordAssessment {
   color: 'green' | 'yellow' | 'red';
   uz_rule_id: number | null;
   tip_localized: string;
+  /** The sound that slipped and the one heard instead, when that was measured. */
+  sound?: { expected: string; heard: string };
 }
 
 export interface AccentAnalysisResult {
@@ -138,7 +140,8 @@ export interface ChatTurnItem {
   nextReplyIdeas?: NextReplyIdea[];
   turnStatus: LiveTurnStatus;
   retryTarget: string;
-  intelligibilityPct: number;
+  /** Use `clarityOf`: typed turns of older conversations carry a meaningless number here. */
+  intelligibilityPct: number | null;
   cefr: string;
   latencyMs?: number;
   /** The learner typed this turn, so it has no pronunciation to score. */
@@ -165,8 +168,10 @@ export interface ChatThreadSummary {
   updatedAt: string;
 }
 
-export interface ChatThreadDetail
-  extends Omit<ChatThreadSummary, 'turnsCount' | 'lastMessagePreview'> {
+export interface ChatThreadDetail extends Omit<
+  ChatThreadSummary,
+  'turnsCount' | 'lastMessagePreview'
+> {
   userId: string;
   turnsJson: ChatTurnItem[];
   historyJson: Array<{ role: 'user' | 'ai'; text: string }>;
@@ -280,9 +285,10 @@ export interface LiveVoiceCoachResponse {
     upgrade_reason_uz: string;
     alternative_variants: AlternativeVariant[];
     pinpoint_fixes: PinpointFix[];
-    intelligibility_pct: number;
+    /** `null` when nobody listened to the voice. */
+    intelligibility_pct: number | null;
     accent_influence: string;
-    estimated_cefr: 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+    estimated_cefr: 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2' | null;
     words: WordAssessment[];
     turn_status: LiveTurnStatus;
     retry_target: string;

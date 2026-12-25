@@ -206,6 +206,7 @@ Map<String, Object?> coachAnswer({
   String threadId = 'thread-1',
   String? feedbackVoice = 'uz voice',
   String? englishVoice = 'en voice',
+  num? clear = 81.6,
 }) =>
     {
       'analysis': {
@@ -216,7 +217,7 @@ Map<String, Object?> coachAnswer({
         'pinpoint_fixes': [
           {'word': 'think', 'wrong_part': 's', 'how_to_fix_uz': 'Til uchini tishlar orasiga qo‘ying'},
         ],
-        'intelligibility_pct': 81.6,
+        'intelligibility_pct': clear,
         'estimated_cefr': 'B1',
         'turn_status': repeat.isEmpty ? 'continue_chat' : 'needs_repair',
         'retry_target': repeat,

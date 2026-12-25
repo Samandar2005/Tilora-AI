@@ -38,6 +38,20 @@ const UzRuleIdSchema = z.preprocess((val) => {
   return Number.isInteger(n) && n >= 1 && n <= 12 ? n : null;
 }, z.number().int().min(1).max(12).nullable());
 
+/** A score from 0 to 100. "82" and "82%" count too; anything else is no score at all. */
+const PercentSchema = z.preprocess(
+  (val) => (typeof val === 'string' ? Number.parseFloat(val) : val),
+  z.number().min(0).max(100),
+);
+
+const RatedWordSchema = z.object({
+  word: z.string(),
+  score: PercentSchema,
+  color: z.enum(['green', 'yellow', 'red']).catch('yellow'),
+  uz_rule_id: UzRuleIdSchema.optional().default(null),
+  tip_localized: z.string().optional().default('').catch(''),
+});
+
 export const LiveVoiceAnalysisSchema = z.object({
   heard_transcript: z.string().catch(''),
   intended_english: z.string().catch(''),
@@ -64,22 +78,19 @@ export const LiveVoiceAnalysisSchema = z.object({
     .optional()
     .default([])
     .catch([]),
-  intelligibility_pct: z.coerce.number().min(0).max(100).catch(75),
-  accent_influence: z.string().catch("O'rta"),
-  estimated_cefr: z.enum(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']).catch('B1'),
+  /** `null` when nobody listened to the voice: the turn was typed, or the AI only got its words. */
+  intelligibility_pct: PercentSchema.nullable().catch(null),
+  accent_influence: z.string().catch(''),
+  estimated_cefr: z.enum(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']).nullable().catch(null),
   words: z
-    .array(
-      z.object({
-        word: z.string(),
-        score: z.coerce.number().min(0).max(100).catch(70),
-        color: z.enum(['green', 'yellow', 'red']).catch('yellow'),
-        uz_rule_id: UzRuleIdSchema.optional().default(null),
-        tip_localized: z.string().optional().default('').catch(''),
+    .array(z.unknown())
+    .catch([])
+    .transform((items) =>
+      items.flatMap((item) => {
+        const word = RatedWordSchema.safeParse(item);
+        return word.success ? [word.data] : []; // a word without a score is left out, not guessed
       }),
-    )
-    .optional()
-    .default([])
-    .catch([]),
+    ),
   turn_status: z
     .enum(['needs_repair', 'fixed_and_continue', 'continue_chat'])
     .catch('continue_chat'),
@@ -102,6 +113,17 @@ export const LiveVoiceAnalysisSchema = z.object({
 });
 
 export type LiveVoiceAnalysis = z.infer<typeof LiveVoiceAnalysisSchema>;
+
+/** Drops everything about the voice from an answer of a model that only read the words. */
+function withoutPronunciation(analysis: LiveVoiceAnalysis): LiveVoiceAnalysis {
+  return {
+    ...analysis,
+    intelligibility_pct: null,
+    accent_influence: '',
+    words: [],
+    pinpoint_fixes: [],
+  };
+}
 
 export interface DualVoiceTurnResult {
   analysis: LiveVoiceAnalysis;
@@ -177,6 +199,9 @@ export async function runDualVoiceCoachTurn(params: {
   conversationContext?: string;
   repairTarget?: string;
   history?: LiveCoachTurnMessage[];
+  /** What the learner said earlier in a long talk, before `history`. */
+  earlier?: string[];
+  cefrLevel?: string;
   learnerMemory?: PromptLearnerMemoryContext | null;
   targetVocab?: PromptTargetVocabItem[];
   targetAccent: AccentTarget;
@@ -196,45 +221,24 @@ export async function runDualVoiceCoachTurn(params: {
   const start = performance.now();
   const sessionUuid = params.sessionUuid ?? createAnonymousSessionUuid();
 
-  const sanitizedExpected = params.expectedText
-    ? sanitizeTextForFreeAi(params.expectedText, sessionUuid).sanitizedText
-    : undefined;
-  const sanitizedContext = params.conversationContext
-    ? sanitizeTextForFreeAi(params.conversationContext, sessionUuid).sanitizedText
-    : undefined;
-  const sanitizedRepair = params.repairTarget
-    ? sanitizeTextForFreeAi(params.repairTarget, sessionUuid).sanitizedText
-    : undefined;
-  const sanitizedHistory = (params.history ?? []).slice(-6).map((item) => ({
-    role: item.role,
-    text: sanitizeTextForFreeAi(item.text, sessionUuid).sanitizedText,
-  }));
-
-  const sanitizedMemory: PromptLearnerMemoryContext | null = params.learnerMemory
-    ? {
-        personaSummary: sanitizeTextForFreeAi(params.learnerMemory.personaSummary, sessionUuid)
-          .sanitizedText,
-        knownFacts: params.learnerMemory.knownFacts
-          .slice(0, 6)
-          .map((f) => sanitizeTextForFreeAi(f, sessionUuid).sanitizedText),
-        weaknesses: params.learnerMemory.weaknesses
-          .slice(0, 4)
-          .map((w) => sanitizeTextForFreeAi(w, sessionUuid).sanitizedText),
-        coachDirective: sanitizeTextForFreeAi(params.learnerMemory.coachDirective, sessionUuid)
-          .sanitizedText,
-      }
-    : null;
-
-  const promptText = buildCalibratedLiveVoiceCoachPrompt({
-    expectedText: sanitizedExpected,
-    conversationContext: sanitizedContext,
-    repairTarget: sanitizedRepair,
-    history: sanitizedHistory,
-    learnerMemory: sanitizedMemory,
+  const clean = (text: string) => sanitizeTextForFreeAi(text, sessionUuid).sanitizedText;
+  const promptParams = {
+    expectedText: params.expectedText && clean(params.expectedText),
+    conversationContext: params.conversationContext && clean(params.conversationContext),
+    repairTarget: params.repairTarget && clean(params.repairTarget),
+    history: params.history?.map((item) => ({ role: item.role, text: clean(item.text) })),
+    earlier: params.earlier?.map(clean),
+    cefrLevel: params.cefrLevel ?? 'B1',
+    learnerMemory: params.learnerMemory && {
+      personaSummary: clean(params.learnerMemory.personaSummary),
+      knownFacts: params.learnerMemory.knownFacts.slice(0, 6).map(clean),
+      weaknesses: params.learnerMemory.weaknesses.slice(0, 4).map(clean),
+      coachDirective: clean(params.learnerMemory.coachDirective),
+    },
     targetVocab: params.targetVocab,
     targetAccent: params.targetAccent,
     uiLang: params.uiLang,
-  });
+  };
 
   const rawTextInput = params.textInput?.trim() ?? '';
   const hasAudio = Boolean(params.audioBuffer && params.audioBuffer.byteLength > 0);
@@ -252,19 +256,7 @@ export async function runDualVoiceCoachTurn(params: {
     providerPrefix: string,
   ): Promise<{ analysis: LiveVoiceAnalysis; provider: string }> => {
     const llmFn = params.llmFallbackFn ?? generateWithFallback;
-    const cleanTranscript = sanitizeTextForFreeAi(utteranceText, sessionUuid).sanitizedText;
-    const compactPromptText = buildCalibratedLiveVoiceCoachPrompt({
-      expectedText: sanitizedExpected,
-      conversationContext: sanitizedContext,
-      repairTarget: sanitizedRepair,
-      history: sanitizedHistory,
-      learnerMemory: sanitizedMemory,
-      targetVocab: params.targetVocab,
-      targetAccent: params.targetAccent,
-      uiLang: params.uiLang,
-      compact: true,
-    });
-    const textPrompt = `${compactPromptText}\n\nVERBATIM SPOKEN OR TYPED ENGLISH INPUT: "${cleanTranscript || 'Hello'}"\nAnalyze this exact input strictly according to all rules above (NO empty flattery, exact pinpoint_fixes & alternative_variants) and return ONLY the valid compact JSON object.`;
+    const textPrompt = `${buildCalibratedLiveVoiceCoachPrompt({ ...promptParams, textOnly: true })}\n\nLEARNER MESSAGE: "${clean(utteranceText)}"\nAnalyze this exact message according to all rules above and return ONLY the valid compact JSON object.`;
     const llm = await llmFn(textPrompt, 'speaking_realtime', {
       jsonMode: true,
       sessionUuid,
@@ -280,7 +272,10 @@ export async function runDualVoiceCoachTurn(params: {
       },
     });
     return {
-      analysis: LiveVoiceAnalysisSchema.parse(parseJsonClean(llm.data)),
+      analysis: {
+        ...withoutPronunciation(LiveVoiceAnalysisSchema.parse(parseJsonClean(llm.data))),
+        heard_transcript: utteranceText.trim(),
+      },
       provider: `${providerPrefix}+${llm.provider}`,
     };
   };
@@ -304,12 +299,13 @@ export async function runDualVoiceCoachTurn(params: {
   } else if (params.analyzeAudioFn) {
     parsed = LiveVoiceAnalysisSchema.parse(
       await params.analyzeAudioFn({
-        promptText,
+        promptText: buildCalibratedLiveVoiceCoachPrompt(promptParams),
         audioBuffer: audioBuf,
         normalizedMime,
       }),
     );
   } else {
+    const promptText = buildCalibratedLiveVoiceCoachPrompt(promptParams);
     const { key } = getActiveGeminiKey(env);
     const geminiModels = Array.from(
       new Set(
@@ -432,12 +428,14 @@ export async function runDualVoiceCoachTurn(params: {
       analyzerProvider = crossProvider.provider;
     }
   }
+  if (!`${parsed.heard_transcript}${parsed.intended_english}`.trim()) throw new NoSpeechError();
+
   const normalizedWords = parsed.words.map((w) => {
     const rule = w.uz_rule_id ? getRuleById(w.uz_rule_id) : undefined;
     return {
       ...w,
       color: scoreToColor(w.score),
-      tip_localized: w.tip_localized || (rule ? rule.tip[params.uiLang] : ''),
+      tip_localized: w.tip_localized || (rule && w.score < 80 ? rule.tip[params.uiLang] : ''),
     };
   });
 

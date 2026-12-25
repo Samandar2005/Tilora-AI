@@ -97,6 +97,8 @@ export const uz_latn = {
   sampleSlow: 'Sekin',
   replayFeedback: 'Izohni eshitish',
   tapWord: 'So‘zni bosing: qanday aytilishini ko‘rasiz',
+  notRated:
+    'Bu safar AI ovozingizni eshita olmadi, faqat so‘zlaringizni oldi. Shuning uchun talaffuz baholanmadi.',
 
   wordsTitle: 'So‘zlar',
   reviewTitle: (n: number) => `${n} ta so‘zni takrorlash vaqti keldi`,
@@ -147,6 +149,7 @@ export const uz_latn = {
   soundsTitle: 'O‘zbeklar uchun qiyin 12 tovush',
   soundsSub: 'Tovushni bosing: og‘iz holati va misollarni ko‘rasiz.',
   mistakeLabel: 'Ko‘p uchraydigan xato',
+  heardInstead: (expected: string, heard: string) => `/${expected}/ o‘rniga /${heard}/ eshitildi`,
   notTested: 'Hali tekshirilmagan',
 
   scenesTitle: 'Vaziyatlar',
@@ -162,6 +165,7 @@ export const uz_latn = {
   hintMedium: 'O‘rtacha',
   hintNative: 'Tabiiy',
   examScore: 'Hozirgi baho',
+  examNoVoice: 'Baho so‘zlaringizga qarab qo‘yildi, talaffuz hisobga olinmadi.',
   dockTapStop: 'Gapirib bo‘lgach, yana bosing',
 
   accountTitle: 'Profil',
@@ -216,6 +220,9 @@ export const uz_latn = {
   errTaken: 'Bu nom yoki email band.',
   errResetLink: 'Havola eskirgan yoki ishlatib bo‘lingan. Yangisini so‘rang.',
   errMailOff: 'Parolni email orqali tiklash hozircha ishlamayapti.',
+  errNoSpeech: 'Ovoz eshitilmadi. Mikrofonga yaqinroq gapirib, qayta urinib ko‘ring.',
+  errNotRated:
+    'Talaffuzni hozir baholab bo‘lmadi. Bu test hisoblanmadi, birozdan keyin qayta urinib ko‘ring.',
   statClarity: 'O‘rtacha tushunarlilik',
   statTurns: 'Aytilgan gaplar',
   statXp: 'Tajriba (XP)',
@@ -245,7 +252,8 @@ export const uz_latn = {
   storyTitle: 'Natijani ulashish',
   storyHeadline: 'Mening inglizcha talaffuzim',
   storyFocus: 'Endi shu tovushlar ustida ishlayapman',
-  storySubline: (pct: number) => `Inglizcha nutqim ${pct}% tushunarli chiqdi. Sizniki-chi? @tiloraAi_bot`,
+  storySubline: (pct: number) =>
+    `Inglizcha nutqim ${pct}% tushunarli chiqdi. Sizniki-chi? @tiloraAi_bot`,
   storyDownload: 'Rasmni yuklab olish',
   storyShare: 'Telegramda ulashish',
   storyCopy: 'Matnni nusxalash',

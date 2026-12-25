@@ -25,6 +25,7 @@ describe('Roleplay conversation', () => {
     const [partner, learner] = toSavedRoleplay(conversation(2), 'B1').turnsJson;
     expect(partner).toMatchObject({ aiReply: 'line 0', heardText: '', intendedEnglish: '' });
     expect(learner).toMatchObject({ aiReply: '', heardText: 'line 1', intendedEnglish: 'line 1' });
+    expect(learner.intelligibilityPct).toBeNull(); // scenes do not rate pronunciation
   });
 
   it('reads partner replies, exam questions with a score, and plain text', () => {

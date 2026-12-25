@@ -267,6 +267,17 @@ describe('Feedback on a turn', () => {
     expect(render({ typed: true })).toContain('I believe so.');
   });
 
+  it('says so when a voice was not rated, instead of showing a score', () => {
+    const t = TRANSLATIONS.uz_latn;
+    const unheard = render({ intelligibilityPct: null });
+    expect(unheard).toContain(t.notRated);
+    expect(unheard).not.toMatch(/\d%/);
+    expect(unheard).not.toContain('Til uchi');
+    expect(unheard).toContain('I believe so.');
+    expect(render({ typed: true, intelligibilityPct: null })).not.toContain(t.notRated);
+    expect(render({})).not.toContain(t.notRated);
+  });
+
   it('puts each score on its own word even when the AI skipped some', () => {
     const marked = markWords('I think, that I think so', [
       score('think', 'red'),

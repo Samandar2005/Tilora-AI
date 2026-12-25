@@ -114,6 +114,29 @@ export function parseWavHeader(buf: Buffer): WavMetadata | null {
   };
 }
 
+const SILENCE_WINDOW_SAMPLES = 1_600; // 0.1 s at 16 kHz
+/** About a quarter of the level at which the apps' hands-free microphone notices speech. */
+const SILENCE_RMS = 0.005 * 32_768;
+
+/**
+ * Whether a 16-bit WAV clip never gets louder than a quiet room, e.g. from a muted microphone.
+ * Other formats are never called silent: they would have to be decoded first.
+ */
+export function isSilentWav(buf: Buffer): boolean {
+  const meta = parseWavHeader(buf);
+  if (!meta?.isPcm || meta.bitsPerSample !== 16 || meta.dataBytes < 2) return false;
+  const end = buf.byteLength - (buf.byteLength % 2);
+  for (let from = buf.byteLength - meta.dataBytes; from + 2 <= end; ) {
+    const to = Math.min(end, from + SILENCE_WINDOW_SAMPLES * 2);
+    let energy = 0;
+    const samples = Math.floor((to - from) / 2);
+    for (let i = 0; i < samples; i += 1) energy += buf.readInt16LE(from + i * 2) ** 2;
+    if (Math.sqrt(energy / samples) >= SILENCE_RMS) return false;
+    from = to;
+  }
+  return true;
+}
+
 export interface RamTranscodeOptions {
   ffmpegBinary?: string;
   timeoutMs?: number;

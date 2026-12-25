@@ -12,6 +12,7 @@ import {
   synthesizeUzbekCoachSpeech,
   triggerHaptic,
 } from '../lib/apiClient.ts';
+import { clarityOf } from '../lib/clarity.ts';
 import { errorText } from '../lib/errorText.ts';
 import { startHandsFreeVadCapture, type HandsFreeVadController } from '../lib/audioRecorder.ts';
 import {
@@ -290,8 +291,9 @@ export function TalkView(props: TalkViewProps) {
         nextReplyIdeas: a.next_reply_ideas,
         turnStatus: a.turn_status,
         retryTarget: a.retry_target,
-        intelligibilityPct: Math.round(a.intelligibility_pct),
-        cefr: a.estimated_cefr,
+        intelligibilityPct:
+          a.intelligibility_pct === null ? null : Math.round(a.intelligibility_pct),
+        cefr: a.estimated_cefr ?? '',
         typed: !input.audioBlob,
         userAudioUrl,
       };
@@ -800,14 +802,15 @@ function TurnView(props: {
   onOpen: () => void;
 }) {
   const { turn, t } = props;
-  const fix = turn.typed ? undefined : turn.pinpointFixes?.[0];
+  const clarity = clarityOf(turn);
+  const fix = clarity === null ? undefined : turn.pinpointFixes?.[0];
 
   return (
     <>
       <div className="learner" aria-current={props.isShown || undefined}>
         <SpokenLine
           text={turn.heardText || turn.intendedEnglish}
-          words={turn.typed ? [] : turn.words}
+          words={clarity === null ? [] : turn.words}
         />
         {props.isLast && fix && (
           <p className="learner-fix">
@@ -820,7 +823,7 @@ function TurnView(props: {
           </p>
         )}
         <div className="learner-foot">
-          <span className="num">{turn.typed ? '' : t.understood(turn.intelligibilityPct)}</span>
+          <span className="num">{clarity === null ? '' : t.understood(clarity)}</span>
           <button type="button" onClick={props.onOpen}>
             {t.feedbackOpen}
             <Icon name="right" size={16} />

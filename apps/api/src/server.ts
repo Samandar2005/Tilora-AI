@@ -15,7 +15,7 @@ import {
   verifyTiloraToken,
   type TiloraTokenClaims,
 } from './auth/telegramAuth.js';
-import { MAX_AUDIO_TURN_SEC, measureAudioSeconds } from './audio/ramTranscoder.js';
+import { isSilentWav, MAX_AUDIO_TURN_SEC, measureAudioSeconds } from './audio/ramTranscoder.js';
 import {
   dispatchTelegramActions,
   handleTelegramUpdate,
@@ -25,11 +25,13 @@ import { env, getActiveGeminiKey } from './config/env.js';
 import { parseCefrEstimate, type CefrLevel } from './domain/cefrProgress.js';
 import { estimateSpeechSecFromText, isOwnLanguageSample } from './domain/learnerText.js';
 import {
-  POC_DIAGNOSTIC_SENTENCES,
+  pickTestSentences,
   UZBEK_L1_RULES,
   type AccentTarget,
   type UiLang,
 } from './domain/phonetics.js';
+import { averageByRule, type RuleScore } from './domain/sounds.js';
+import { recallTalk, RECENT_TALK_LINES } from './domain/talkMemory.js';
 import { analyzeAccent, type AccentAnalysisResult } from './integrations/accentAnalyzer.js';
 import { isAzureF0Configured } from './integrations/azureF0.js';
 import { parseJsonClean } from './integrations/jsonExtractor.js';
@@ -135,7 +137,6 @@ const ChatTurnBody = z.object({
   activeSpeechSec: z.coerce.number().int().min(0).max(600).default(15),
   targetAccent: z.enum(['US', 'UK']).optional(),
   uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
-  examPart: z.string().optional(),
   history: HistorySchema.optional().default([]),
 });
 
@@ -393,6 +394,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     return updated;
   };
 
+  /** Adds the rated sounds of one clip to the learner's statistics. */
+  const recordSounds = async (userId: string, sounds: RuleScore[]) => {
+    for (const { ruleId, score } of averageByRule(sounds)) {
+      await deps.store.upsertPhonemeStat(userId, ruleId, score);
+    }
+  };
+
   const buildDailyVocabPayload = async (userId: string) => {
     const todayKey = getTashkentDateKey();
     const allWords = await deps.store.listVocabWords(userId);
@@ -445,7 +453,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     return deps.quotaGuard.consume(claims.sub, user?.isPro ?? claims.isPro, metric);
   };
 
-  app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
+  app.setErrorHandler((err: Error & { statusCode?: number; publicCode?: string }, _req, reply) => {
     if (err instanceof QuotaExceededError) {
       return reply.status(429).send({
         error: 'QUOTA_EXCEEDED',
@@ -461,7 +469,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     }
     const status = err.statusCode ?? 500;
     return reply.status(status).send({
-      error: status >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR',
+      error: err.publicCode ?? (status >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR'),
       message: err.message,
     });
   });
@@ -916,7 +924,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
     return {
       rules: UZBEK_L1_RULES,
-      diagnosticSentences: POC_DIAGNOSTIC_SENTENCES.slice(0, 3),
+      diagnosticSentences: pickTestSentences(userStats, getTashkentDateKey()),
       stats: userStats,
     };
   });
@@ -943,7 +951,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
     let audioBuffer: Buffer | null = null;
     let mimeType = 'audio/wav';
-    let expectedText = POC_DIAGNOSTIC_SENTENCES[0].text;
+    let expectedText = '';
     let targetAccent: AccentTarget = user?.targetAccent ?? 'US';
     let uiLang: UiLang = user?.uiLang ?? claims.uiLang;
 
@@ -984,8 +992,10 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       if (jsonBody.uiLang) uiLang = jsonBody.uiLang;
     }
 
-    if (!audioBuffer || audioBuffer.byteLength === 0) {
-      const err = new Error('Audio fayl topilmadi') as Error & { statusCode?: number };
+    if (!audioBuffer || audioBuffer.byteLength === 0 || !expectedText.trim()) {
+      const err = new Error("Audio fayl yoki o'qilgan gap topilmadi") as Error & {
+        statusCode?: number;
+      };
       err.statusCode = 400;
       throw err;
     }
@@ -997,6 +1007,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     let result: AccentAnalysisResult;
     try {
       speechSec = await measureTurnAudio(audio, mimeType, 0);
+      if (isSilentWav(audio)) throw new NoSpeechError(); // a muted microphone costs no test
       // Consume quota before invoking paid/free-tier AI APIs
       quota = await deps.quotaGuard.consumeAccentTest(claims.sub, isPro);
       result = await refundOnFailure(
@@ -1018,11 +1029,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     }
 
     // Update user phoneme mastery & store lightweight JSON summary
-    for (const w of result.words) {
-      if (w.uz_rule_id && w.uz_rule_id >= 1 && w.uz_rule_id <= 12) {
-        await deps.store.upsertPhonemeStat(claims.sub, w.uz_rule_id, w.score);
-      }
-    }
+    await recordSounds(claims.sub, result.sounds);
 
     await deps.store.createConversationSession({
       userId: claims.sub,
@@ -1081,7 +1088,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const promptPair = isExam
       ? buildExamExaminerPrompt({
           examType: scenario.mode === 'IELTS' ? 'IELTS' : 'DTM_CEFR',
-          part: body.examPart ?? 'Part 1',
+          title: scenario.titleJson.en ?? scenario.slug,
+          description: scenario.descriptionJson.en,
+          tasks: scenario.missionTasks,
           uiLang,
           personaPrompt: scenario.personaPrompt,
           history: body.history,
@@ -1165,7 +1174,6 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     let activeSpeechSec = 10;
     let targetAccent: AccentTarget = user?.targetAccent ?? 'US';
     let uiLang: UiLang = user?.uiLang ?? claims.uiLang;
-    let examPart = 'Part 1';
     let history: z.infer<typeof HistorySchema> = [];
 
     if (req.isMultipart()) {
@@ -1187,7 +1195,6 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           ) {
             uiLang = part.value as UiLang;
           }
-          if (part.fieldname === 'examPart') examPart = String(part.value);
           if (part.fieldname === 'historyJson') history = parseHistoryField(part.value);
         }
       }
@@ -1233,7 +1240,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         const promptPair = isExam
           ? buildExamExaminerPrompt({
               examType: scenario.mode === 'IELTS' ? 'IELTS' : 'DTM_CEFR',
-              part: examPart,
+              title: scenario.titleJson.en ?? scenario.slug,
+              description: scenario.descriptionJson.en,
+              tasks: scenario.missionTasks,
               uiLang,
               personaPrompt: scenario.personaPrompt,
               history,
@@ -1317,6 +1326,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     let conversationContext = '';
     let repairTarget = '';
     let history: Array<{ role: 'user' | 'ai'; text: string }> = [];
+    let earlier: string[] = [];
     let activeSpeechSec = 10;
     let targetAccent: AccentTarget = user?.targetAccent ?? 'US';
     let uiLang: UiLang = user?.uiLang ?? claims.uiLang;
@@ -1336,7 +1346,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
             conversationContext = String(part.value).slice(0, 500);
           }
           if (part.fieldname === 'repairTarget') repairTarget = String(part.value).slice(0, 300);
-          if (part.fieldname === 'historyJson') history = parseHistoryField(part.value).slice(-6);
+          if (part.fieldname === 'historyJson') history = parseHistoryField(part.value);
           if (part.fieldname === 'activeSpeechSec') {
             activeSpeechSec = Math.max(0, Math.min(180, Number(part.value) || 0));
           }
@@ -1383,7 +1393,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       expectedText = jsonBody.expectedText;
       conversationContext = jsonBody.conversationContext;
       repairTarget = jsonBody.repairTarget;
-      history = jsonBody.history.slice(-6);
+      history = jsonBody.history;
       activeSpeechSec = jsonBody.activeSpeechSec;
       if (jsonBody.targetAccent) targetAccent = jsonBody.targetAccent;
       if (jsonBody.uiLang) uiLang = jsonBody.uiLang;
@@ -1399,13 +1409,16 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     }
 
     const existingThread = threadId ? await deps.store.getChatThread(claims.sub, threadId) : null;
-    if (existingThread && history.length === 0) {
-      history = existingThread.historyJson.slice(-6);
+    if (existingThread) {
+      // The saved talk is complete, while a client may send only its last lines
+      ({ history, earlier } = recallTalk(existingThread));
       if (!conversationContext) {
         conversationContext = existingThread.customContext
           ? `${existingThread.contextPreset}: ${existingThread.customContext}`
           : existingThread.contextPreset;
       }
+    } else {
+      history = history.slice(-RECENT_TALK_LINES);
     }
 
     let quota: DailyQuotaState;
@@ -1438,6 +1451,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           conversationContext: conversationContext || undefined,
           repairTarget: repairTarget || undefined,
           history,
+          earlier,
+          cefrLevel: user?.cefrLevel,
           learnerMemory: memory
             ? {
                 personaSummary: memory.personaSummary,
@@ -1458,10 +1473,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         }),
       );
 
-      if (optInDataset && hasAudio && audioBuffer) {
+      // Without a rating there is nothing to learn from the clip
+      const ratedPct = result.analysis.intelligibility_pct;
+      if (optInDataset && hasAudio && audioBuffer && ratedPct !== null) {
         const ruleIds = Array.from(
           new Set(
             result.analysis.words
+              .filter((w) => w.score < 80) // well said words carry their sound's rule too
               .map((w) => w.uz_rule_id)
               .filter((id): id is number => typeof id === 'number' && id >= 1 && id <= 12),
           ),
@@ -1474,7 +1492,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
           heardTranscript: result.analysis.heard_transcript,
           intendedEnglish: result.analysis.intended_english,
           uzRuleIds: ruleIds,
-          intelligibilityPct: result.analysis.intelligibility_pct,
+          intelligibilityPct: ratedPct,
           spokenFeedbackUz: result.analysis.spoken_feedback_localized,
           nativeDemoPhrase: result.analysis.native_demo_phrase,
           targetAccent,
@@ -1488,10 +1506,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     }
 
     // Typed text has no pronunciation to score
-    for (const w of hasAudio ? result.analysis.words : []) {
-      if (w.uz_rule_id && w.uz_rule_id >= 1 && w.uz_rule_id <= 12) {
-        await deps.store.upsertPhonemeStat(claims.sub, w.uz_rule_id, w.score);
-      }
+    if (hasAudio) {
+      await recordSounds(
+        claims.sub,
+        result.analysis.words.flatMap((w) =>
+          w.uz_rule_id ? [{ ruleId: w.uz_rule_id, score: w.score }] : [],
+        ),
+      );
     }
 
     await deps.store.createConversationSession({
@@ -1525,8 +1546,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       ]);
 
     const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
-      estimatedCefr: isOwnLanguage ? result.analysis.estimated_cefr : undefined,
-      intelligibilityPct: hasAudio ? result.analysis.intelligibility_pct : undefined,
+      estimatedCefr: (isOwnLanguage && result.analysis.estimated_cefr) || undefined,
+      intelligibilityPct: (hasAudio ? result.analysis.intelligibility_pct : null) ?? undefined,
       activeSpeechSec,
       turnStatus: result.analysis.turn_status,
       vocabBonusCount: usedWords.length,
@@ -1655,7 +1676,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
     const promptPair = buildRoleplayPrompt({
       targetAccent: body.targetAccent,
-      cefrLevel: scenario?.cefrTarget ?? 'B1',
+      cefrLevel: user.cefrLevel,
       scenarioTitle: scenario?.titleJson.en ?? 'Everyday Conversation',
       scenarioTasks: scenario?.missionTasks ?? 'Keep the conversation flowing naturally.',
       personaPrompt: scenario?.personaPrompt,

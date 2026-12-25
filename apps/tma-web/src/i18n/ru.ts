@@ -106,6 +106,8 @@ export const ru: TranslationPack = {
   sampleSlow: 'Медленно',
   replayFeedback: 'Прослушать разбор',
   tapWord: 'Нажмите на слово, чтобы увидеть, как его произносить',
+  notRated:
+    'В этот раз AI не смог послушать ваш голос и получил только слова, поэтому произношение не оценено.',
 
   wordsTitle: 'Слова',
   reviewTitle: (n) => `${n} ${ruPlural(n, 'слово', 'слова', 'слов')} пора повторить`,
@@ -156,6 +158,7 @@ export const ru: TranslationPack = {
   soundsTitle: '12 трудных звуков для носителей узбекского',
   soundsSub: 'Нажмите на звук: положение губ и языка, примеры.',
   mistakeLabel: 'Частая ошибка',
+  heardInstead: (expected, heard) => `Вместо /${expected}/ слышно /${heard}/`,
   notTested: 'Ещё не проверяли',
 
   scenesTitle: 'Ситуации',
@@ -171,6 +174,7 @@ export const ru: TranslationPack = {
   hintMedium: 'Средне',
   hintNative: 'Естественно',
   examScore: 'Оценка на сейчас',
+  examNoVoice: 'Оценка поставлена по вашим словам, произношение не учтено.',
   dockTapStop: 'Закончите и нажмите ещё раз',
 
   accountTitle: 'Профиль',
@@ -225,6 +229,8 @@ export const ru: TranslationPack = {
   errTaken: 'Это имя или email уже заняты.',
   errResetLink: 'Ссылка устарела или уже использована. Запросите новую.',
   errMailOff: 'Восстановление пароля по email пока не работает.',
+  errNoSpeech: 'Голос не слышен. Говорите ближе к микрофону и попробуйте ещё раз.',
+  errNotRated: 'Сейчас не удалось оценить произношение. Тест не засчитан, попробуйте чуть позже.',
   statClarity: 'Средняя понятность',
   statTurns: 'Реплик',
   statXp: 'Опыт (XP)',

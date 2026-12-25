@@ -86,6 +86,7 @@ describe('50-Parallel-Session 429 Stress & RAM-Only Verification', () => {
             },
           ],
           summary_localized: 'Yaxshi natija!',
+          sounds: [],
           accentProvider: 'gemini-native-audio',
           sessionUuid: sessionUuid ?? 'anon-stress-test',
           latencyMs: 12,

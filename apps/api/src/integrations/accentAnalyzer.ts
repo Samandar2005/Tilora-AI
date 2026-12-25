@@ -7,6 +7,7 @@ import {
 } from '../audio/ramTranscoder.js';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { getRuleById, type AccentTarget, type UiLang } from '../domain/phonetics.js';
+import { slipOf, type RuleScore } from '../domain/sounds.js';
 import {
   buildGeminiNativeAudioAccentPrompt,
   buildPhoneticCoachPrompt,
@@ -18,13 +19,15 @@ import {
 } from '../security/piiFilter.js';
 import {
   assessPronunciationWithAzureF0,
+  AZURE_PRONUNCIATION_MAX_SEC,
   azureQuotaTracker,
   isAzureF0Configured,
   type AzureF0QuotaTracker,
+  type MeasuredPronunciation,
 } from './azureF0.js';
 import { parseJsonClean } from './jsonExtractor.js';
 import { audioProviderCooldown } from './providerCooldown.js';
-import { NoSpeechError, transcribeWithFallback } from './sttRouter.js';
+import { NoSpeechError } from './sttRouter.js';
 import { generateWithFallback, isFallbackEligibleError } from './zeroBudgetRouter.js';
 
 export type AccentColor = 'green' | 'yellow' | 'red';
@@ -48,20 +51,52 @@ export const WordAssessmentSchema = z.object({
   tip_localized: z.string().optional().default(''),
 });
 
+const CefrSchema = z.enum(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
+
 export const AccentAnalysisSchema = z.object({
+  /** Empty when the model heard no speech. */
+  heard_transcript: z.string().optional(),
   intelligibility_pct: z.number().min(0).max(100),
   accent_influence: z.string(),
-  estimated_cefr: z.enum(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']).catch('B1'),
+  estimated_cefr: CefrSchema.optional().catch(undefined),
   words: z.array(WordAssessmentSchema),
   summary_localized: z.string(),
 });
 
-export type AccentAnalysisResult = z.infer<typeof AccentAnalysisSchema> & {
+export type WordAssessment = z.infer<typeof WordAssessmentSchema> & {
+  /** The sound that slipped and the one heard instead. Only when it was measured, not guessed. */
+  sound?: { expected: string; heard: string };
+};
+
+export type AccentAnalysisResult = {
+  intelligibility_pct: number;
+  accent_influence: string;
+  estimated_cefr: z.infer<typeof CefrSchema>;
+  words: WordAssessment[];
+  summary_localized: string;
+  /** Every rated sound of the 12 rules, said well or badly, for the learner's statistics. */
+  sounds: RuleScore[];
   accentProvider: string;
   coachProvider?: string;
   sessionUuid: string;
   latencyMs: number;
 };
+
+/** Nothing that can listen to the voice is available, and a score guessed from text would be false. */
+export class PronunciationUnavailableError extends Error {
+  public readonly statusCode = 503;
+  public readonly publicCode = 'PRONUNCIATION_UNAVAILABLE';
+
+  constructor() {
+    super("Talaffuzni hozir baholab bo'lmadi. Birozdan keyin qayta urinib ko'ring.");
+    this.name = 'PronunciationUnavailableError';
+  }
+}
+
+/** Rough level of a sentence read aloud: it shows pronunciation only. */
+function levelFromClarity(pct: number): AccentAnalysisResult['estimated_cefr'] {
+  return pct >= 86 ? 'C1' : pct >= 72 ? 'B2' : pct >= 55 ? 'B1' : 'A2';
+}
 
 export function scoreToColor(score: number): AccentColor {
   if (score >= 80) return 'green';
@@ -76,6 +111,10 @@ function normalizeJsonOutput(raw: string): unknown {
 const GEMINI_ACCENT_JSON_SCHEMA = {
   type: 'object',
   properties: {
+    heard_transcript: {
+      type: 'string',
+      description: 'Verbatim words heard, or an empty string when there is no speech in the clip',
+    },
     intelligibility_pct: { type: 'number' },
     accent_influence: { type: 'string', enum: ['Past', "O'rta", 'Kuchli'] },
     estimated_cefr: { type: 'string', enum: ['A2', 'B1', 'B2', 'C1'] },
@@ -89,7 +128,8 @@ const GEMINI_ACCENT_JSON_SCHEMA = {
           color: { type: 'string', enum: ['green', 'yellow', 'red'] },
           uz_rule_id: {
             type: 'integer',
-            description: 'Uzbek L1 rule ID 1..12 if mispronounced, or 0 if accurate',
+            description:
+              'ID 1..12 of the Uzbek L1 rule whose sound this word contains, also when it was said well; 0 if it contains none',
           },
           tip_localized: { type: 'string' },
         },
@@ -99,6 +139,7 @@ const GEMINI_ACCENT_JSON_SCHEMA = {
     summary_localized: { type: 'string' },
   },
   required: [
+    'heard_transcript',
     'intelligibility_pct',
     'accent_influence',
     'estimated_cefr',
@@ -110,6 +151,7 @@ const GEMINI_ACCENT_JSON_SCHEMA = {
 /**
  * Analyzes pronunciation using Prompt #4 (Gemini Flash Native Audio, $0 fallback).
  * Audio stays strictly in RAM and interactions are marked `store: false`.
+ * Models that only read a transcript are never asked: they cannot hear how it was said.
  */
 export async function analyzeAccentWithGeminiNativeAudio(params: {
   audioBuffer: Buffer;
@@ -188,9 +230,12 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
           { maxRetries: 0 },
         );
         if (interaction.output_text) {
-          parsed = AccentAnalysisSchema.parse(
+          const answer = AccentAnalysisSchema.parse(
             normalizeJsonOutput(restorePii(interaction.output_text, { insideJson: true })),
           );
+          const heardNothing = answer.heard_transcript?.trim() === '';
+          if (!heardNothing && answer.words.length === 0) throw new Error('no words were rated');
+          parsed = answer;
           accentProvider =
             model === env.GEMINI_FLASH_MODEL ? 'gemini-native-audio' : `gemini-native-audio:${model}`;
           break;
@@ -206,38 +251,14 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
           if (code === 401 || code === 403) break;
           continue;
         }
-        // Malformed output or an unknown failure: try the next model, then the STT + LLM path below
+        // Malformed output or an unknown failure: try the next model
         console.warn(`[AccentAnalyzer] ${model} yaroqsiz javob berdi (${code}), zaxiraga o'tilmoqda...`);
       }
     }
   }
 
-  if (!parsed) {
-    const stt = await transcribeWithFallback({
-      audioBuffer: params.audioBuffer,
-      mimeType: normalizedMime,
-      timeoutMs: 12_000,
-      sessionUuid,
-    });
-    if (!stt.transcript.trim()) throw new NoSpeechError();
-    const cleanTranscript = sanitizeTextForFreeAi(stt.transcript, sessionUuid).sanitizedText;
-    const llmPrompt = `${promptText}\n\nVERBATIM SPOKEN ENGLISH TRANSCRIPT (via ${stt.provider}): "${cleanTranscript}"\nCompare this against expected target "${sanitizedExpected}" for Uzbek L1 interference and return ONLY the JSON.`;
-    const llmRes = await generateWithFallback(llmPrompt, 'long_context_analysis', {
-      jsonMode: true,
-      sessionUuid,
-      timeoutMs: 12_000,
-      validateOutput: (raw) => {
-        try {
-          AccentAnalysisSchema.parse(normalizeJsonOutput(raw));
-          return true;
-        } catch {
-          return false;
-        }
-      },
-    });
-    parsed = AccentAnalysisSchema.parse(normalizeJsonOutput(llmRes.data));
-    accentProvider = `${stt.provider}+${llmRes.provider}`;
-  }
+  if (!parsed) throw new PronunciationUnavailableError();
+  if (parsed.heard_transcript?.trim() === '') throw new NoSpeechError();
 
   // Enforce deterministic color scale and rule fallback tip enrichment
   const words = parsed.words.map((w) => {
@@ -250,12 +271,117 @@ export async function analyzeAccentWithGeminiNativeAudio(params: {
   });
 
   return {
-    ...parsed,
+    intelligibility_pct: parsed.intelligibility_pct,
+    accent_influence: parsed.accent_influence,
+    estimated_cefr: parsed.estimated_cefr ?? levelFromClarity(parsed.intelligibility_pct),
     words,
+    summary_localized: parsed.summary_localized,
+    sounds: words.flatMap((w) => (w.uz_rule_id ? [{ ruleId: w.uz_rule_id, score: w.score }] : [])),
     accentProvider,
     sessionUuid,
     latencyMs: Math.round(performance.now() - start),
   };
+}
+
+const MEASURED_COPY: Record<
+  UiLang,
+  { clear: string; skipped: string; practise: (sounds: string) => string }
+> = {
+  uz_latn: {
+    clear: 'Barcha so‘zlar aniq chiqdi.',
+    skipped: 'Bu so‘z eshitilmadi.',
+    practise: (sounds) => `Ustida ishlash kerak bo‘lgan tovushlar: ${sounds}.`,
+  },
+  uz_cyrl: {
+    clear: 'Барча сўзлар аниқ чиқди.',
+    skipped: 'Бу сўз эшитилмади.',
+    practise: (sounds) => `Устида ишлаш керак бўлган товушлар: ${sounds}.`,
+  },
+  ru: {
+    clear: 'Все слова прозвучали чётко.',
+    skipped: 'Это слово не прозвучало.',
+    practise: (sounds) => `Звуки, над которыми стоит поработать: ${sounds}.`,
+  },
+  en: {
+    clear: 'Every word came out clearly.',
+    skipped: 'This word was not heard.',
+    practise: (sounds) => `Sounds to work on: ${sounds}.`,
+  },
+};
+
+const CoachAnswerSchema = z.object({
+  summary: z.string(),
+  word_fixes: z.array(
+    z.object({
+      word: z.string(),
+      uz_rule_id: UzRuleIdSchema,
+      tip_localized: z.string(),
+    }),
+  ),
+});
+
+/**
+ * Turns Azure's measurement into advice. American sounds come with names, so the rule and the tip
+ * follow from the measurement. British ones do not: there a language model explains the weak words.
+ */
+async function explainMeasurement(
+  measured: MeasuredPronunciation,
+  params: { uiLang: UiLang; sessionUuid: string },
+): Promise<Pick<AccentAnalysisResult, 'words' | 'summary_localized' | 'sounds' | 'coachProvider'>> {
+  const copy = MEASURED_COPY[params.uiLang];
+  const slips = measured.words.map(slipOf);
+  const words: WordAssessment[] = measured.words.map((w, idx) => {
+    const slip = slips[idx];
+    const rule = slip?.ruleId ? getRuleById(slip.ruleId) : undefined;
+    return {
+      word: w.word,
+      score: w.score,
+      color: scoreToColor(w.score),
+      uz_rule_id: rule?.id ?? null,
+      tip_localized: w.skipped ? copy.skipped : (rule?.tip[params.uiLang] ?? ''),
+      ...(slip?.heard ? { sound: { expected: slip.sound, heard: slip.heard } } : {}),
+    };
+  });
+  const sounds: RuleScore[] = measured.words.flatMap((w) =>
+    w.sounds.flatMap((s) => (s.ruleId ? [{ ruleId: s.ruleId, score: s.score }] : [])),
+  );
+  const weak = words.filter((w) => w.color !== 'green');
+  if (weak.length === 0) return { words, summary_localized: copy.clear, sounds };
+
+  if (measured.words.some((w) => w.sounds.length > 0)) {
+    const toPractise = [...slips]
+      .sort((a, b) => (a?.score ?? 100) - (b?.score ?? 100))
+      .flatMap((slip) => (slip?.ruleId ? [`/${slip.sound}/`] : []));
+    const listed = [...new Set(toPractise)].slice(0, 3).join(', ');
+    return { words, summary_localized: listed ? copy.practise(listed) : '', sounds };
+  }
+
+  try {
+    const prompt = buildPhoneticCoachPrompt({ words: weak, uiLang: params.uiLang });
+    const res = await generateWithFallback(prompt.userPrompt, 'uz_feedback', {
+      systemInstruction: prompt.systemInstruction,
+      jsonMode: true,
+      sessionUuid: params.sessionUuid,
+      allowUntrustedRelays: true,
+    });
+    const advice = CoachAnswerSchema.parse(normalizeJsonOutput(res.data));
+    const byWord = new Map(advice.word_fixes.map((fix) => [fix.word.toLowerCase(), fix]));
+    return {
+      words: words.map((w) => {
+        const fix = w.color === 'green' ? undefined : byWord.get(w.word.toLowerCase());
+        return fix && !w.tip_localized
+          ? { ...w, uz_rule_id: fix.uz_rule_id, tip_localized: fix.tip_localized }
+          : w;
+      }),
+      summary_localized: advice.summary,
+      sounds,
+      coachProvider: res.provider,
+    };
+  } catch (err) {
+    // The scores are measured and stay true without the advice
+    console.warn('[AccentAnalyzer] Izoh olinmadi:', err instanceof Error ? err.message : err);
+    return { words, summary_localized: '', sounds };
+  }
 }
 
 /**
@@ -277,100 +403,26 @@ export async function analyzeAccent(params: {
   const sessionUuid = params.sessionUuid ?? createAnonymousSessionUuid();
   const tracker = params.quotaTracker ?? azureQuotaTracker;
 
-  const canUseAzure = isAzureF0Configured() && !tracker.isNearMonthlyLimit();
-
-  if (canUseAzure) {
-    let azureWav: Buffer | null = null;
-    let shouldWipeAzureWav = false;
+  if (isAzureF0Configured() && !tracker.isNearMonthlyLimit()) {
     try {
-      const transcoded = await transcodeToWavInRam(
-        params.audioBuffer,
-        params.mimeType,
-        params.transcodeOptions,
-      );
-      azureWav = transcoded.wavBuffer;
-      shouldWipeAzureWav = transcoded.transcoded && azureWav !== params.audioBuffer;
-
-      const azureJson = await assessPronunciationWithAzureF0({
-        wavBuffer: azureWav,
-        referenceText: params.expectedTextOrPrompt,
-        targetAccent: params.targetAccent,
-      });
-
-      const nbest = azureJson.NBest?.[0];
-      const overallPct = Math.round(
-        nbest?.PronunciationAssessment?.PronScore ??
-          nbest?.PronunciationAssessment?.AccuracyScore ??
-          75,
-      );
-
-      const coachPrompt = buildPhoneticCoachPrompt({
-        transcript: azureJson.DisplayText ?? params.expectedTextOrPrompt,
-        azurePronunciationJson: azureJson,
-        uiLang: params.uiLang,
-      });
-
-      const coachRes = await generateWithFallback(coachPrompt.userPrompt, 'uz_feedback', {
-        systemInstruction: coachPrompt.systemInstruction,
-        jsonMode: true,
-        sessionUuid,
-        allowUntrustedRelays: true,
-      });
-
-      const coachParsed = z
-        .object({
-          summary: z.string(),
-          word_fixes: z.array(
-            z.object({
-              word: z.string(),
-              score: z.number(),
-              uz_rule_id: z.number().int().min(1).max(12),
-              tip_localized: z.string(),
-            }),
-          ),
-        })
-        .parse(normalizeJsonOutput(coachRes.data));
-
-      const fixMap = new Map(
-        coachParsed.word_fixes.map((fix) => [fix.word.toLowerCase(), fix]),
-      );
-
-      const words = (nbest?.Words ?? []).map((w) => {
-        const score = Math.round(w.PronunciationAssessment?.AccuracyScore ?? 75);
-        const fix = fixMap.get(w.Word.toLowerCase());
-        return {
-          word: w.Word,
-          score,
-          color: scoreToColor(score),
-          uz_rule_id: fix?.uz_rule_id ?? null,
-          tip_localized: fix?.tip_localized ?? '',
-        };
-      });
-
-      const estimatedCefr =
-        overallPct >= 86 ? 'C1' : overallPct >= 72 ? 'B2' : overallPct >= 55 ? 'B1' : 'A2';
-
+      const measured = await measureWithAzure(params);
+      if (!measured) throw new NoSpeechError();
       return {
-        intelligibility_pct: overallPct,
-        accent_influence: overallPct >= 80 ? 'Past' : overallPct >= 60 ? "O'rta" : 'Kuchli',
-        estimated_cefr: estimatedCefr,
-        words,
-        summary_localized: coachParsed.summary,
+        intelligibility_pct: measured.score,
+        accent_influence: measured.score >= 80 ? 'Past' : measured.score >= 60 ? "O'rta" : 'Kuchli',
+        estimated_cefr: levelFromClarity(measured.score),
+        ...(await explainMeasurement(measured, { uiLang: params.uiLang, sessionUuid })),
         accentProvider: 'azure-f0',
-        coachProvider: coachRes.provider,
         sessionUuid,
         latencyMs: Math.round(performance.now() - start),
       };
     } catch (err) {
+      if (err instanceof NoSpeechError) throw err;
       console.warn(
         `[AccentAnalyzer] Azure F0 ishlamadi (${err instanceof Error ? err.message : 'xato'}), Gemini Native Audio (#4) ga o'tilmoqda...`,
       );
-    } finally {
-      if (shouldWipeAzureWav && azureWav) {
-        azureWav.fill(0);
-      }
     }
-  } else if (isAzureF0Configured() && tracker.isNearMonthlyLimit()) {
+  } else if (isAzureF0Configured()) {
     console.warn(
       '[AccentAnalyzer] Azure F0 oylik limiti 85% ga yetdi — Gemini Native Audio (#4) ishga tushdi.',
     );
@@ -384,4 +436,27 @@ export async function analyzeAccent(params: {
     uiLang: params.uiLang,
     sessionUuid,
   });
+}
+
+/** Sends the clip to Azure as WAV and wipes the converted copy right after. */
+async function measureWithAzure(
+  params: Parameters<typeof analyzeAccent>[0],
+): Promise<MeasuredPronunciation | null> {
+  const { wavBuffer, durationSec } = await transcodeToWavInRam(
+    params.audioBuffer,
+    params.mimeType,
+    params.transcodeOptions,
+  );
+  try {
+    if (durationSec > AZURE_PRONUNCIATION_MAX_SEC) {
+      throw new Error(`yozuv ${Math.round(durationSec)} s, eng ko'pi ${AZURE_PRONUNCIATION_MAX_SEC} s`);
+    }
+    return await assessPronunciationWithAzureF0({
+      wavBuffer,
+      referenceText: params.expectedTextOrPrompt,
+      targetAccent: params.targetAccent,
+    });
+  } finally {
+    if (wavBuffer !== params.audioBuffer) wavBuffer.fill(0);
+  }
 }

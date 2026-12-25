@@ -1,3 +1,5 @@
+import { normalizeCefrLevel } from './cefrProgress.js';
+import { levelAbove, levelGuide } from './levelGuide.js';
 import type { AccentTarget, UiLang } from './phonetics.js';
 
 export interface UzbekConfusionPair {
@@ -72,30 +74,33 @@ export interface PromptTargetVocabItem {
  * Layer 1 Prompt #5: Calibrated Interactive Real-Time Conversational Voice Coach.
  * Direct, non-flattering coaching that pinpoints exact word segments/phonemes to improve,
  * gives richer native alternatives without blocking good turns, and sustains real dialogue.
+ *
+ * With `textOnly` the model gets words instead of a voice (typed, or written down by speech
+ * recognition), so it coaches the language and is not asked for anything about pronunciation.
  */
 export function buildCalibratedLiveVoiceCoachPrompt(params: {
   expectedText?: string;
   targetAccent: AccentTarget;
   uiLang: UiLang;
+  cefrLevel: string;
   conversationContext?: string;
   repairTarget?: string;
+  /** The latest lines of the talk, oldest first. */
   history?: LiveCoachTurnMessage[];
+  /** What the learner said before `history`, in short form. */
+  earlier?: string[];
   learnerMemory?: PromptLearnerMemoryContext | null;
   targetVocab?: PromptTargetVocabItem[];
-  compact?: boolean;
+  textOnly?: boolean;
 }): string {
+  const { textOnly = false } = params;
+  const level = normalizeCefrLevel(params.cefrLevel);
   const feedbackLanguage =
     params.uiLang === 'ru'
       ? 'Russian (calm, direct coaching Russian)'
       : params.uiLang === 'en'
         ? 'English (calm, direct coaching English)'
         : "Northern Uzbek (Latin script, calm matter-of-fact mentor Uzbek — NO cheesy praise)";
-
-  const confusionSummary = params.compact
-    ? UZ_L1_CONFUSION_MATRIX.map((c) => `#${c.ruleId}:${c.targetIpa}->${c.uzbekSubstitution}(${c.samplePairs[0]})`).join('; ')
-    : UZ_L1_CONFUSION_MATRIX.map(
-        (c) => `#${c.ruleId} ${c.targetIpa}->${c.uzbekSubstitution} (${c.samplePairs.join(', ')})`,
-      ).join('; ');
 
   const contextKey = (params.conversationContext ?? 'daily_life').split(':')[0].trim() as LiveCoachContextPreset;
   const presetDesc = LIVE_CONTEXT_DESCRIPTIONS[contextKey] ?? params.conversationContext ?? LIVE_CONTEXT_DESCRIPTIONS.daily_life;
@@ -106,21 +111,23 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
     ? `Conversation Mode: ${presetDesc} Custom context: "${customDetail}".`
     : `Conversation Mode: ${presetDesc}`;
 
-  const historyLimit = params.compact ? 3 : 6;
   const historyLines = (params.history ?? [])
-    .slice(-historyLimit)
     .map((m) => `${m.role === 'user' ? 'Learner' : 'AI Partner'}: "${m.text}"`)
     .join('\n');
+  const earlierLine = params.earlier?.length
+    ? `Earlier in this talk the learner said: ${params.earlier.map((text) => `"${text}"`).join('; ')}\n`
+    : '';
 
-  const repairBlock = params.repairTarget?.trim()
-    ? `REPAIR CHECK: Learner is retrying "${params.repairTarget.trim()}". If fixed (>=68% on key phrase), set "turn_status": "fixed_and_continue", "retry_target": "", mention briefly that it landed, and immediately continue dialogue in "ai_partner_reply" + "native_demo_phrase". Only keep "needs_repair" if seriously unclear.`
+  const repairTarget = params.repairTarget?.trim();
+  const repairBlock = repairTarget
+    ? `REPAIR CHECK: Learner is retrying "${repairTarget}". If ${textOnly ? 'the words are right now' : 'fixed (>=68% on key phrase)'}, set "turn_status": "fixed_and_continue", "retry_target": "", mention briefly that it landed, and immediately continue dialogue in "ai_partner_reply" + "native_demo_phrase". Only keep "needs_repair" if seriously unclear.`
     : `FLOW RULE (DO NOT NAG GOOD SPEECH):
-- If speech is clear/understandable (intelligibility_pct >= 68 and meaning is clear): set "turn_status": "continue_chat" and "retry_target": "". Do NOT ask them to repeat good sentences; instead give 2-3 fresh "alternative_variants" + pinpoint any subtle sound polish + continue the conversation directly in "ai_partner_reply".
-- ONLY set "turn_status": "needs_repair" with a short "retry_target" (2-6 words) if a severe pronunciation or grammar mistake genuinely blocks comprehension (<68%).`;
+- If the meaning is clear${textOnly ? '' : ' and speech is understandable (intelligibility_pct >= 68)'}: set "turn_status": "continue_chat" and "retry_target": "". Do NOT ask them to repeat good sentences; instead give 2-3 fresh "alternative_variants"${textOnly ? '' : ' + pinpoint any subtle sound polish'} + continue the conversation directly in "ai_partner_reply".
+- ONLY set "turn_status": "needs_repair" with a short "retry_target" (2-6 words) if a severe ${textOnly ? 'grammar or word mistake genuinely blocks comprehension' : 'pronunciation or grammar mistake genuinely blocks comprehension (<68%)'}.`;
 
   const expectedContext = params.expectedText?.trim()
     ? `Reference drill sentence: "${params.expectedText.trim()}".`
-    : 'Interactive voice dialogue turn (accept free English or Uzbek-English code-switching).';
+    : 'Interactive dialogue turn (accept free English or Uzbek-English code-switching).';
 
   const memoryBlock = params.learnerMemory
     ? `LEARNER LONG-TERM MEMORY (remember seamlessly across new & resumed chats; NEVER say "according to my database", just naturally build on who they are): Summary: ${params.learnerMemory.personaSummary} | Known Facts: ${params.learnerMemory.knownFacts.slice(0, 6).join('; ') || 'none'} | Watch Areas: ${params.learnerMemory.weaknesses.slice(0, 4).join(', ') || 'none'} | Directive: ${params.learnerMemory.coachDirective}\n`
@@ -131,45 +138,66 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
       ? `ACTIVE LEARNED VOCABULARY TO ENCOURAGE (naturally include 1-2 of these words in "ai_partner_reply" OR "next_reply_ideas" so the learner uses new words in chat): ${params.targetVocab.map((v) => v.word).join(', ')}.\n`
       : '';
 
-  return `You are Tilora, a sharp, respectful bilingual AI English pronunciation mentor and conversational partner for Uzbek/Russian speakers.
+  const listenRule = textOnly
+    ? `TEXT ONLY: You got the words, not the voice, so you know nothing about how they sounded. NEVER mention pronunciation, accent, stress or sounds anywhere.`
+    : `NO AUTO-CORRECTION: Transcribe verbatim phonemes heard. Inspect against the Uzbek L1 Confusion Matrix: ${UZ_L1_CONFUSION_MATRIX.map(
+        (c) => `#${c.ruleId} ${c.targetIpa}->${c.uzbekSubstitution} (${c.samplePairs.join(', ')})`,
+      ).join('; ')}.`;
+  const adviceRule = textOnly
+    ? `CORRECT THE LANGUAGE: In "spoken_feedback_localized" explain the single most useful grammar or word-choice fix (18-30 words). If there is no mistake, state briefly how to vary the sentence using one of the fresh "alternative_variants".`
+    : `PINPOINT WORD PARTS: For ANY word with score < 90, populate "pinpoint_fixes" naming the EXACT word, the EXACT problematic part/syllable/sound ("wrong_part"), and physical tongue/lip/stress guidance ("how_to_fix_uz"). Summarize the top 1-2 sound fixes cleanly in "spoken_feedback_localized" (18-30 words). If pronunciation is clean, state briefly how to vary it using one of the fresh "alternative_variants".`;
+  const limitsRule = textOnly
+    ? `Max 2 alternative_variants, max 2 next_reply_ideas.`
+    : `Color rule: green (>=80), yellow (60-79), red (<60). In "words", "uz_rule_id" is the number of the matrix sound the word contains, also when it was said well, or 0 if it has none. Omit tip_localized on green words, max 3 pinpoint_fixes, max 2 alternative_variants, max 2 next_reply_ideas.`;
+  const voiceFields = textOnly
+    ? ''
+    : `
+  "pinpoint_fixes": [
+    {"word": "...", "wrong_part": "exact syllable/sound segment that slipped", "how_to_fix_uz": "concise physical mouth/stress instruction in ${feedbackLanguage}"}
+  ],
+  "intelligibility_pct": 0,
+  "accent_influence": "Past",
+  "words": [{"word":"...", "score":0, "color":"green", "uz_rule_id": 0, "tip_localized":"..."}],`;
+
+  const transcriptField = textOnly
+    ? ''
+    : `
+  "heard_transcript": "verbatim words heard, or an empty string when nobody speaks",`;
+
+  return `You are Tilora, a sharp, respectful bilingual AI English ${textOnly ? 'language' : 'pronunciation'} mentor and conversational partner for Uzbek/Russian speakers.
 ${scenarioLine}
 ${expectedContext}
-${memoryBlock}${vocabBlock}${historyLines ? `Recent Dialogue:\n${historyLines}\n` : ''}Target Accent: ${params.targetAccent}. Feedback Language: ${feedbackLanguage}.
+Learner level: ${levelGuide(level)}. "ai_partner_reply" and the first of "next_reply_ideas" stay at this level; the second idea may be one level higher.
+${memoryBlock}${vocabBlock}${earlierLine}${historyLines ? `Recent Dialogue:\n${historyLines}\n` : ''}Target Accent: ${params.targetAccent}. Feedback Language: ${feedbackLanguage}.
 
 STRICT COACHING & STYLE RULES:
-1. NO AUTO-CORRECTION: Transcribe verbatim phonemes heard. Inspect against the Uzbek L1 Confusion Matrix: ${confusionSummary}.
+1. ${listenRule}
 2. NO EMPTY FLATTERY: NEVER start "spoken_feedback_localized" or "ai_partner_reply" with syrupy praise like "Zo'r!", "Ajoyib!", "Barakalla!", "Super!", "Great job!", "Amazing!", and NEVER overuse or repeat the learner's name as praise. Go straight to useful insight!
-3. PINPOINT WORD PARTS: For ANY word with score < 90, populate "pinpoint_fixes" naming the EXACT word, the EXACT problematic part/syllable/sound ("wrong_part"), and physical tongue/lip/stress guidance ("how_to_fix_uz"). Summarize the top 1-2 sound fixes cleanly in "spoken_feedback_localized" (18-30 words). If pronunciation is clean, state briefly how to vary it using one of the fresh "alternative_variants".
+3. ${adviceRule}
 4. FRESH ALTERNATIVES FOR GROWTH: Always return 2-3 "alternative_variants" (different styles: "Kundalik", "Tabiiy B2", "Native / Idioma") expressing the learner's thought more naturally or fluently.
 5. ${repairBlock}
-6. Provide 2-3 "next_reply_ideas" so the learner can continue the dialogue effortlessly.
-7. Color rule: green (>=80), yellow (60-79), red (<60). Omit tip_localized on green words, max 3 pinpoint_fixes, max 2 alternative_variants, max 2 next_reply_ideas. Do NOT put unescaped double quotes inside JSON strings.
+6. REMEMBER THIS TALK: Build on what was said earlier, keep names and facts consistent, and never ask again what the learner already answered. Provide 2-3 "next_reply_ideas" so the learner can continue the dialogue effortlessly.
+7. "estimated_cefr" rates only the English of this one message. It may be above or below the learner level given above; do not copy it.
+8. ${limitsRule} Do NOT put unescaped double quotes inside JSON strings.
 
 Return ONLY valid compact JSON:
-{
-  "heard_transcript": "verbatim words heard",
+{${transcriptField}
   "intended_english": "clean grammatical version of learner input",
   "better_native_variant": "single best natural phrasing of what they said",
   "upgrade_reason_uz": "1 concise sentence in ${feedbackLanguage} explaining why it sounds more natural",
   "alternative_variants": [
     {"style": "Kundalik", "english": "..."},
     {"style": "Tabiiy C1", "english": "..."}
-  ],
-  "pinpoint_fixes": [
-    {"word": "...", "wrong_part": "exact syllable/sound segment that slipped", "how_to_fix_uz": "concise physical mouth/stress instruction in ${feedbackLanguage}"}
-  ],
-  "intelligibility_pct": 0,
-  "accent_influence": "Past",
-  "estimated_cefr": "B1",
-  "words": [{"word":"...", "score":0, "color":"green", "uz_rule_id": 0, "tip_localized":"..."}],
+  ],${voiceFields}
+  "estimated_cefr": "A1|A2|B1|B2|C1|C2",
   "turn_status": "continue_chat",
   "retry_target": "",
   "ai_partner_reply": "Direct natural conversation partner response + 1 follow-up question (NO repetitive flattery)",
   "next_reply_ideas": [
-    {"label_localized": "Oson davom", "english": "...", "level": "B1"},
-    {"label_localized": "Tabiiy B2", "english": "...", "level": "B2"}
+    {"label_localized": "Oson davom", "english": "...", "level": "${level}"},
+    {"label_localized": "Tabiiyroq", "english": "...", "level": "${levelAbove(level)}"}
   ],
-  "spoken_feedback_localized": "Direct concrete coaching in ${feedbackLanguage} pointing out exact word part mistake or introducing fresh phrasing (NO flattery)",
+  "spoken_feedback_localized": "Direct concrete coaching in ${feedbackLanguage} ${textOnly ? 'fixing the grammar or wording' : 'pointing out exact word part mistake'} or introducing fresh phrasing (NO flattery)",
   "native_demo_phrase": "Exact English words spoken by partner or retry phrase",
   "followup_question_en": "Follow-up question from ai_partner_reply"
 }`;

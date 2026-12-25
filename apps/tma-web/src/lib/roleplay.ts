@@ -2,7 +2,7 @@ import type { ChatTurnItem as SavedTurn } from '../types.ts';
 
 export interface ExamEvaluation {
   estimated_score: string;
-  criteria?: { fluency?: number; lexical?: number; grammar?: number; pronunciation?: number };
+  criteria?: { fluency?: number; lexical?: number; grammar?: number };
   strong_points?: string[];
   top_3_upgrades?: Array<{ you_said: string; c1_upgrade: string; reason: string }>;
 }
@@ -43,7 +43,7 @@ export function toSavedRoleplay(
       aiReply: line.role === 'ai' ? line.text : '',
       turnStatus: 'continue_chat',
       retryTarget: '',
-      intelligibilityPct: 80,
+      intelligibilityPct: null,
       cefr,
     })),
   };

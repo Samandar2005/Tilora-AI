@@ -51,6 +51,7 @@ async function main(): Promise<void> {
       estimated_cefr: 'B2',
       words: [{ word: 'think', score: 70, color: 'yellow', uz_rule_id: 1, tip_localized: 'Yumshoq /θ/.' }],
       summary_localized: 'Zo‘r natija!',
+      sounds: [{ ruleId: 1, score: 70 }],
       accentProvider: 'gemini-native-audio',
       sessionUuid: sessionUuid ?? 'anon-stress',
       latencyMs: 5,

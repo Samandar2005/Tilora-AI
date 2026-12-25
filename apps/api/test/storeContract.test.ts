@@ -209,6 +209,12 @@ describe.each([
       expect(await store.listPhonemeStats(user.id)).toMatchObject([
         { ruleId: 3, attempts: 2, avgScore: 70, lastScore: 80 },
       ]);
+      // Recent practice outweighs a long history of misses
+      for (let i = 0; i < 20; i += 1) await store.upsertPhonemeStat(user.id, 4, 40);
+      for (let i = 0; i < 10; i += 1) await store.upsertPhonemeStat(user.id, 4, 95);
+      const practised = (await store.listPhonemeStats(user.id)).find((stat) => stat.ruleId === 4);
+      expect(practised).toMatchObject({ attempts: 30, lastScore: 95 });
+      expect(practised?.avgScore).toBeGreaterThan(70);
 
       await store.upsertLearnerMemoryProfile({
         userId: user.id,

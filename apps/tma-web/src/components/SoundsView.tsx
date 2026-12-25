@@ -226,13 +226,15 @@ function ReadingTest(props: SoundsViewProps & { t: TranslationPack; say: Say }) 
   };
 
   const pickedRule = props.rules.find((rule) => rule.id === picked?.uz_rule_id);
+  const pickedSound = picked?.sound ? `/${picked.sound.expected}/` : pickedRule?.ipa;
+  const pickedTip = picked?.tip_localized || pickedRule?.tip[props.uiLang];
   const testsLeft = props.quota && !props.quota.isPro ? props.quota.accentTestsRemaining : null;
 
   return (
     <section className="test">
       <div>
         <h2>{result ? t.resultClear(Math.round(result.intelligibility_pct)) : t.testTitle}</h2>
-        {result && <p className="muted">{result.summary_localized}</p>}
+        {result?.summary_localized && <p className="muted">{result.summary_localized}</p>}
       </div>
 
       <SpokenLine
@@ -252,12 +254,17 @@ function ReadingTest(props: SoundsViewProps & { t: TranslationPack; say: Say }) 
 
       {picked && (
         <div className="test-coach">
-          {pickedRule && <span className="ipa">{pickedRule.ipa}</span>}
+          {pickedSound && <span className="ipa">{pickedSound}</span>}
           <div>
             <strong className="read" lang="en" style={{ fontSize: 20 }}>
               {picked.word}
             </strong>
-            <p>{picked.tip_localized || pickedRule?.tip[props.uiLang]}</p>
+            {picked.sound && (
+              <p>
+                <b>{t.heardInstead(picked.sound.expected, picked.sound.heard)}</b>
+              </p>
+            )}
+            {pickedTip && <p>{pickedTip}</p>}
           </div>
           <ListenButton text={picked.word} say={say} t={t} speed={0.75} />
         </div>

@@ -139,12 +139,12 @@ describe('Audio chains continue after a timeout', () => {
     expect(res.provider).toBe('deepgram-aura');
   });
 
-  it('does not grade a silent accent test from the expected sentence', async () => {
+  it('never guesses pronunciation from a transcript when no model can listen', async () => {
     env.GROQ_API_KEY = 'test';
     const urls: string[] = [];
     vi.stubGlobal('fetch', (url: string) => {
       urls.push(url);
-      return Promise.resolve(new Response('{"text":""}'));
+      return Promise.resolve(new Response('{"text":"I sink this is varm"}'));
     });
     await expect(
       analyzeAccentWithGeminiNativeAudio({
@@ -154,7 +154,7 @@ describe('Audio chains continue after a timeout', () => {
         targetAccent: 'US',
         uiLang: 'uz_latn',
       }),
-    ).rejects.toMatchObject({ statusCode: 422 });
-    expect(urls.some((u) => u.includes('chat/completions'))).toBe(false);
+    ).rejects.toMatchObject({ statusCode: 503, publicCode: 'PRONUNCIATION_UNAVAILABLE' });
+    expect(urls).toEqual([]);
   });
 });

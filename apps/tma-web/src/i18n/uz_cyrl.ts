@@ -98,6 +98,8 @@ export const uz_cyrl: TranslationPack = {
   sampleSlow: 'Секин',
   replayFeedback: 'Изоҳни эшитиш',
   tapWord: 'Сўзни босинг: қандай айтилишини кўрасиз',
+  notRated:
+    'Бу сафар AI овозингизни эшита олмади, фақат сўзларингизни олди. Шунинг учун талаффуз баҳоланмади.',
 
   wordsTitle: 'Сўзлар',
   reviewTitle: (n) => `${n} та сўзни такрорлаш вақти келди`,
@@ -148,6 +150,7 @@ export const uz_cyrl: TranslationPack = {
   soundsTitle: 'Ўзбеклар учун қийин 12 товуш',
   soundsSub: 'Товушни босинг: оғиз ҳолати ва мисолларни кўрасиз.',
   mistakeLabel: 'Кўп учрайдиган хато',
+  heardInstead: (expected, heard) => `/${expected}/ ўрнига /${heard}/ эшитилди`,
   notTested: 'Ҳали текширилмаган',
 
   scenesTitle: 'Вазиятлар',
@@ -163,6 +166,7 @@ export const uz_cyrl: TranslationPack = {
   hintMedium: 'Ўртача',
   hintNative: 'Табиий',
   examScore: 'Ҳозирги баҳо',
+  examNoVoice: 'Баҳо сўзларингизга қараб қўйилди, талаффуз ҳисобга олинмади.',
   dockTapStop: 'Гапириб бўлгач, яна босинг',
 
   accountTitle: 'Профил',
@@ -217,6 +221,9 @@ export const uz_cyrl: TranslationPack = {
   errTaken: 'Бу ном ёки email банд.',
   errResetLink: 'Ҳавола эскирган ёки ишлатиб бўлинган. Янгисини сўранг.',
   errMailOff: 'Паролни email орқали тиклаш ҳозирча ишламаяпти.',
+  errNoSpeech: 'Овоз эшитилмади. Микрофонга яқинроқ гапириб, қайта уриниб кўринг.',
+  errNotRated:
+    'Талаффузни ҳозир баҳолаб бўлмади. Бу тест ҳисобланмади, бироздан кейин қайта уриниб кўринг.',
   statClarity: 'Ўртача тушунарлилик',
   statTurns: 'Айтилган гаплар',
   statXp: 'Тажриба (XP)',

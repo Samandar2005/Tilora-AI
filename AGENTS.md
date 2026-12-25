@@ -58,7 +58,9 @@
 * `apps/api/src/integrations/learnerMemoryAi.ts` — Chatlar, fonetik xatolar va lug'at asosida foydalanuvchi xotirasini (`UserMemoryProfile`, PII-tozalangan) tahlil qilib, keyingi barcha chatlarga uzatuvchi alohida AI agent
 * `apps/api/src/security/piiFilter.ts` & `personNames.ts` — PII ni `[NAME]` kabi belgilarga almashtiruvchi va javobda serverning o'zida qaytaruvchi filtr, anonim `sessionUuid`
 * `apps/api/src/services/attemptLimiter.ts` — Kirish va ro'yxatdan o'tish urinishlarini cheklovchi (Redis yoki xotira)
-* `apps/api/src/domain/phonetics.ts` — Top-12 O'zbek L1 fonetik qoidalar (4 tilda) + 15 ta PoC gap
+* `apps/api/src/domain/phonetics.ts` — Top-12 O'zbek L1 fonetik qoidalar (4 tilda), 15 ta test gapi va har kuni boshqa 3 tasini (avval eng zaif tovushga) tanlash
+* `apps/api/src/domain/sounds.ts` — Azure tovush kodlarini 12 qoidaga bog'lash, so'zni buzgan tovushni topish, tovush bo'yicha oxirgi ~10 natija o'rtachasi
+* `apps/api/src/domain/levelGuide.ts` & `talkMemory.ts` — Suhbatdosh har CEFR darajasida qanday gapirishi va uzun suhbatdan nimani eslashi (oxirgi 12 qator to'liq, oldingilari qisqa)
 * `apps/api/src/domain/uzbekAccentCalibration.ts` — 12 juft O'zbek-L1 akustik chalg'ish matritsasi (`UZ_L1_CONFUSION_MATRIX`), real-hayot suhbat kontekstlari, so'z qismi xatosini ko'rsatish (`pinpoint_fixes`), yangi variantlar (`alternative_variants`) va maqtovsiz tabiiy mentor prompti
 * `apps/api/src/domain/scenarios.ts` & `seedScenarios.ts` — 14 ta mahalliylashtirilgan ssenariy
 * `apps/api/src/prompts/tiloraPrompts.ts` — 4 ta System Prompt (Roleplay, DTM/IELTS, Azure Coach, Gemini Native Audio)
@@ -67,7 +69,7 @@
 * `apps/api/src/training/datasetCollector.ts` — Rozilik asosidagi (`optInDataset`) PII-tozalangan WAV + `manifest.jsonl` o'quv dataset yig'uvchisi
 * `apps/api/src/audio/ramTranscoder.ts` — WebM/OGG/MP4 -> 16kHz PCM WAV RAM-pipe transkoderi (`0 MB` disk)
 * `apps/api/src/bot/telegramBot.ts` & `runPolling.ts` — `@tiloraAi_bot` webhook va yagona long-polling dvigateli (`index.ts` da dev rejimda avto-ishlaydi)
-* `apps/api/src/integrations/azureF0.ts` & `accentAnalyzer.ts` — Azure F0 (85% chegarada Gemini Native Audio ga o'tadi)
+* `apps/api/src/integrations/azureF0.ts` & `accentAnalyzer.ts` — Azure F0 (85% chegarada Gemini Native Audio ga o'tadi). Ovozni eshitadigan xizmat bo'lmasa ball berilmaydi (`503 PRONUNCIATION_UNAVAILABLE`)
 * `apps/api/src/integrations/sttRouter.ts`, `ttsRouter.ts`, `r2Cache.ts` — STT/TTS fallback (RAM kesh, `gemini-3.8-flash-lite-tts` <-> `gemini-3.8-flash-tts`, `401/403` cooldown) va Cloudflare R2 kesh
 * `apps/api/src/services/quotaGuard.ts`, `accountService.ts` & `b2bTeachers.ts` — Toshkent (`UTC+5`) kunlik kvota guard, akkaunt/profil/CEFR progression va faqat lokal (`APP_ENV=development` + `SEED_PRO_PASSWORD`) seed PRO akkaunt (`samandar_pro`) hamda B2B CSV/Excel eksport
 * `apps/api/src/store/tiloraStore.ts` — `PrismaTiloraStore`, `InMemoryTiloraStore` va zero-DB dev uchun diskka matnli chat/profil saqlovchi `FileBackedTiloraStore`
@@ -204,4 +206,13 @@ flutter build appbundle --release --dart-define=API_BASE_URL=https://<API_DOMENI
   * Yuklanish: ekranlar va tillar alohida bo'laklarda, shriftlar o'zimizda (`@fontsource`, Google'ga so'rov yo'q), Telegram skripti faqat Telegram ichida, akkaunt so'rovi JS yuklanishi bilan birga ketadi (`index.html`), `/assets/*` bir yil keshlanadi (`public/_headers`).
   * O'lchov (4x sekin protsessor, 1,6 Mbit/s, bir xil sharoit): birinchi ko'rinish kirishda 2,1-2,5 s -> 1,0 s, "Bugun"da 1,2-1,4 s -> 0,7 s; asosiy oqim yuki sekundiga 174-185 ms -> 89-106 ms; boshlang'ich JS 111 KB -> 86 KB (gzip).
   * Tekshiruvlar: TMA `40/40`; brauzerda haqiqiy GPU, GPU'siz, GPU yo'qolishi, sekin qurilma, 4 til, kunduzgi/tungi mavzu, 40 marta ekran almashtirish (xotira sizmaydi). Haqiqiy telefonda hali o'lchanmagan.
+* **[Yakunlandi — haqiqiy kalit bilan sinash qoldi] 23-Bosqich (Baho To'g'ri Bo'lsin):**
+  * Azure javobi noto'g'ri o'qilar edi: REST javobida ball elementning o'zida turadi, kod esa SDK shaklini kutgani uchun hammaga 75% chiqardi. Endi ikkala shakl o'qiladi, ball bo'lmasa xato qaytadi.
+  * Tovush o'lchash (AQSh aksenti): Azure qaysi tovush eshitilganini aytadi (`NBestPhonemeCount`), natijada "/θ/ o'rniga /s/ eshitildi" chiqadi. Qoida va maslahat o'lchovdan olinadi, AI faqat Britaniya aksentida izoh yozadi. Tovush statistikasiga yaxshi aytilganlari ham kiradi va oxirgi ~10 natija hisoblanadi.
+  * **Baho qoidasi (buzilmasin):** talaffuz bahosi faqat ovozni eshitgan modeldan yoki o'lchovdan olinadi. AI faqat matnni olgan bo'lsa (yozma javob, STT zaxirasi, imtihon) `intelligibility_pct` `null`, `words` bo'sh bo'ladi, statistikaga hech narsa yozilmaydi va foydalanuvchiga shunday deyiladi. AI bermagan ball yoki daraja o'rniga standart qiymat qo'yilmaydi.
+  * Ovozsiz yozuv testga sarflanmaydi (`isSilentWav`, `422`). Azure oylik hisobi yangi oyda noldan boshlanadi, 30 soniyadan uzun yozuv unga yuborilmaydi.
+  * Suhbatdosh o'quvchi darajasida gapiradi va butun suhbatni eslaydi (saqlangan suhbat mijoz yuborgan qatorlardan ustun). Matnli navbat uchun alohida ko'rsatma bor: til xatosi tuzatiladi, tovush haqida gapirilmaydi.
+  * Imtihonchi imtihon qismi, mavzusi va vazifasini biladi (avval har doim "Part 1" edi), talaffuzni baholamaydi. Kartochka, rasm va taymer keyingi bosqichda.
+  * Test gaplari har kuni almashadi (15 tasi 5 kunda), birinchisi eng zaif tovushga.
+  * Tekshiruvlar: API `241/241` (10 tasi Postgres 16 da), TMA `42/42`, mobil `90/90`, `stress:50` `50/50`; brauzerda 4 til, kunduzgi/tungi mavzu, soxta Azure va Gemini bilan. **Haqiqiy Azure/Gemini kaliti bilan hali sinalmagan:** `.env` ga kalitlar qo'yilgach `npm run poc:verify`.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

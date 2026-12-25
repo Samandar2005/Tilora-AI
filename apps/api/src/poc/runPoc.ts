@@ -77,21 +77,12 @@ async function main(): Promise<void> {
 
   // 2) Test Prompt #3 (Mock Azure JSON -> Top-12 Uzbek Phonetics Coach)
   console.log(`\n${ANSI.bold}2. LLM Router Test — Prompt #3 (12-Xato O'zbekcha Izoh)${ANSI.reset}`);
-  const mockAzureJson = {
-    NBest: [
-      {
-        PronunciationAssessment: { AccuracyScore: 68, PronScore: 66 },
-        Words: [
-          { Word: 'think', PronunciationAssessment: { AccuracyScore: 42 } },
-          { Word: 'weather', PronunciationAssessment: { AccuracyScore: 55 } },
-          { Word: 'work', PronunciationAssessment: { AccuracyScore: 58 } },
-        ],
-      },
-    ],
-  };
   const coachPrompt = buildPhoneticCoachPrompt({
-    transcript: 'I think this weather makes work hard.',
-    azurePronunciationJson: mockAzureJson,
+    words: [
+      { word: 'think', score: 42 },
+      { word: 'weather', score: 55 },
+      { word: 'work', score: 58 },
+    ],
     uiLang: 'uz_latn',
   });
   const coachResult = await generateWithFallback(coachPrompt.userPrompt, 'uz_feedback', {
@@ -136,6 +127,9 @@ async function main(): Promise<void> {
     'So‘zlar:',
     accent.words.map((w) => colorizeWord(w.word, w.color, w.score)).join(' '),
   );
+  for (const w of accent.words) {
+    if (w.sound) console.log(`${w.word}: /${w.sound.expected}/ o'rniga /${w.sound.heard}/ eshitildi`);
+  }
   console.log(`Izoh: ${accent.summary_localized}`);
 
   // 4) Batch-evaluate any user-provided Uzbek audio samples in apps/api/samples/

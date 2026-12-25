@@ -422,7 +422,6 @@ function ExamCard({ evaluation, t }: { evaluation: ExamEvaluation; t: Translatio
     ['Fluency', criteria?.fluency],
     ['Vocabulary', criteria?.lexical],
     ['Grammar', criteria?.grammar],
-    ['Pronunciation', criteria?.pronunciation],
   ];
   return (
     <div className="exam" style={{ marginTop: 10 }}>
@@ -438,6 +437,7 @@ function ExamCard({ evaluation, t }: { evaluation: ExamEvaluation; t: Translatio
             ),
         )}
       </div>
+      <p className="small muted">{t.examNoVoice}</p>
       {(evaluation.top_3_upgrades?.length ?? 0) > 0 && (
         <div>
           <h3>{t.betterTitle}</h3>

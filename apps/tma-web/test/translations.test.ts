@@ -66,6 +66,7 @@ describe('Interface texts', () => {
       const t = TRANSLATIONS[lang];
       expect(t.storySubline(71)).toContain('71%');
       expect(t.understood(64)).toContain('64%');
+      expect(t.heardInstead('θ', 's')).toMatch(/\/θ\/.*\/s\/|\/s\/.*\/θ\//);
       expect(t.reviewTitle(12)).toContain('12');
       expect(t.levelNext('B2', 16)).toMatch(/B2.*16|16.*B2/);
       expect(t.proJoined(60, 100)).toContain('60');

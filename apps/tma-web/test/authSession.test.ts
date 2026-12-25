@@ -210,9 +210,20 @@ describe('Error messages', () => {
       t.error,
     );
     expect(errorText(new Error('x is not iterable'), t)).toBe(t.error);
-    expect(errorText(new ApiError(422, 'NO_SPEECH', 'Ovoz eshitilmadi'), t)).toBe(
-      'Ovoz eshitilmadi',
+    expect(errorText(new ApiError(413, 'REQUEST_ERROR', 'Audio juda uzun'), t)).toBe(
+      'Audio juda uzun',
     );
+  });
+
+  it('tells apart a silent microphone and a voice that could not be rated', () => {
+    for (const lang of ['ru', 'en'] as const) {
+      const pack = TRANSLATIONS[lang];
+      const text = (status: number, code: string) =>
+        errorText(new ApiError(status, code, 'O‘zbekcha matn'), pack);
+      expect(text(422, 'REQUEST_ERROR')).toBe(pack.errNoSpeech);
+      expect(text(503, 'PRONUNCIATION_UNAVAILABLE')).toBe(pack.errNotRated);
+      expect(text(503, 'INTERNAL_ERROR')).toBe(pack.error);
+    }
   });
 
   it('translates account errors, which the API writes in Uzbek', () => {

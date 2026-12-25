@@ -160,6 +160,12 @@ enum Tr {
   speakInstead('Gapirishga o‘tish', 'Гапиришга ўтиш', 'Перейти к голосу', 'Speak instead'),
   typeHint('Inglizcha yozing', 'Инглизча ёзинг', 'Напишите по-английски', 'Type in English'),
   clearPercent('{pct}% tushunarli', '{pct}% тушунарли', 'Понятно на {pct}%', '{pct}% clear'),
+  notRated(
+    'Bu safar AI ovozingizni eshita olmadi, faqat so‘zlaringizni oldi. Shuning uchun talaffuz baholanmadi.',
+    'Бу сафар AI овозингизни эшита олмади, фақат сўзларингизни олди. Шунинг учун талаффуз баҳоланмади.',
+    'В этот раз AI не смог послушать ваш голос и получил только слова, поэтому произношение не оценено.',
+    'This time the AI only got your words and couldn’t listen to your voice, so pronunciation was not rated.',
+  ),
   feedback('Izoh', 'Изоҳ', 'Разбор', 'Feedback'),
   fixesTitle(
     'Nimani tuzatish kerak',

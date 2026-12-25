@@ -241,8 +241,8 @@ export async function appendLiveCoachTurnToThread(
     nextReplyIdeas: a.next_reply_ideas,
     turnStatus: a.turn_status,
     retryTarget: a.retry_target,
-    intelligibilityPct: Math.round(a.intelligibility_pct),
-    cefr: a.estimated_cefr,
+    intelligibilityPct: a.intelligibility_pct === null ? null : Math.round(a.intelligibility_pct),
+    cefr: a.estimated_cefr ?? '',
     latencyMs: params.latencyMs,
     ...(params.typed ? { typed: true } : {}),
   };
@@ -261,10 +261,9 @@ export async function appendLiveCoachTurnToThread(
   const repairsFixedCount =
     (existing?.repairsFixedCount ?? 0) + (a.turn_status === 'fixed_and_continue' ? 1 : 0);
 
-  const spokenTurns = turnsJson.filter((item) => !item.typed);
+  const ratings = turnsJson.flatMap((item) => (item.typed ? [] : (item.intelligibilityPct ?? [])));
   const avgIntelligibility =
-    spokenTurns.reduce((acc, item) => acc + item.intelligibilityPct, 0) /
-    Math.max(1, spokenTurns.length);
+    ratings.reduce((sum, pct) => sum + pct, 0) / Math.max(1, ratings.length);
 
   return store.upsertChatThread({
     id: existing?.id,
@@ -280,7 +279,7 @@ export async function appendLiveCoachTurnToThread(
     upgradesCount,
     repairsFixedCount,
     avgIntelligibility: Math.round(avgIntelligibility * 10) / 10,
-    latestCefr: a.estimated_cefr,
+    latestCefr: a.estimated_cefr ?? undefined,
     turnsJson,
     historyJson: historyJson.slice(-20),
   });

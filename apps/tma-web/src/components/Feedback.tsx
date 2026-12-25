@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { TranslationPack } from '../i18n/translations.ts';
+import { clarityOf } from '../lib/clarity.ts';
 import { markWords } from '../lib/markWords.ts';
 import type { Say } from '../lib/useSay.ts';
 import type { ChatTurnItem, WordAssessment } from '../types.ts';
@@ -50,7 +51,8 @@ export function Feedback(props: {
 }) {
   const { turn, t, say } = props;
   const [replaying, setReplaying] = useState(false);
-  const fixes = turn.typed ? [] : (turn.pinpointFixes ?? []);
+  const clarity = clarityOf(turn);
+  const fixes = clarity === null ? [] : (turn.pinpointFixes ?? []);
   const model = turn.betterVariant || turn.intendedEnglish || turn.heardText;
 
   return (
@@ -59,12 +61,12 @@ export function Feedback(props: {
         <SpokenLine
           className="feedback-line"
           text={turn.heardText || turn.intendedEnglish}
-          words={turn.typed ? [] : turn.words}
+          words={clarity === null ? [] : turn.words}
           onPick={(_word, text) => void say.say(text.replace(/[^\p{L}\p{N}' -]/gu, ''))}
         />
         {!turn.typed && (
           <p className="small muted">
-            {t.understood(turn.intelligibilityPct)}. {t.tapWord}
+            {clarity === null ? t.notRated : `${t.understood(clarity)}. ${t.tapWord}`}
           </p>
         )}
       </section>

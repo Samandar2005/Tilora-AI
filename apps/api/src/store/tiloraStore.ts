@@ -12,6 +12,7 @@ import {
 import { cefrLevelToDefaultScore } from '../domain/cefrProgress.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { SCENARIO_SEEDS } from '../domain/scenarios.js';
+import { addSoundScore } from '../domain/sounds.js';
 import {
   EMPTY_DAILY_USAGE,
   QUOTA_METRICS,
@@ -72,10 +73,11 @@ export interface ChatTurnRecord {
   nextReplyIdeas?: Array<{ label_localized: string; english: string; level: string }>;
   turnStatus: 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
   retryTarget: string;
-  intelligibilityPct: number;
+  /** `null` when the pronunciation was not rated: typed, or the AI only got the words. */
+  intelligibilityPct: number | null;
+  /** Level this turn showed, or empty when it could not be told. */
   cefr: string;
   latencyMs?: number;
-  /** Typed turns have no voice, so their pronunciation scores mean nothing. */
   typed?: boolean;
 }
 
@@ -765,21 +767,12 @@ export class PrismaTiloraStore implements TiloraStore {
   }
 
   public async upsertPhonemeStat(userId: string, ruleId: number, score: number): Promise<void> {
-    const existing = await this.prisma.phonemeStat.findUnique({
-      where: { userId_ruleId: { userId, ruleId } },
-    });
-    if (!existing) {
-      await this.prisma.phonemeStat.create({
-        data: { userId, ruleId, attempts: 1, avgScore: score, lastScore: score },
-      });
-      return;
-    }
-
-    const attempts = existing.attempts + 1;
-    const avgScore = (existing.avgScore * existing.attempts + score) / attempts;
-    await this.prisma.phonemeStat.update({
-      where: { id: existing.id },
-      data: { attempts, avgScore, lastScore: score },
+    const where = { userId_ruleId: { userId, ruleId } };
+    const next = addSoundScore(await this.prisma.phonemeStat.findUnique({ where }), score);
+    await this.prisma.phonemeStat.upsert({
+      where,
+      create: { userId, ruleId, ...next },
+      update: next,
     });
   }
 
@@ -1386,16 +1379,10 @@ export class InMemoryTiloraStore implements TiloraStore {
   public async upsertPhonemeStat(userId: string, ruleId: number, score: number): Promise<void> {
     const list = this.phonemeStats.get(userId) ?? [];
     const found = list.find((item) => item.ruleId === ruleId);
-    if (!found) {
-      list.push({ ruleId, attempts: 1, avgScore: score, lastScore: score });
-      this.phonemeStats.set(userId, list);
-      this.onMutated();
-      return;
-    }
-    const attempts = found.attempts + 1;
-    found.avgScore = (found.avgScore * found.attempts + score) / attempts;
-    found.attempts = attempts;
-    found.lastScore = score;
+    const next = addSoundScore(found, score);
+    if (found) Object.assign(found, next);
+    else list.push({ ruleId, ...next });
+    this.phonemeStats.set(userId, list);
     this.onMutated();
   }
 
