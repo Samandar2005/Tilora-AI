@@ -1,5 +1,6 @@
 import { transcodeToOggInRam } from '../audio/ramTranscoder.js';
 import { PARTNERS, partnerOf } from '../domain/partners.js';
+import { voiceOfPartner } from '../domain/voices.js';
 import { UZBEK_L1_RULES, type UiLang } from '../domain/phonetics.js';
 import { computeSm2ReviewUpdate, isVocabWordDueToday } from '../domain/vocabEngine.js';
 import type { LiveVoiceAnalysis } from '../integrations/liveVoiceCoach.js';
@@ -289,7 +290,7 @@ export function createBot(options: {
       const { audioBuffer } = await kit.speakTo(user.id, {
         text,
         targetAccent: user.targetAccent,
-        speaker: partnerOf(partnerId).speaker,
+        speaker: voiceOfPartner(partnerOf(partnerId), user.voices),
         speed,
       });
       const status = await api.sendVoice(chatId, await toVoice(audioBuffer), {

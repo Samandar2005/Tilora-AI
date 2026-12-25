@@ -15,6 +15,7 @@ import type { ExamKind, ExamTask } from '../domain/exams.js';
 import type { LearnerEvent } from '../domain/learnerEvents.js';
 import { mistakeKey, type MistakeSource, type SpottedMistake } from '../domain/mistakes.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
+import { chosenVoices, type ChosenVoices } from '../domain/voices.js';
 import { SCENARIO_SEEDS } from '../domain/scenarios.js';
 import type { MistakeFix } from '../domain/selfCorrection.js';
 import { addSoundScore } from '../domain/sounds.js';
@@ -68,6 +69,8 @@ export interface UserRecord {
   reminderHour: number | null;
   /** The partner they talked to last, or empty. */
   partner: string;
+  /** Voices other than the usual ones, see `voices.ts`. */
+  voices: ChosenVoices;
 }
 
 /** What deciding on a session or a password needs to know about an account. */
@@ -201,6 +204,7 @@ export interface UserProfilePatch {
   levelTestedAt?: string;
   reminderHour?: number | null;
   partner?: string;
+  voices?: ChosenVoices;
 }
 
 export interface PhonemeStatRecord {
@@ -579,6 +583,7 @@ export class PrismaTiloraStore implements TiloraStore {
       levelTestedAt: Date | null;
       reminderHour: number | null;
       partner: string;
+      voicesJson: Prisma.JsonValue;
     },
     isPro: boolean,
   ): UserRecord {
@@ -607,6 +612,7 @@ export class PrismaTiloraStore implements TiloraStore {
       levelTestedAt: user.levelTestedAt?.toISOString() ?? null,
       reminderHour: user.reminderHour,
       partner: user.partner,
+      voices: chosenVoices(user.voicesJson),
     };
   }
 
@@ -884,6 +890,7 @@ export class PrismaTiloraStore implements TiloraStore {
         levelTestedAt: patch.levelTestedAt,
         reminderHour: patch.reminderHour,
         partner: patch.partner,
+        voicesJson: patch.voices,
       },
     });
     const isPro = await this.hasActiveSubscription(userId);
@@ -1816,6 +1823,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       levelTestedAt: null,
       reminderHour: null,
       partner: '',
+      voices: {},
     };
     this.users.set(user.id, user);
     this.usersByTg.set(params.telegramId, user.id);
@@ -1860,6 +1868,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       levelTestedAt: null,
       reminderHour: null,
       partner: '',
+      voices: {},
     };
 
     this.users.set(user.id, user);
@@ -1934,6 +1943,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       levelTestedAt: null,
       reminderHour: null,
       partner: '',
+      voices: {},
     };
 
     this.users.set(user.id, user);
@@ -1969,6 +1979,7 @@ export class InMemoryTiloraStore implements TiloraStore {
     if (patch.levelTestedAt !== undefined) u.levelTestedAt = patch.levelTestedAt;
     if (patch.reminderHour !== undefined) u.reminderHour = patch.reminderHour;
     if (patch.partner !== undefined) u.partner = patch.partner;
+    if (patch.voices !== undefined) u.voices = patch.voices;
 
     this.onMutated();
     return { ...u };
@@ -2817,6 +2828,7 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
           levelTestedAt: u.levelTestedAt ?? null,
           reminderHour: u.reminderHour ?? null,
           partner: u.partner ?? '',
+          voices: chosenVoices(u.voices),
         };
         this.users.set(user.id, user);
         if (user.telegramId !== null) this.usersByTg.set(user.telegramId, user.id);

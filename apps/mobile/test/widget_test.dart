@@ -4,6 +4,7 @@ import 'package:tilora_mobile/domain/models/phonetic_rule.dart';
 import 'package:tilora_mobile/domain/models/review_card.dart';
 import 'package:tilora_mobile/l10n/app_strings.dart';
 import 'package:tilora_mobile/main.dart';
+import 'package:tilora_mobile/ui/core/abr_icon.dart';
 import 'package:tilora_mobile/ui/core/pieces.dart';
 import 'package:tilora_mobile/ui/features/coach/views/talk_summary_page.dart';
 import 'package:tilora_mobile/ui/features/home/view_models/app_view_model.dart';
@@ -12,6 +13,7 @@ import 'package:tilora_mobile/ui/features/homework/homework_page.dart';
 import 'package:tilora_mobile/ui/features/scenes/views/drill_page.dart';
 import 'package:tilora_mobile/ui/features/scenes/views/scene_room.dart';
 import 'package:tilora_mobile/ui/features/settings/views/profile_page.dart';
+import 'package:tilora_mobile/ui/features/settings/views/voices_page.dart';
 import 'package:tilora_mobile/ui/features/sounds/sounds_view.dart';
 import 'package:tilora_mobile/ui/features/words/views/card_review_page.dart';
 
@@ -129,6 +131,46 @@ void main() {
       app.player.finish();
       await pumps(tester);
       expect(text(Tr.micIdle), findsOneWidget);
+    });
+
+    testWidgets('the partner gets another voice, heard and chosen with one tap', (tester) async {
+      await enter(tester);
+      List<Object?> spoken() => [
+        for (final request in app.server.to('POST /api/v1/tts/speak')) request.json['speaker'],
+      ];
+      expect(text(Tr.voiceWord), findsOneWidget); // on the chosen card only
+      await tap(tester, text(Tr.voiceWord));
+      expect(text(Tr.voiceOf, {'name': 'Emma'}), findsOneWidget);
+      expect(find.text('Iliq'), findsNothing); // Emma is not a man
+      await tap(tester, find.text('Vazmin'));
+      expect(spoken(), everyElement('woman2'));
+      expect(app.server.to('PATCH /api/v1/account/profile').single.json, {
+        'voices': {'emma': 'woman2'},
+      });
+      expect(app.player.isPlaying, isTrue);
+      await tap(tester, find.text('Vazmin')); // a second tap is for silence
+      expect(app.player.isPlaying, isFalse);
+      expect(app.server.to('PATCH /api/v1/account/profile'), hasLength(1));
+
+      await tap(tester, find.text('Jonli'));
+      await tester.binding.handlePopRoute(); // nobody goes on speaking behind a closed page
+      await pumps(tester);
+      expect(app.player.isPlaying, isFalse);
+      expect(app.viewModel.coach.partner!.voice, 'woman');
+      expect(app.viewModel.session.user!.voices, {'emma': 'woman'});
+    });
+
+    testWidgets('a voice that cannot be saved is not shown as chosen', (tester) async {
+      await enter(tester);
+      await tap(tester, text(Tr.voiceWord));
+      final check = find.byWidgetPredicate((it) => it is AbrIcon && it.icon == AbrIcons.check);
+      double chosenAt() => tester.getCenter(check).dy;
+      final before = chosenAt();
+      app.server.isOffline = true;
+      await tap(tester, find.text('Vazmin'));
+      expect(chosenAt(), before);
+      expect(text(Tr.errorConnection), findsOneWidget);
+      expect(app.viewModel.coach.partner!.voice, 'woman');
     });
 
     testWidgets('a mistake is found by the learner before the answer is shown', (tester) async {
@@ -741,6 +783,41 @@ void main() {
       expect(find.text(Tr.tabTalk.of(UiLang.values.last)), findsOneWidget);
     });
 
+    testWidgets('somebody else can read words and sentences', (tester) async {
+      await openProfile(tester, FakeServer()..isOffline = false);
+      final speaker = app.viewModel.speaker;
+      Future<void> hear(String word) async {
+        speaker.say(word).ignore();
+        await pumps(tester);
+        app.player.finish();
+        await pumps(tester);
+      }
+
+      await hear('think');
+      await hear('think');
+      app.server.answers['GET /api/v1/voices'] = (_) => offline();
+      await tapIn(tester, text(Tr.voiceReader));
+      expect(text(Tr.errorConnection), findsOneWidget);
+      app.server.answers['GET /api/v1/voices'] = (_) => jsonAnswer({
+        'voices': [
+          voice('Jonli', ['woman']),
+          voice('Yo‘g‘on', ['man3']),
+        ],
+      });
+      await tap(tester, text(Tr.retry));
+      expect(text(Tr.voicesWomen), findsOneWidget);
+      expect(text(Tr.voicesMen), findsOneWidget);
+      await tap(tester, find.text('Yo‘g‘on'));
+      app.player.finish();
+      await pumps(tester);
+      expect(app.viewModel.session.user!.voices, {'reader': 'man3'});
+      await hear('think'); // the same word is asked for again: it sounds another way now
+      final words = app.server
+          .to('POST /api/v1/tts/speak')
+          .where((request) => request.json['text'] == 'think');
+      expect(words.map((request) => request.json.containsKey('speaker')), [false, false]);
+    });
+
     testWidgets('dark can be chosen, whatever the phone is set to', (tester) async {
       await openProfile(tester);
       Brightness brightness() => Theme.of(tester.element(text(Tr.profile))).brightness;
@@ -933,6 +1010,8 @@ void main() {
       'a sound': () => SoundPage(viewModel: vm, rule: vm.rules[8]),
       'homework': () => HomeworkPage(viewModel: vm, homework: vm.hub.homework.last),
       'the profile': () => ProfilePage(viewModel: vm),
+      'the voices': () => VoicesPage(viewModel: vm),
+      'the voices of a partner': () => VoicesPage(viewModel: vm, partner: vm.coach.partner),
       'cards': () => CardReviewPage(viewModel: vm, cards: vm.words.words),
       'no cards': () => CardReviewPage(viewModel: vm, cards: const []),
       'an exam task': () => DrillPage(viewModel: vm, drill: vm.drills.first),

@@ -1,3 +1,4 @@
+import { Agent, request } from 'node:https';
 import { env } from '../config/env.js';
 import type { AccentTarget } from '../domain/phonetics.js';
 import { ruleOfSound, soundSymbol, type MeasuredSound } from '../domain/sounds.js';
@@ -83,34 +84,34 @@ export function readAzurePronunciation(
 }
 
 /**
- * Tracks Azure F0 free-tier monthly quota (300 min = 18 000 sec/month)
- * and enforces automatic switchover to Gemini Native Audio at 85% (Section 8.2 #4).
+ * Tracks what is used of a monthly quota of Azure, by default that of listening: 300 minutes are free
+ * (18 000 sec), and at 85% Gemini Native Audio takes over (Section 8.2 #4).
  */
 export class AzureF0QuotaTracker {
-  private usedSeconds = 0;
+  private used = 0;
   private month = '';
 
   constructor(
-    private readonly monthlyLimitSec: number = env.AZURE_F0_MONTHLY_LIMIT_SEC,
+    private readonly monthlyLimit: number = env.AZURE_F0_MONTHLY_LIMIT_SEC,
     private readonly switchThreshold: number = env.AZURE_F0_SWITCH_THRESHOLD,
   ) {}
 
-  public recordUsage(seconds: number): void {
-    this.usedSeconds = this.getUsedSeconds() + Math.max(0, seconds);
+  public recordUsage(amount: number): void {
+    this.used = this.getUsed() + Math.max(0, amount);
   }
 
-  /** Seconds used in the current month: Azure starts a new quota on the first day of each. */
-  public getUsedSeconds(now: Date = new Date()): number {
+  /** What was used in the current month: Azure starts a new quota on the first day of each. */
+  public getUsed(now: Date = new Date()): number {
     const month = now.toISOString().slice(0, 7);
     if (month !== this.month) {
       this.month = month;
-      this.usedSeconds = 0;
+      this.used = 0;
     }
-    return this.usedSeconds;
+    return this.used;
   }
 
   public getUsageRatio(): number {
-    return this.getUsedSeconds() / this.monthlyLimitSec;
+    return this.getUsed() / this.monthlyLimit;
   }
 
   public isNearMonthlyLimit(): boolean {
@@ -219,64 +220,89 @@ async function assess(params: {
   }
 }
 
+/** Sends a line to be read and returns the voice. */
+export type AskForVoice = (
+  url: string,
+  headers: Record<string, string>,
+  ssml: string,
+  signal: AbortSignal,
+) => Promise<{ status: number; body: Buffer }>;
+
 /**
- * Synthesizes English speech via Azure Speech F0 TTS (500k chars/month free).
+ * Opening a connection takes as long as making a short sentence, and between two lines of a talk
+ * `fetch` would close it. This one stays open for the next line.
  */
-export async function synthesizeWithAzureF0(params: {
-  text: string;
-  targetAccent: AccentTarget;
-  speaker?: Speaker;
-  speed?: number;
-  timeoutMs?: number;
-}): Promise<Buffer> {
+const kept = new Agent({ keepAlive: true, maxFreeSockets: 8 });
+const askOverKeptConnection: AskForVoice = (url, headers, ssml, signal) =>
+  new Promise((resolve, reject) => {
+    const req = request(url, { method: 'POST', agent: kept, headers, signal }, (res) => {
+      const parts: Buffer[] = [];
+      res.on('data', (part: Buffer) => parts.push(part));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(parts) }));
+      res.on('error', reject);
+    });
+    req.on('error', (err: NodeJS.ErrnoException) => {
+      // Azure had closed the kept connection meanwhile. The next one is another, or new
+      if (req.reusedSocket && err.code === 'ECONNRESET') {
+        askOverKeptConnection(url, headers, ssml, signal).then(resolve, reject);
+      } else reject(err);
+    });
+    req.end(ssml);
+  });
+
+/** Below this speed the HD voices are not asked: Azure does not promise that they slow down. */
+const SLOW = 0.85;
+/** Clear enough for every sound, and a quarter of the size of the plain recording. */
+const AZURE_VOICE_FORMAT = 'audio-24khz-96kbitrate-mono-mp3';
+export const AZURE_VOICE_MIME = 'audio/mpeg';
+
+/** Characters read this month. A paid account goes on after the free ones, and that costs money. */
+export const azureVoiceTracker = new AzureF0QuotaTracker(env.AZURE_TTS_MONTHLY_CHARS, 1);
+
+/** Reads English aloud with one of Azure's voices. */
+export async function synthesizeWithAzureF0(
+  params: {
+    text: string;
+    targetAccent: AccentTarget;
+    speaker?: Speaker;
+    speed?: number;
+    timeoutMs?: number;
+  },
+  ask: AskForVoice = askOverKeptConnection,
+): Promise<Buffer> {
   if (!isAzureF0Configured()) {
     throw new Error('Azure Speech F0 is not configured');
   }
 
   const locale = params.targetAccent === 'UK' ? 'en-GB' : 'en-US';
-  const voice = castOf(params.targetAccent, params.speaker).azure;
-  const safeSpeed = Math.max(
+  const { hd, even } = castOf(params.targetAccent, params.speaker);
+  const speed = Math.max(
     0.6,
     Math.min(1.6, Number.isFinite(params.speed) ? Number(params.speed) : 1.0),
   );
-  const ratePct = Math.round((safeSpeed - 1.0) * 100);
-  const escapedText = params.text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
+  const text = params.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const signal = AbortSignal.timeout(params.timeoutMs ?? 12_000);
 
-  const bodyText =
-    ratePct !== 0
-      ? `<prosody rate='${ratePct >= 0 ? `+${ratePct}` : `${ratePct}`}%'>${escapedText}</prosody>`
-      : escapedText;
-  const ssml = `<speak version='1.0' xml:lang='${locale}'><voice xml:lang='${locale}' name='${voice}'>${bodyText}</voice></speak>`;
-  const url = `https://${env.AZURE_SPEECH_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 12_000);
-
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
+  let status = 0;
+  for (const [name, pace] of speed < SLOW ? [even] : [hd, even]) {
+    const rate = Math.round((speed * (1 + pace / 100) - 1) * 100);
+    const answer = await ask(
+      `https://${env.AZURE_SPEECH_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`,
+      {
         'Ocp-Apim-Subscription-Key': env.AZURE_SPEECH_KEY,
         'Content-Type': 'application/ssml+xml',
-        'X-Microsoft-OutputFormat': 'riff-16khz-16bit-mono-pcm',
+        'X-Microsoft-OutputFormat': AZURE_VOICE_FORMAT,
         'User-Agent': 'TiloraAI/4.0',
       },
-      body: ssml,
-    });
-
-    if (!response.ok) {
-      const err = new Error(`Azure TTS HTTP ${response.status}`) as Error & { status?: number };
-      err.status = response.status;
-      throw err;
+      `<speak version='1.0' xml:lang='${locale}'><voice name='${name}'><prosody rate='${rate < 0 ? '' : '+'}${rate}%'>${text}</prosody></voice></speak>`,
+      signal,
+    );
+    if (answer.status === 200 && answer.body.byteLength > 0) {
+      azureVoiceTracker.recordUsage(params.text.length);
+      return answer.body;
     }
-
-    const ab = await response.arrayBuffer();
-    return Buffer.from(ab);
-  } finally {
-    clearTimeout(timer);
+    status = answer.status;
+    if (status !== 400) break; // 400: this region does not have the voice, but it has the other one
   }
+  throw Object.assign(new Error(`Azure TTS HTTP ${status}`), { status });
 }

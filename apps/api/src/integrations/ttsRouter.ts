@@ -3,7 +3,12 @@ import { env, getActiveGeminiKey } from '../config/env.js';
 import { PARTNER_NAMES } from '../domain/partners.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { castOf, DEFAULT_SPEAKER, type Speaker } from '../domain/voices.js';
-import { isAzureF0Configured, synthesizeWithAzureF0 } from './azureF0.js';
+import {
+  AZURE_VOICE_MIME,
+  azureVoiceTracker,
+  isAzureF0Configured,
+  synthesizeWithAzureF0,
+} from './azureF0.js';
 import { removePiiTokens, sanitizeTextForFreeAi } from '../security/piiFilter.js';
 import { audioProviderCooldown } from './providerCooldown.js';
 import { buildR2AudioObjectKey, getCachedAudioFromR2, putCachedAudioToR2 } from './r2Cache.js';
@@ -25,12 +30,14 @@ export type TtsProviderName =
   | 'text-fallback'
   | 'browser-tts';
 
-interface KeptClip {
+interface SpokenClip {
   buffer: Buffer;
   mimeType: string;
-  speedApplied: boolean;
-  /** Whose voice it is. */
+  /** Whose voice it is, when it is not that of the service itself. */
   voiceOf?: TtsProviderName;
+}
+interface KeptClip extends SpokenClip {
+  speedApplied: boolean;
 }
 const ttsRamCache = new Map<string, KeptClip>();
 const MAX_TTS_RAM_CACHE = 120;
@@ -95,8 +102,10 @@ async function callKokoroServerSpeech(params: {
   voice: string;
   lang: string;
   speed?: number;
+  /** The free voice that reads while the service has no weights for Kokoro, and its pace. */
+  standIn?: [name: string, pace: number];
   timeoutMs: number;
-}): Promise<{ buffer: Buffer; mimeType: string }> {
+}): Promise<{ buffer: Buffer; mimeType: string; engine: string }> {
   const baseUrl = resolveKokoroServiceUrl();
   if (!baseUrl) {
     throw new ProviderNotConfiguredError('kokoro-82m');
@@ -117,6 +126,8 @@ async function callKokoroServerSpeech(params: {
         lang: params.lang,
         speed: clampTtsSpeed(params.speed),
         response_format: 'wav',
+        edge_voice: params.standIn?.[0],
+        edge_pace: params.standIn?.[1],
       }),
     });
 
@@ -125,7 +136,8 @@ async function callKokoroServerSpeech(params: {
     }
 
     const ctype = res.headers.get('content-type')?.split(';')[0]?.trim() || 'audio/wav';
-    return { buffer: Buffer.from(await res.arrayBuffer()), mimeType: ctype };
+    const engine = res.headers.get('x-tts-engine') ?? '';
+    return { buffer: Buffer.from(await res.arrayBuffer()), mimeType: ctype, engine };
   } catch (err) {
     if (err instanceof ProviderUnavailableError) throw err;
     throw new ProviderUnavailableError(
@@ -158,14 +170,19 @@ async function synthesizeWithKokoro(
   speaker: Speaker,
   speed: number,
   timeoutMs: number,
-): Promise<{ buffer: Buffer; mimeType: string }> {
-  return callKokoroServerSpeech({
+): Promise<SpokenClip> {
+  const { kokoro, even, edge } = castOf(targetAccent, speaker);
+  const { engine, ...clip } = await callKokoroServerSpeech({
     text,
-    voice: castOf(targetAccent, speaker).kokoro,
+    voice: kokoro,
     lang: targetAccent === 'UK' ? 'en-gb' : 'en-us',
     speed,
+    standIn: edge ? [edge, 0] : even,
     timeoutMs,
   });
+  // The same person speaks for Azure, so it is no reason to stay away from there afterwards
+  const isPersonOfAzure = engine.startsWith('edge') && !edge;
+  return { ...clip, voiceOf: isPersonOfAzure ? 'azure-f0' : undefined };
 }
 
 async function synthesizeWithDeepgramAura(
@@ -395,9 +412,22 @@ async function synthesizeWithBasetenTts(
   }
 }
 
+interface SpeechService {
+  name: TtsProviderName;
+  /** What the service calls the voice. */
+  voice: string;
+  isReady: boolean;
+  /** Its share of this month has been read. */
+  isUsedUp?: boolean;
+  appliesSpeed: boolean;
+  /** Who takes longer than this is not going to answer; without it, what the caller allows. */
+  patienceMs?: number;
+  speak: (timeoutMs: number) => Promise<SpokenClip>;
+}
+
 /**
- * TTS Fallback Chain (Section 3.2 & 3.4):
- * RAM Cache ($0) -> Cloudflare R2 static cache ($0) -> Kokoro-82M (Oracle VPS) -> Azure F0 -> Deepgram Aura -> Gemini TTS (lite <-> flash)
+ * Reads English aloud (Section 3.2 & 3.4): RAM cache -> Cloudflare R2 cache -> Azure's HD voices, the
+ * closest to real people -> our own voice service -> Deepgram Aura -> Gemini TTS -> Baseten.
  */
 export async function synthesizeWithFallback(params: {
   text: string;
@@ -416,7 +446,6 @@ export async function synthesizeWithFallback(params: {
   const speaker = params.speaker ?? DEFAULT_SPEAKER;
   const text = prepareSpeechText(params.text);
   const safeSpeed = clampTtsSpeed(params.speed);
-  const speedKey = safeSpeed.toFixed(2);
   const maxStepMs = params.timeoutMs ?? 20_000;
   const totalBudgetMs = params.totalBudgetMs ?? 30_000;
   const start = performance.now();
@@ -433,72 +462,46 @@ export async function synthesizeWithFallback(params: {
     };
   }
 
-  const r2Key = params.cacheStatic
-    ? buildR2AudioObjectKey({
-        text,
-        targetAccent,
-        voice:
-          [
-            speaker !== DEFAULT_SPEAKER && speaker,
-            speedKey !== '1.00' && `speed-${speedKey}`,
-          ]
-            .filter(Boolean)
-            .join('-') || undefined,
-      })
-    : null;
-
-  if (r2Key) {
-    const cached = await getCachedAudioFromR2(r2Key);
-    if (cached) {
-      writeRamTtsCache(ramKey, cached, 'audio/wav', true);
-      return {
-        provider: 'r2-cache',
-        audioBuffer: cached,
-        mimeType: 'audio/wav',
-        speedApplied: true,
-        latencyMs: Math.round(performance.now() - start),
-      };
-    }
-  }
-
-  const chain: Array<{
-    name: TtsProviderName;
-    appliesSpeed: boolean;
-    fn: (timeoutMs: number) => Promise<{ buffer: Buffer; mimeType: string }>;
-  }> = [
-    {
-      name: 'kokoro-82m',
-      appliesSpeed: true,
-      fn: (timeoutMs) => synthesizeWithKokoro(text, targetAccent, speaker, safeSpeed, timeoutMs),
-    },
+  const cast = castOf(targetAccent, speaker);
+  const known: SpeechService[] = [
     {
       name: 'azure-f0',
+      voice: cast.hd[0],
+      isReady: isAzureF0Configured(),
+      isUsedUp: azureVoiceTracker.isNearMonthlyLimit(),
       appliesSpeed: true,
-      fn: async (timeoutMs) => {
-        if (!isAzureF0Configured()) {
-          throw new ProviderNotConfiguredError('azure-f0');
-        }
-        return {
-          buffer: await synthesizeWithAzureF0({
-            text,
-            targetAccent,
-            speaker,
-            speed: safeSpeed,
-            timeoutMs,
-          }),
-          mimeType: 'audio/wav',
-        };
-      },
+      patienceMs: 4_000 + text.length * 20,
+      speak: async (timeoutMs) => ({
+        buffer: await synthesizeWithAzureF0({
+          text,
+          targetAccent,
+          speaker,
+          speed: safeSpeed,
+          timeoutMs,
+        }),
+        mimeType: AZURE_VOICE_MIME,
+      }),
+    },
+    {
+      name: 'kokoro-82m',
+      voice: cast.kokoro,
+      isReady: Boolean(resolveKokoroServiceUrl()),
+      appliesSpeed: true,
+      speak: (timeoutMs) => synthesizeWithKokoro(text, targetAccent, speaker, safeSpeed, timeoutMs),
     },
     {
       name: 'deepgram-aura',
+      voice: cast.deepgram,
+      isReady: Boolean(env.DEEPGRAM_API_KEY.trim()),
       appliesSpeed: safeSpeed === 1.0,
-      fn: (timeoutMs) => synthesizeWithDeepgramAura(text, targetAccent, speaker, timeoutMs),
+      speak: (timeoutMs) => synthesizeWithDeepgramAura(text, targetAccent, speaker, timeoutMs),
     },
     {
       name: 'gemini-tts',
+      voice: cast.gemini,
+      isReady: Boolean(getActiveGeminiKey(env).key),
       appliesSpeed: true,
-      fn: (timeoutMs) =>
+      speak: (timeoutMs) =>
         synthesizeWithGeminiTts(
           text,
           targetAccent,
@@ -510,37 +513,66 @@ export async function synthesizeWithFallback(params: {
     },
     {
       name: 'baseten-tts',
+      voice: cast.kokoro,
+      isReady: Boolean(env.BASETEN_TTS_URL.trim() && env.BASETEN_API_KEY.trim()),
       appliesSpeed: true,
-      fn: (timeoutMs) =>
+      speak: (timeoutMs) =>
         synthesizeWithBasetenTts(text, targetAccent, speaker, safeSpeed, timeoutMs),
     },
   ];
+  const services = known.filter((service) => service.isReady);
+
+  // Only the first service's voice is kept for good: whoever stands in for it is not heard for ever
+  const [first] = services;
+  const r2Key =
+    params.cacheStatic && first
+      ? buildR2AudioObjectKey({
+          text,
+          targetAccent,
+          voice: safeSpeed === 1 ? first.voice : `${first.voice}-speed-${safeSpeed.toFixed(2)}`,
+        })
+      : null;
+  if (r2Key) {
+    const cached = await getCachedAudioFromR2(r2Key);
+    if (cached) {
+      writeRamTtsCache(ramKey, cached.buffer, cached.mimeType, true, first.name);
+      return {
+        provider: 'r2-cache',
+        voiceOf: first.name,
+        audioBuffer: cached.buffer,
+        mimeType: cached.mimeType,
+        speedApplied: true,
+        latencyMs: Math.round(performance.now() - start),
+      };
+    }
+  }
 
   let lastError: unknown;
-  const usual = chain.filter((provider) => provider.name === params.preferred);
-  for (const provider of new Set([...usual, ...chain])) {
+  const usual = services.filter((service) => service.name === params.preferred);
+  for (const service of new Set([...usual, ...services])) {
     const remainingMs = totalBudgetMs - (performance.now() - start);
     if (remainingMs <= 500) break;
-    if (audioProviderCooldown.isCoolingDown(`tts:${provider.name}`)) {
+    if (service.isUsedUp || audioProviderCooldown.isCoolingDown(`tts:${service.name}`)) {
       continue;
     }
+    const waitMs = Math.min(remainingMs, service.patienceMs ?? remainingMs);
     try {
-      const { buffer, mimeType } = await withDeadline(
-        provider.fn(Math.min(maxStepMs, remainingMs)),
-        remainingMs,
-        provider.name,
-      );
-      audioProviderCooldown.clearTransientFailures(`tts:${provider.name}`);
-      writeRamTtsCache(ramKey, buffer, mimeType, provider.appliesSpeed, provider.name);
-      if (r2Key && provider.appliesSpeed) {
+      const {
+        buffer,
+        mimeType,
+        voiceOf = service.name,
+      } = await withDeadline(service.speak(Math.min(maxStepMs, waitMs)), waitMs, service.name);
+      audioProviderCooldown.clearTransientFailures(`tts:${service.name}`);
+      writeRamTtsCache(ramKey, buffer, mimeType, service.appliesSpeed, voiceOf);
+      if (r2Key && service === first && service.appliesSpeed) {
         void putCachedAudioToR2(r2Key, buffer, mimeType);
       }
       return {
-        provider: provider.name,
-        voiceOf: provider.name,
+        provider: service.name,
+        voiceOf,
         audioBuffer: buffer,
         mimeType,
-        speedApplied: provider.appliesSpeed,
+        speedApplied: service.appliesSpeed,
         latencyMs: Math.round(performance.now() - start),
       };
     } catch (err) {
@@ -550,11 +582,11 @@ export async function synthesizeWithFallback(params: {
       const { code } = isFallbackEligibleError(err);
       lastError = err;
       if (code === 401 || code === 403) {
-        audioProviderCooldown.markCooldown(`tts:${provider.name}`, 5 * 60_000, `HTTP ${code}`);
+        audioProviderCooldown.markCooldown(`tts:${service.name}`, 5 * 60_000, `HTTP ${code}`);
       } else if (typeof code !== 'number') {
-        audioProviderCooldown.recordTransientFailure(`tts:${provider.name}`, code);
+        audioProviderCooldown.recordTransientFailure(`tts:${service.name}`, code);
       }
-      console.warn(`[TTSRouter] ${provider.name} band (${code}), zaxiraga o'tilmoqda...`);
+      console.warn(`[TTSRouter] ${service.name} band (${code}), zaxiraga o'tilmoqda...`);
     }
   }
 

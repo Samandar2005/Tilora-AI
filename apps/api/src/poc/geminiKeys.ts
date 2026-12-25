@@ -4,7 +4,11 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 import { env } from '../config/env.js';
-import { isAzureF0Configured, synthesizeWithAzureF0 } from '../integrations/azureF0.js';
+import {
+  AZURE_VOICE_MIME,
+  isAzureF0Configured,
+  synthesizeWithAzureF0,
+} from '../integrations/azureF0.js';
 import { openGeminiLive, type LiveVoice } from '../integrations/geminiLive.js';
 import { findGeminiKeys, GEMINI_ROLES, withGeminiKeys } from './keyFile.js';
 
@@ -81,7 +85,7 @@ async function callOnce(key: string): Promise<string> {
   }
 }
 
-async function check(key: string, wav: Buffer | null): Promise<Map<string, Result>> {
+async function check(key: string, clip: Buffer | null): Promise<Map<string, Result>> {
   const ai = new GoogleGenAI({
     apiKey: key,
     httpOptions: { apiVersion: 'v1beta', timeout: TIMEOUT_MS, retryOptions: { attempts: 1 } },
@@ -111,7 +115,7 @@ async function check(key: string, wav: Buffer | null): Promise<Map<string, Resul
     return output_audio?.data && 'ovoz keldi';
   };
   const hear = async () => {
-    const inlineData = { mimeType: 'audio/wav', data: wav!.toString('base64') };
+    const inlineData = { mimeType: AZURE_VOICE_MIME, data: clip!.toString('base64') };
     const { text } = await ai.models.generateContent({
       model: env.GEMINI_TRANSCRIBE_MODEL,
       contents: [{ role: 'user', parts: [{ text: 'Transcribe verbatim.' }, { inlineData }] }],
@@ -131,7 +135,7 @@ async function check(key: string, wav: Buffer | null): Promise<Map<string, Resul
       () => answer(model),
     ]),
     [`ovoz: ${env.GEMINI_TTS_MODEL}`, speak],
-    ...(wav ? [[`eshitish: ${env.GEMINI_TRANSCRIBE_MODEL}`, hear] as (typeof jobs)[number]] : []),
+    ...(clip ? [[`eshitish: ${env.GEMINI_TRANSCRIBE_MODEL}`, hear] as (typeof jobs)[number]] : []),
     [`jonli suhbat: ${env.GEMINI_LIVE_MODEL}`, () => callOnce(key)],
   ];
   const results = await Promise.all(
@@ -171,14 +175,14 @@ if (keys.length === 0) {
 }
 
 console.log(`${keys.length} ta kalit topildi, tekshirilmoqda (1-2 daqiqa)...`);
-const wav = isAzureF0Configured()
+const clip = isAzureF0Configured()
   ? await synthesizeWithAzureF0({ text: SENTENCE, targetAccent: 'US' }).catch(() => null)
   : null;
-if (!wav) console.log('Azure ovozi yo‘q, shuning uchun "eshitish" tekshirilmaydi.');
+if (!clip) console.log('Azure ovozi yo‘q, shuning uchun "eshitish" tekshirilmaydi.');
 
 const checked: Array<{ key: string; works: number }> = [];
 for (const [i, key] of [...new Set(keys)].entries()) {
-  const results = await check(key, wav);
+  const results = await check(key, clip);
   const works = [...results.values()].filter((result) => result.ok).length;
   checked.push({ key, works });
   console.log(`\n${i + 1}-kalit (${nameOf(key)}): ${works}/${results.size} ishladi`);

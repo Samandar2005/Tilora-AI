@@ -162,6 +162,22 @@ enum Tr {
     'Или нажмите на микрофон и начните сами',
     'Or tap the microphone and begin yourself',
   ),
+  voiceOf('{name} ovozi', '{name} овози', 'Голос: {name}', '{name}’s voice'),
+  voiceWord('Ovozi', 'Овози', 'Голос', 'Voice'),
+  voicePickHint(
+    'Bosing: ovoz gapiradi va shu zahoti tanlanadi.',
+    'Босинг: овоз гапиради ва шу заҳоти танланади.',
+    'Нажмите: голос заговорит и сразу будет выбран.',
+    'Tap one to hear it. It is chosen at once.',
+  ),
+  voiceReader(
+    'So‘z va gaplarni o‘qiydigan ovoz',
+    'Сўз ва гапларни ўқийдиган овоз',
+    'Голос для слов и предложений',
+    'Voice for words and sentences',
+  ),
+  voicesWomen('Ayol ovozlari', 'Аёл овозлари', 'Женские голоса', 'Women’s voices'),
+  voicesMen('Erkak ovozlari', 'Эркак овозлари', 'Мужские голоса', 'Men’s voices'),
   talkGoOn(
     'Oxirgi suhbatni davom ettirish',
     'Охирги суҳбатни давом эттириш',

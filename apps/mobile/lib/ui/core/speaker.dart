@@ -57,9 +57,12 @@ class Speaker extends ChangeNotifier {
     await _stopPlayer();
   }
 
+  /// The same words sound another way from now on. What is being heard goes on.
+  void forgetClips() => _clips.clear();
+
   /// Forgets the voices of a learner who has signed out.
   void clear() {
-    _clips.clear();
+    forgetClips();
     unawaited(stop());
   }
 

@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { PARTNER_IDS, PARTNERS } from '../domain/partners.js';
 import type { LiveCoachTurnMessage } from '../domain/uzbekAccentCalibration.js';
+import { voiceOfPartner, voicesIn } from '../domain/voices.js';
 import type { DualVoiceTurnResult } from '../integrations/liveVoiceCoach.js';
 import { describeContext, explainCorrection, summarizeTalk } from '../integrations/talkPartner.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
@@ -111,17 +112,25 @@ export function registerTalkRoutes(app: FastifyInstance, kit: RouteKit): void {
     return talk.prepare(user, await readTurnRequest(kit, req, user));
   };
 
+  /** The people to talk to, each with the voice they have for this learner. */
   app.get('/api/v1/partners', async (req) => {
-    await kit.requireAuth(req);
+    const { voices } = await kit.requireUser(req);
     return {
-      partners: PARTNERS.map(({ id, name, speaker, thing, about }) => ({
-        id,
-        name,
-        speaker,
-        thing,
-        about,
+      partners: PARTNERS.map((partner) => ({
+        id: partner.id,
+        name: partner.name,
+        speaker: voiceOfPartner(partner, voices),
+        thing: partner.thing,
+        about: partner.about,
       })),
     };
+  });
+
+  /** The voices to choose from; they are chosen with `PATCH /account/profile`. */
+  app.get('/api/v1/voices', async (req) => {
+    const user = await kit.requireUser(req);
+    const { accent } = z.object({ accent: z.enum(ACCENTS).optional() }).parse(req.query);
+    return { voices: voicesIn(accent ?? user.targetAccent) };
   });
 
   /** Begins a new talk: the partner says the first line. */

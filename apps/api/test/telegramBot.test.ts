@@ -270,6 +270,10 @@ describe('A voice message', () => {
     expect(opening.payload.caption).toContain('I’m Jack');
     await bot.handle(message({ text: 'I like winter because of the snow' }));
     expect(voices).toEqual(['man', 'man']);
+    // Another voice for him, chosen in the app
+    await store.updateUserProfile((await learner()).id, { voices: { jack: 'man3' } });
+    await bot.handle(message({ text: 'And I like summer because of the sea' }));
+    expect(voices.at(-1)).toBe('man3');
     expect((await learner()).partner).toBe('jack');
     expect((await store.listChatThreads((await learner()).id))[0]).toMatchObject({
       partner: 'jack',

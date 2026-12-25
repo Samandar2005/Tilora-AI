@@ -161,7 +161,7 @@ export const SCENE_DETAILS: Record<string, SceneDetails> = {
     phrases: [],
   },
   'ielts-part2-cuecard-tech': {
-    speaker: 'man',
+    speaker: 'man4',
     opening:
       'I would like you to describe a piece of technology that is important to you. Say what it is, how you use it, and why it matters. Please begin.',
     goals: [],
@@ -181,7 +181,7 @@ export const SCENE_DETAILS: Record<string, SceneDetails> = {
     phrases: [],
   }, // prettier-ignore
   'dtm-c1-problem-monologue': {
-    speaker: 'man2',
+    speaker: 'man3',
     opening:
       'Some people think that teachers should earn more only after passing an exam. What are the arguments for and against this?',
     goals: [],
@@ -234,7 +234,7 @@ export const SCENE_DETAILS: Record<string, SceneDetails> = {
     ],
   }, // prettier-ignore
   'visa-us-f1-student': {
-    speaker: 'man2',
+    speaker: 'man3',
     opening: 'Good morning. Your passport, please. Why do you want to study in the United States?',
     goals: [
       goal(1, 'explains why this university or programme', 'Nega aynan shu universitetni tanlaganingizni ayting', 'Нега айнан шу университетни танлаганингизни айтинг', 'Объясните, почему этот университет', 'Explain why this university'),
@@ -249,7 +249,7 @@ export const SCENE_DETAILS: Record<string, SceneDetails> = {
     ],
   }, // prettier-ignore
   'visa-us-j1-wat': {
-    speaker: 'woman',
+    speaker: 'woman4',
     opening: 'Hi there. So you want to spend the summer in the States. Where are you going to work?',
     goals: [
       goal(1, 'says where and what the job is', 'Qayerda va kim bo‘lib ishlashingizni ayting', 'Қаерда ва ким бўлиб ишлашингизни айтинг', 'Скажите, где и кем будете работать', 'Say where you will work and as what'),
@@ -264,7 +264,7 @@ export const SCENE_DETAILS: Record<string, SceneDetails> = {
     ],
   }, // prettier-ignore
   'it-swe-interview': {
-    speaker: 'woman2',
+    speaker: 'woman4',
     opening: 'Thanks for joining the call. I am Rachel, the engineering manager. Could you tell me about a project you are proud of?',
     goals: [
       goal(1, 'describes a project and their own part in it', 'Loyihani va undagi o‘z ishingizni aytib bering', 'Лойиҳани ва ундаги ўз ишингизни айтиб беринг', 'Расскажите о проекте и своей роли', 'Describe a project and your part in it'),
@@ -296,7 +296,7 @@ export const SCENE_DETAILS: Record<string, SceneDetails> = {
     ],
   }, // prettier-ignore
   'tourism-samarkand-guide': {
-    speaker: 'woman',
+    speaker: 'woman3',
     opening: 'Excuse me! It is my first day in Samarkand. What should I see first, and how do I get there?',
     goals: [
       goal(1, 'recommends a place and says why', 'Bitta joyni tavsiya qiling va sababini ayting', 'Битта жойни тавсия қилинг ва сабабини айтинг', 'Посоветуйте место и скажите почему', 'Recommend a place and say why'),

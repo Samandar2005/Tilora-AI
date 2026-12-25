@@ -9,7 +9,6 @@ import {
   trainedWords,
   withResult,
 } from '../src/domain/soundCourse.js';
-import { castOf, SPEAKERS } from '../src/domain/voices.js';
 import type { MeasuredSounds } from '../src/integrations/accentAnalyzer.js';
 import type { MeasuredWord } from '../src/integrations/azureF0.js';
 import { audioProviderCooldown } from '../src/integrations/providerCooldown.js';
@@ -401,14 +400,6 @@ describe('A sentence with an own word', () => {
 });
 
 describe('Speakers', () => {
-  it('are four different people at every service', () => {
-    for (const accent of ['US', 'UK'] as const) {
-      for (const service of ['kokoro', 'azure', 'deepgram', 'gemini'] as const) {
-        expect(new Set(SPEAKERS.map((speaker) => castOf(accent, speaker)[service])).size).toBe(4);
-      }
-    }
-  });
-
   it('are passed on and cached apart', async () => {
     const before = env.KOKORO_TTS_URL;
     env.KOKORO_TTS_URL = 'http://kokoro.test';

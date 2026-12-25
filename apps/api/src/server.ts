@@ -22,14 +22,14 @@ import { createBot, type TelegramUpdate, type TiloraBot } from './bot/telegramBo
 import { env, getActiveGeminiKey } from './config/env.js';
 import { isExamDate } from './domain/dailyPlan.js';
 import { passedSteps } from './domain/soundCourse.js';
-import { SPEAKERS } from './domain/voices.js';
+import { READER, readerOf, SPEAKERS } from './domain/voices.js';
 import {
   pickTestSentences,
   UZBEK_L1_RULES,
   type AccentTarget,
   type UiLang,
 } from './domain/phonetics.js';
-import { partnerOf } from './domain/partners.js';
+import { PARTNER_IDS, partnerOf } from './domain/partners.js';
 import { averageByRule, type RuleScore } from './domain/sounds.js';
 import {
   analyzeAccent,
@@ -216,6 +216,8 @@ const UpdateProfileBody = z.object({
     .nullable()
     .optional(),
   reminderHour: z.number().int().min(6).max(23).nullable().optional(),
+  /** Only the ones that change. */
+  voices: z.partialRecord(z.enum([READER, ...PARTNER_IDS]), z.enum(SPEAKERS)).optional(),
 });
 
 const UpsertThreadBody = z.object({
@@ -852,10 +854,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   app.patch('/api/v1/account/profile', async (req, reply) => {
-    const claims = await requireAuth(req);
-    const body = UpdateProfileBody.parse(req.body ?? {});
-    const updated = await deps.store.updateUserProfile(claims.sub, body);
-    if (body.reminderHour) await chooseReminderHour(deps.store, claims.sub, body.reminderHour);
+    const user = await kit.requireUser(req);
+    const { voices, ...body } = UpdateProfileBody.parse(req.body ?? {});
+    const updated = await deps.store.updateUserProfile(user.id, {
+      ...body,
+      ...(voices ? { voices: { ...user.voices, ...voices } } : {}),
+    });
+    if (body.reminderHour) await chooseReminderHour(deps.store, user.id, body.reminderHour);
     if (!updated) {
       return reply.status(404).send({ error: 'ACCOUNT_NOT_FOUND', message: 'Akkaunt topilmadi.' });
     }
@@ -1118,13 +1123,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   // 8) TTS Synthesis Endpoint (with R2 cache support)
   app.post('/api/v1/tts/speak', async (req, reply) => {
-    const claims = await requireAuth(req);
+    const user = await kit.requireUser(req);
     const body = TtsSpeakBody.parse(req.body);
-    await consumeForUser(claims, 'ttsRequestsUsed');
-    const tts = await usualVoice.speakTo(claims.sub, {
+    await deps.quotaGuard.consume(user.id, user.isPro, 'ttsRequestsUsed');
+    const tts = await usualVoice.speakTo(user.id, {
       text: body.text,
       targetAccent: body.targetAccent,
-      speaker: body.speaker,
+      speaker: body.speaker ?? readerOf(user.voices),
       speed: body.speed,
       cacheStatic: body.cacheStatic,
     });

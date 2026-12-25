@@ -9,6 +9,7 @@ import '../../../core/pieces.dart';
 import '../../../core/speaking_parts.dart';
 import '../../../core/speaking_view_model.dart';
 import '../../home/view_models/app_view_model.dart';
+import '../../settings/views/voices_page.dart';
 import '../view_models/coach_view_model.dart';
 import 'feedback_parts.dart';
 import 'talk_summary_page.dart';
@@ -80,7 +81,7 @@ class ConversationView extends StatelessWidget {
                 ),
               Expanded(
                 child: isEmpty
-                    ? _TalkStart(coach: coach, s: s)
+                    ? _TalkStart(viewModel: viewModel, s: s)
                     : _Dialogue(viewModel: viewModel, s: s),
               ),
               if (coach.partner case final partner? when isEmpty)
@@ -143,10 +144,12 @@ class _PartnerBadge extends StatelessWidget {
 
 /// Before a conversation: who with, and what about. The partner can then say the first word.
 class _TalkStart extends StatelessWidget {
-  const _TalkStart({required this.coach, required this.s});
+  const _TalkStart({required this.viewModel, required this.s});
 
-  final CoachViewModel coach;
+  final AppViewModel viewModel;
   final AppStrings s;
+
+  CoachViewModel get coach => viewModel.coach;
 
   @override
   Widget build(BuildContext context) {
@@ -190,7 +193,7 @@ class _TalkStart extends StatelessWidget {
     final abr = Abr.of(context);
     final isChosen = coach.partner?.id == partner.id;
     const shape = BorderRadius.all(Radius.circular(20));
-    return Semantics(
+    final card = Semantics(
       button: true,
       selected: isChosen,
       child: DecoratedBox(
@@ -239,6 +242,42 @@ class _TalkStart extends StatelessWidget {
               ),
             ),
           ),
+        ),
+      ),
+    );
+    if (!isChosen) return card;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        card,
+        Positioned(top: 2, left: 10, child: _voice(context, partner)),
+      ],
+    );
+  }
+
+  /// On the chosen card: a voice of one's own for this partner.
+  Widget _voice(BuildContext context, Partner partner) {
+    void open() => openPage<void>(context, VoicesPage(viewModel: viewModel, partner: partner));
+    return Semantics(
+      label: s(Tr.voiceOf, {'name': partner.name}),
+      button: true,
+      excludeSemantics: true,
+      onTap: open,
+      child: TextButton(
+        onPressed: open,
+        style: TextButton.styleFrom(
+          backgroundColor: Colors.white,
+          foregroundColor: const Color(0xFF1E32B4),
+          minimumSize: const Size(0, 32),
+          tapTargetSize: MaterialTapTargetSize.padded, // 8 more above it and below
+          padding: const EdgeInsets.fromLTRB(9, 0, 12, 0),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 5,
+          children: [const AbrIcon(AbrIcons.talk, size: 16), Text(s(Tr.voiceWord))],
         ),
       ),
     );

@@ -12,7 +12,7 @@ VOICES_PATH = os.getenv("KOKORO_VOICES_PATH", "/models/voices-v1.0.bin")
 
 kokoro_engine = None
 
-# Kokoro's speakers and their counterparts when its weights are not there
+# Who reads a language. English has Kokoro's speakers, and these only while its weights are not there
 EDGE_VOICES: dict[str, str] = {
     "uz": "uz-UZ-MadinaNeural",
     "uz_latn": "uz-UZ-MadinaNeural",
@@ -21,15 +21,7 @@ EDGE_VOICES: dict[str, str] = {
     "ru": "ru-RU-SvetlanaNeural",
     "ru_svetlana": "ru-RU-SvetlanaNeural",
     "en-gb": "en-GB-SoniaNeural",
-    "bf_emma": "en-GB-SoniaNeural",
-    "bf_isabella": "en-GB-LibbyNeural",
-    "bm_george": "en-GB-RyanNeural",
-    "bm_lewis": "en-GB-ThomasNeural",
-    "en-us": "en-US-AriaNeural",
-    "af_heart": "en-US-AriaNeural",
-    "af_bella": "en-US-JennyNeural",
-    "am_michael": "en-US-GuyNeural",
-    "am_fenrir": "en-US-ChristopherNeural",
+    "en-us": "en-US-AvaNeural",
 }
 
 
@@ -45,7 +37,7 @@ async def lifespan(_app: FastAPI):
     kokoro_engine = None
 
 
-app = FastAPI(title="Tilora Neural TTS (Kokoro-82M + Edge Female Neural)", lifespan=lifespan)
+app = FastAPI(title="Tilora Neural TTS (Kokoro-82M + Edge Neural)", lifespan=lifespan)
 
 
 class SpeechRequest(BaseModel):
@@ -54,6 +46,9 @@ class SpeechRequest(BaseModel):
     voice: str = "af_heart"  # US: af_heart | UK: bf_emma | UZ: uz_madina | RU: ru_svetlana
     lang: str = ""
     speed: float = Field(default=1.0, ge=0.6, le=1.6)
+    # Who reads English while there are no weights for Kokoro, and how many percent slower or faster
+    edge_voice: str = Field(default="", pattern=r"^(en-[A-Z]{2}-[A-Za-z]+Neural)?$")
+    edge_pace: int = Field(default=0, ge=-40, le=40)
     response_format: Literal["wav", "mp3"] = "wav"
 
 
@@ -61,16 +56,15 @@ class SpeechRequest(BaseModel):
 def health():
     return {
         "status": "ok",
-        "model": "kokoro-82m-onnx" if kokoro_engine is not None else "edge-neural-female",
+        "model": "kokoro-82m-onnx" if kokoro_engine is not None else "edge-neural",
         "ready": True,
         "onnxLoaded": kokoro_engine is not None,
     }
 
 
-async def _synthesize_edge_neural(text: str, voice_id: str, speed: float) -> tuple[bytes, str]:
+async def _synthesize_edge_neural(text: str, edge_voice: str, speed: float) -> tuple[bytes, str]:
     import edge_tts
 
-    edge_voice = EDGE_VOICES.get(voice_id.lower(), "en-US-AriaNeural")
     rate_pct = int(round((speed - 1.0) * 100))
     rate_str = f"{rate_pct:+d}%"
     comm = edge_tts.Communicate(text, edge_voice, rate=rate_str)
@@ -110,12 +104,16 @@ async def synthesize_speech(req: SpeechRequest):
             headers={"X-TTS-Latency-Ms": str(latency_ms), "X-TTS-Engine": "kokoro-82m"},
         )
 
-    voice = req.voice.strip().lower()
-    voice_key = voice if voice in EDGE_VOICES else req.lang.strip()
-    audio_bytes, mime = await _synthesize_edge_neural(clean_text, voice_key, req.speed)
+    if req.edge_voice and is_english:
+        edge_voice, speed = req.edge_voice, req.speed * (1 + req.edge_pace / 100)
+    else:
+        voice, lang = req.voice.strip().lower(), req.lang.strip().lower()
+        edge_voice = EDGE_VOICES.get(voice) or EDGE_VOICES.get(lang) or EDGE_VOICES["en-us"]
+        speed = req.speed
+    audio_bytes, mime = await _synthesize_edge_neural(clean_text, edge_voice, speed)
     latency_ms = int((time.perf_counter() - started) * 1000)
     return Response(
         content=audio_bytes,
         media_type=mime,
-        headers={"X-TTS-Latency-Ms": str(latency_ms), "X-TTS-Engine": "edge-neural-female"},
+        headers={"X-TTS-Latency-Ms": str(latency_ms), "X-TTS-Engine": "edge-neural"},
     )

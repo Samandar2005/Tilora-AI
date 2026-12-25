@@ -9,6 +9,7 @@ import {
   type UserProgressSnapshot,
 } from '../domain/cefrProgress.js';
 import { partnerOf } from '../domain/partners.js';
+import type { ChosenVoices } from '../domain/voices.js';
 import type { AccentTarget } from '../domain/phonetics.js';
 import type { DualVoiceTurnResult } from '../integrations/liveVoiceCoach.js';
 import type { DailyQuotaState, QuotaGuard } from './quotaGuard.js';
@@ -53,6 +54,7 @@ export interface PublicUserPayload {
   reminderHour: number | null;
   /** Who they talk to, until they choose somebody else. */
   partner: string;
+  voices: ChosenVoices;
   progress: UserProgressSnapshot;
 }
 
@@ -103,6 +105,7 @@ export function serializePublicUser(
     hasTelegram: user.telegramId !== null,
     reminderHour: user.reminderHour,
     partner: partnerOf(user.partner).id,
+    voices: user.voices,
     progress,
   };
 }

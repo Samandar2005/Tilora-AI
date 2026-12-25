@@ -6,6 +6,7 @@ import type {
   ChatThreadSummary,
   ChatTurnItem,
   ChatTurnResponse,
+  ChosenVoices,
   CourseProgress,
   CourseStep,
   CourseTry,
@@ -46,6 +47,7 @@ import type {
   UserVocabWord,
   VocabReviewGrade,
   VocabReviewMeta,
+  VoiceChoice,
   WaitlistResult,
   WeekReport,
 } from '../types.ts';
@@ -318,6 +320,7 @@ export async function updateAccountProfile(
     learningGoal?: string;
     examDate?: string | null;
     reminderHour?: number | null;
+    voices?: ChosenVoices;
   },
 ): Promise<{ user: UserProfile; quota: DailyQuota }> {
   return apiRequest(
@@ -687,17 +690,27 @@ export async function sendTalkTurn(
   });
 }
 
-let partners: Promise<Partner[]> | null = null;
-/** The people to talk to. They are the same for everybody, so they are asked for once. */
-export function fetchPartners(token: string): Promise<Partner[]> {
-  partners ??= apiRequest<{ partners: Partner[] }>('/api/v1/partners', { method: 'GET' }, token)
-    .then((data) => data.partners)
-    .catch((err: unknown) => {
-      partners = null;
-      throw err;
-    });
-  return partners;
+/** Answers that stay the same for a session, by what was asked. */
+const settled = new Map<string, Promise<unknown>>();
+function askOnce<T>(path: string, token: string): Promise<T> {
+  const key = `${token} ${path}`;
+  const known = settled.get(key) as Promise<T> | undefined;
+  if (known) return known;
+  const answer = apiRequest<T>(path, { method: 'GET' }, token);
+  settled.set(key, answer);
+  answer.catch(() => settled.delete(key));
+  return answer;
 }
+
+/** The people to talk to. */
+export const fetchPartners = (token: string): Promise<Partner[]> =>
+  askOnce<{ partners: Partner[] }>('/api/v1/partners', token).then((data) => data.partners);
+
+/** The voices to choose from. */
+export const fetchVoices = (token: string, accent: AccentTarget): Promise<VoiceChoice[]> =>
+  askOnce<{ voices: VoiceChoice[] }>(`/api/v1/voices?accent=${accent}`, token).then(
+    (data) => data.voices,
+  );
 
 /** Lets the partner begin a new talk. */
 export async function openTalk(params: {
@@ -847,7 +860,7 @@ interface SpeechRequest {
   text: string;
   targetAccent: AccentTarget;
   speed?: number;
-  /** Who says it; by default the usual woman's voice. */
+  /** Who says it; by default the reader the learner has chosen. */
   speaker?: Speaker;
 }
 type SpeechClip = { blob: Blob; speedApplied: boolean };
@@ -855,6 +868,9 @@ type SpeechClip = { blob: Blob; speedApplied: boolean };
 /** Clips of this visit. The same word is played again and again, and the next ones are fetched ahead. */
 const spoken = new Map<string, Promise<SpeechClip>>();
 const CLIPS_KEPT = 60;
+
+/** Somebody else reads words and sentences from now on. */
+export const forgetClips = (): void => spoken.clear();
 
 export function synthesizeSpeechWithMeta(params: SpeechRequest): Promise<SpeechClip> {
   const { text, targetAccent, speaker } = params;

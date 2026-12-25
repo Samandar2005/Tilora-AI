@@ -10,6 +10,7 @@ import '../../auth/view_models/session_view_model.dart';
 import '../../home/view_models/app_view_model.dart';
 import 'account_dialogs.dart';
 import 'groups_card.dart';
+import 'voices_page.dart';
 
 /// Who the learner is, how the app speaks to them, and what happens to their account.
 class ProfilePage extends StatelessWidget {
@@ -53,6 +54,19 @@ class ProfilePage extends StatelessWidget {
               ),
             ],
           ),
+          if (user != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: RowsCard(
+                children: [
+                  LinkRow(
+                    title: s(Tr.voiceReader),
+                    text: '',
+                    onTap: () => openPage<void>(context, VoicesPage(viewModel: vm)),
+                  ),
+                ],
+              ),
+            ),
           _Section(
             title: s(Tr.theme),
             children: [

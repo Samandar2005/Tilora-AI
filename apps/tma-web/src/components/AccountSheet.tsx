@@ -3,8 +3,10 @@ import { LANG_LABELS, TRANSLATIONS } from '../i18n/translations.ts';
 import { askToWrite, updateAccountProfile } from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
 import { LEARNING_GOALS, resizeImageToDataUrl } from '../lib/profileHelpers.ts';
+import { aboutVoice, useVoices } from '../lib/useVoices.ts';
 import type {
   AccentTarget,
+  ChosenVoices,
   DailyQuota,
   LearnerMemoryProfile,
   LearningGroup,
@@ -18,6 +20,7 @@ import { MemorySection } from './MemorySection.tsx';
 import { SecuritySection } from './SecuritySection.tsx';
 import { LevelScale } from './TodayView.tsx';
 import { Avatar, Segmented, Sheet } from './ui.tsx';
+import { VoicePicker, VoiceRow } from './VoicePicker.tsx';
 
 type AuthMode = 'telegram' | 'dev_preview' | 'local';
 /** The hours the Telegram bot offers as well. */
@@ -28,6 +31,8 @@ export interface Preferences {
   learningGoal?: string;
   examDate?: string | null;
   reminderHour?: number | null;
+  /** Only the ones that change. */
+  voices?: ChosenVoices;
 }
 
 export function AccountSheet(props: {
@@ -58,7 +63,9 @@ export function AccountSheet(props: {
   const t = TRANSLATIONS[props.uiLang];
   const { user } = props;
   const { progress } = user;
-  const [view, setView] = useState<'profile' | 'login' | 'register'>('profile');
+  const [view, setView] = useState<'profile' | 'login' | 'register' | 'voice'>('profile');
+  const voices = useVoices(props.token, props.targetAccent);
+  const reader = user.voices?.reader ?? 'woman';
   const [name, setName] = useState(user.displayName);
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
@@ -91,6 +98,30 @@ export function AccountSheet(props: {
     }
   };
 
+  const backToProfile = (
+    <button type="button" className="btn plain" onClick={() => setView('profile')}>
+      <Icon name="back" />
+      {t.accountTabProfile}
+    </button>
+  );
+
+  if (view === 'voice') {
+    return (
+      <Sheet title={t.voiceReader} closeLabel={t.close} onClose={props.onClose}>
+        <VoicePicker
+          token={props.token}
+          t={t}
+          uiLang={props.uiLang}
+          targetAccent={props.targetAccent}
+          voices={voices}
+          chosen={reader}
+          onChoose={(speaker) => props.onPreferences({ voices: { reader: speaker } })}
+        />
+        {backToProfile}
+      </Sheet>
+    );
+  }
+
   if (view !== 'profile') {
     const finish = (session: AuthSession) => {
       props.onAuthenticated({ ...session, mode: 'local' });
@@ -116,10 +147,7 @@ export function AccountSheet(props: {
             onAuthenticated={finish}
           />
         )}
-        <button type="button" className="btn plain" onClick={() => setView('profile')}>
-          <Icon name="back" />
-          {t.accountTabProfile}
-        </button>
+        {backToProfile}
       </Sheet>
     );
   }
@@ -281,6 +309,13 @@ export function AccountSheet(props: {
             ]}
           />
         </div>
+        {voices.length > 0 && (
+          <VoiceRow
+            label={t.voiceReader}
+            about={aboutVoice(voices, reader, props.uiLang)}
+            onOpen={() => setView('voice')}
+          />
+        )}
         <div className="field">
           {t.languageLabel}
           <Segmented

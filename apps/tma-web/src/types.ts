@@ -53,6 +53,7 @@ export interface UserProfile {
   reminderHour?: number | null;
   /** Who they talked to last. */
   partner?: string;
+  voices?: ChosenVoices;
   progress: UserProgressSnapshot;
 }
 
@@ -368,7 +369,16 @@ export interface LiveCallEnd {
   quota: DailyQuota | null;
 }
 
-export type Speaker = 'woman' | 'man' | 'woman2' | 'man2';
+export type Speaker = 'woman' | 'man' | 'woman2' | 'man2' | 'woman3' | 'man3' | 'woman4' | 'man4';
+
+/** A voice that can be chosen, and the speakers who have it: one, or two who share it. */
+export interface VoiceChoice {
+  speakers: Speaker[];
+  about: Record<UiLang, string>;
+}
+
+/** The voices a learner has chosen: for `reader`, who reads words, and for partners by their id. */
+export type ChosenVoices = Partial<Record<string, Speaker>>;
 
 /** The steps of a sound's course, in their order. */
 export type CourseStep = 'listen' | 'tell' | 'word' | 'sentence' | 'talk';

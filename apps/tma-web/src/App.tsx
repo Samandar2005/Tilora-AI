@@ -19,6 +19,7 @@ import {
   fetchPhoneticsAndRules,
   fetchScenarios,
   fetchWeekReport,
+  forgetClips,
   getTelegramWebApp,
   onSessionEnded,
   saveAuthToken,
@@ -360,7 +361,8 @@ export function App() {
   const savePreferences = (next: Preferences) => {
     if (next.uiLang) void changeLanguage(next.uiLang).catch(() => undefined);
     if (next.targetAccent) setTargetAccent(next.targetAccent);
-    setUser((prev) => prev && { ...prev, ...next });
+    if (next.voices) forgetClips(); // the same words sound another way now
+    setUser((prev) => prev && { ...prev, ...next, voices: { ...prev.voices, ...next.voices } });
     if (!token) return;
     void updateAccountProfile(token, next).then(
       () => next.examDate !== undefined && refreshToday(token),
@@ -566,6 +568,7 @@ export function App() {
               onQuotaUpdated={setQuota}
               onProgressUpdated={applyProgress}
               onPartnerChosen={(partner) => setUser((prev) => prev && { ...prev, partner })}
+              onVoiceChosen={(voices) => savePreferences({ voices })}
               onCallCounted={refreshProgress}
               onPractiseSound={(ruleId) => void go('sound', ruleId)}
               onOpenWaitlist={openWaitlist}

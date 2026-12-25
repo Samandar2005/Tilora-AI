@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { eventToAskAbout, questionAbout } from '../domain/learnerEvents.js';
 import { Exchanges, type Exchange } from '../domain/liveExchanges.js';
 import type { Partner } from '../domain/partners.js';
+import { voiceOfPartner } from '../domain/voices.js';
 import type { AccentTarget } from '../domain/phonetics.js';
 import { reachedGoals, type Scene } from '../domain/scenes.js';
 import { askForJson } from '../integrations/askForJson.js';
@@ -285,7 +286,11 @@ export class LiveTalk {
     const own = this.voices;
     const isOwn = () => own === this.voices && !this.ending;
     const voice = await this.p.openVoice(
-      { system, targetAccent: request.targetAccent, speaker: scene?.speaker ?? partner.speaker },
+      {
+        system,
+        targetAccent: request.targetAccent,
+        speaker: scene?.speaker ?? voiceOfPartner(partner, user.voices),
+      },
       {
         onAudio: (pcm) => {
           if (!isOwn()) return;

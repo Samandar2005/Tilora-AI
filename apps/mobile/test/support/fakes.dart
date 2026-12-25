@@ -177,7 +177,20 @@ class FakeServer {
 
   late final Map<String, Answer> answers = {
     'GET /api/v1/account/me': (_) => jsonAnswer({'user': user}),
-    'PATCH /api/v1/account/profile': (_) => jsonAnswer({'user': user}),
+    'PATCH /api/v1/account/profile': (request) {
+      final voices = {...?user['voices'] as Map?, ...?request.json['voices'] as Map?};
+      return jsonAnswer({
+        'user': user = {...user, 'voices': voices},
+      });
+    },
+    'GET /api/v1/voices': (_) => jsonAnswer({
+      'voices': [
+        voice('Jonli', ['woman']),
+        voice('Iliq', ['man']),
+        voice('Vazmin', ['woman2', 'woman3']),
+        voice('Yo‘g‘on', ['man2']),
+      ],
+    }),
     'POST /api/v1/auth/login': (_) => jsonAnswer(session('login-token')),
     'POST /api/v1/auth/register': (_) => jsonAnswer(session('new-token')),
     'POST /api/v1/coach/turn': (_) => lines(talkEvents()),
@@ -408,6 +421,11 @@ List<Map<String, Object?>> talkEvents({
     'practisedRule': practisedRule,
   },
 ];
+
+Map<String, Object?> voice(String about, List<String> speakers) => {
+  'speakers': speakers,
+  'about': {'uz_latn': about, 'uz_cyrl': about, 'ru': about, 'en': about},
+};
 
 /// The other person's answer in a scene. The AI writes it as JSON of its own.
 Map<String, Object?> sceneAnswer({

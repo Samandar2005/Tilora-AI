@@ -63,6 +63,7 @@ model User {
   levelTestedAt      DateTime? // Oxirgi daraja testi
   reminderHour       Int? // Telegram eslatmasi soati (Toshkent), rozilik bilan yoqiladi
   partner           String    @default("") // Oxirgi tanlangan suhbatdosh (domain/partners.ts)
+  voicesJson         Json         @default("{}") // Tanlangan ovozlar: { reader: "man", emma: "woman3" } (domain/voices.ts)
   lastReminderDate   String? // "2026-12-25": kuniga bittadan ko'p yuborilmaydi
   avgIntelligibility Float        @default(0)
   createdAt          DateTime     @default(now())

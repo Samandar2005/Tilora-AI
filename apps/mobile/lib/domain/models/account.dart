@@ -1,5 +1,6 @@
 import '../json_reader.dart';
 import 'phonetic_rule.dart';
+import 'voice_choice.dart';
 
 /// Where the learner stands on the way from A1 to C2.
 class Level {
@@ -41,6 +42,7 @@ class UserProfile {
     required this.turns,
     required this.clearPercent,
     this.partnerId = '',
+    this.voices = const {},
   });
 
   factory UserProfile.fromJson(Map<String, Object?> json) => UserProfile(
@@ -61,6 +63,10 @@ class UserProfile {
       _ => null,
     },
     partnerId: json.text('partner'),
+    voices: {
+      for (final MapEntry(key: who, value: voice) in json.object('voices').entries)
+        if (voice is String) who: voice,
+    },
   );
 
   final String id;
@@ -89,6 +95,9 @@ class UserProfile {
 
   /// Who they talked to last, or empty.
   final String partnerId;
+
+  /// The voices the learner has chosen, by the id of a partner or [VoiceChoice.reader].
+  final Map<String, String> voices;
 }
 
 class AuthSession {

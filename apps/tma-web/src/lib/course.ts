@@ -1,7 +1,16 @@
 import type { CourseStep, Speaker } from '../types.ts';
 
 export const COURSE_STEPS: readonly CourseStep[] = ['listen', 'tell', 'word', 'sentence', 'talk'];
-const SPEAKERS: readonly Speaker[] = ['woman', 'man', 'woman2', 'man2'];
+const SPEAKERS: readonly Speaker[] = [
+  'woman',
+  'man',
+  'woman2',
+  'man2',
+  'woman3',
+  'man3',
+  'woman4',
+  'man4',
+];
 
 /** Where to go on: the first step that is not passed, or the last one when all are. */
 export const nextStep = (passed: readonly CourseStep[]): CourseStep =>
@@ -37,7 +46,7 @@ export interface QuizRound {
   pair: [string, string];
   /** Which of the two is said. */
   said: 0 | 1;
-  /** Another person every time: whoever can tell the sounds apart from four can from anybody. */
+  /** Another person every time: whoever can tell the sounds apart from eight can from anybody. */
   speaker: Speaker;
 }
 

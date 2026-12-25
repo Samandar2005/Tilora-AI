@@ -198,6 +198,8 @@ const EnvSchema = z.object({
   AZURE_SPEECH_AT_ONCE: z.coerce.number().int().positive().default(1),
   AZURE_F0_MONTHLY_LIMIT_SEC: z.coerce.number().int().positive().default(18000),
   AZURE_F0_SWITCH_THRESHOLD: z.coerce.number().min(0.1).max(1).default(0.85),
+  /** Characters Azure's voices may read in a month; then the next service speaks. */
+  AZURE_TTS_MONTHLY_CHARS: z.coerce.number().int().positive().default(500_000),
 
   KOKORO_TTS_URL: z.string().optional().default(''),
 

@@ -124,7 +124,7 @@ describe('Scenes of the catalogue', () => {
       }
     }
     // Not everybody sounds the same
-    expect(new Set(Object.values(SCENE_DETAILS).map((d) => d.speaker)).size).toBe(4);
+    expect(new Set(Object.values(SCENE_DETAILS).map((d) => d.speaker)).size).toBe(8);
   });
 
   it('are listed with their goals, and with own scenes only for their owner', async () => {

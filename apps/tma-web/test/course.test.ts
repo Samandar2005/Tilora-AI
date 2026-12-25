@@ -29,7 +29,7 @@ describe('A course of a sound', () => {
       expect(rounds).toHaveLength(8);
       expect(rounds.filter((round) => round.said === 0)).toHaveLength(4);
       expect(new Set(rounds.map((round) => round.pair.join())).size).toBe(8);
-      expect(new Set(rounds.map((round) => round.speaker)).size).toBe(4);
+      expect(new Set(rounds.map((round) => round.speaker)).size).toBe(8);
       const sides = rounds.map((round) => round.said).join('');
       expect(sides).not.toMatch(/000|111/);
     }

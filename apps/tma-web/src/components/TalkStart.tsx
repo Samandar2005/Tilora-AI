@@ -11,6 +11,8 @@ export function TalkStart<Topic extends string>(props: {
   partners: Partner[];
   partnerId: string;
   onPartner: (partner: Partner) => void;
+  /** Opens the voices the chosen partner can have. */
+  onVoice?: () => void;
   topics: Array<{ id: Topic; label: string }>;
   /** The one that is chosen, or none when the learner wrote a topic of their own. */
   topic: Topic | null;
@@ -29,20 +31,36 @@ export function TalkStart<Topic extends string>(props: {
         <section>
           <h1 className="start-who">{t.partnerPickTitle}</h1>
           <div className="partners">
-            {props.partners.map((partner) => (
-              <button
-                key={partner.id}
-                type="button"
-                aria-pressed={partner.id === props.partnerId}
-                onClick={() => props.onPartner(partner)}
-              >
-                <span className="partner-thing">
-                  <Model subject={{ solid: partner.thing }} />
-                </span>
-                <strong>{partner.name}</strong>
-                <span>{partner.about[props.uiLang]}</span>
-              </button>
-            ))}
+            {props.partners.map((partner) => {
+              const isChosen = partner.id === props.partnerId;
+              return (
+                <div key={partner.id}>
+                  <button
+                    type="button"
+                    className="who"
+                    aria-pressed={isChosen}
+                    onClick={() => props.onPartner(partner)}
+                  >
+                    <span className="partner-thing">
+                      <Model subject={{ solid: partner.thing }} />
+                    </span>
+                    <strong>{partner.name}</strong>
+                    <span>{partner.about[props.uiLang]}</span>
+                  </button>
+                  {isChosen && props.onVoice && (
+                    <button
+                      type="button"
+                      className="who-voice"
+                      aria-label={t.voiceOf(partner.name)}
+                      onClick={props.onVoice}
+                    >
+                      <Icon name="talk" size={16} />
+                      {t.voiceWord}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </section>
       )}

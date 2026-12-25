@@ -29,7 +29,7 @@ export function buildR2AudioObjectKey(params: {
 }): string {
   const normalized = params.text.trim().replace(/\s+/g, ' ').toLowerCase();
   const hash = sha256Hex(`${params.targetAccent}:${params.voice ?? 'default'}:${normalized}`);
-  return `tts-cache/${params.targetAccent.toLowerCase()}/${hash}.wav`;
+  return `tts-cache/${params.targetAccent.toLowerCase()}/${hash}`;
 }
 
 function signR2Request(params: {
@@ -91,7 +91,9 @@ function signR2Request(params: {
 /**
  * Reads cached static TTS audio from Cloudflare R2 ($0 egress). Returns null on miss or unconfigured.
  */
-export async function getCachedAudioFromR2(objectKey: string): Promise<Buffer | null> {
+export async function getCachedAudioFromR2(
+  objectKey: string,
+): Promise<{ buffer: Buffer; mimeType: string } | null> {
   if (!isR2Configured()) return null;
 
   try {
@@ -102,7 +104,8 @@ export async function getCachedAudioFromR2(objectKey: string): Promise<Buffer | 
     });
     const res = await fetch(signed.url, { method: 'GET', headers: signed.headers });
     if (!res.ok) return null;
-    return Buffer.from(await res.arrayBuffer());
+    const mimeType = res.headers.get('content-type')?.split(';')[0]?.trim() || 'audio/wav';
+    return { buffer: Buffer.from(await res.arrayBuffer()), mimeType };
   } catch {
     return null;
   }

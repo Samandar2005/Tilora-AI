@@ -282,14 +282,22 @@ describe.each([
       });
     });
 
-    it('remembers who a talk is with', async () => {
+    it('remembers who a talk is with, and the voices that were chosen', async () => {
       const user = await createAccount();
-      expect(user.partner).toBe('');
+      expect([user.partner, user.voices]).toEqual(['', {}]);
       await store.updateUserProfile(user.id, { partner: 'jack' });
+      await store.updateUserProfile(user.id, { voices: { reader: 'man3', emma: 'woman4' } });
+      expect((await store.updateUserProfile(user.id, { uiLang: 'ru' }))?.voices).toEqual({
+        reader: 'man3',
+        emma: 'woman4',
+      });
       const talk = await store.upsertChatThread({ userId: user.id, title: 'x', partner: 'leo' });
       await store.upsertChatThread({ id: talk.id, userId: user.id, title: 'y' });
       const later = opened.reopen();
-      expect((await later.getUserById(user.id))?.partner).toBe('jack');
+      expect(await later.getUserById(user.id)).toMatchObject({
+        partner: 'jack',
+        voices: { reader: 'man3', emma: 'woman4' },
+      });
       expect(await later.getChatThread(user.id, talk.id)).toMatchObject({
         title: 'y',
         partner: 'leo',

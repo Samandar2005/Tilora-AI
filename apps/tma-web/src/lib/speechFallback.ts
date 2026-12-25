@@ -38,19 +38,15 @@ export function stopActiveAudioPlayback(): void {
 }
 
 function silence(): void {
-  if (finishActiveAudio) {
-    finishActiveAudio();
-    finishActiveAudio = null;
+  // Paused first: whoever waits for the end forgets the clip, and nobody could stop it any more
+  try {
+    activeAudioEl?.pause();
+  } catch {
+    // Ignore pause errors
   }
-  if (activeAudioEl) {
-    try {
-      activeAudioEl.pause();
-      activeAudioEl.currentTime = 0;
-    } catch {
-      // Ignore pause errors
-    }
-    activeAudioEl = null;
-  }
+  finishActiveAudio?.();
+  finishActiveAudio = null;
+  activeAudioEl = null;
   if (typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined') {
     try {
       window.speechSynthesis.cancel();
@@ -134,8 +130,30 @@ export async function playBase64Audio(
 }
 
 const WOMEN =
-  /aria|jenny|sonia|libby|samantha|google uk english female|google us english|zira|female|natasha/i;
-const MEN = /guy|david|mark|george|ryan|daniel|alex|fred|google uk english male|\bmale/i;
+  /\bava|emma|aria|jenny|michelle|sonia|libby|samantha|google uk english female|google us english|zira|female|natasha/i;
+const MEN =
+  /andrew|brian|christopher|guy|roger|thomas|ryan|david|mark|george|daniel|alex|fred|google uk english male|\bmale/i;
+/** The old voices of a system sound like machines and come first; the others say so in their names. */
+const NATURAL = /natural|online|neural|premium|enhanced|google|siri/i;
+
+/** The browser's best voice for a speaker: a natural one if there is any, then in the right accent. */
+export function browserVoice<V extends { name: string; lang: string }>(
+  voices: readonly V[],
+  lang: string,
+  speaker: Speaker = 'woman',
+): V | undefined {
+  const [language] = lang.toLowerCase().split('-');
+  const spoken = voices.filter((voice) => voice.lang.toLowerCase().startsWith(language));
+  const inAccent = (voice: V) => voice.lang.toLowerCase() === lang.toLowerCase();
+  const wanted = speaker.startsWith('man') ? MEN : WOMEN;
+  const rank = (voice: V) => (NATURAL.test(voice.name) ? 2 : 0) + (inAccent(voice) ? 1 : 0);
+  const fitting = spoken
+    .filter((voice) => wanted.test(voice.name))
+    .sort((a, b) => rank(b) - rank(a));
+  const best = fitting.filter((voice) => rank(voice) === rank(fitting[0]));
+  const place = Number(speaker.at(-1)) - 1 || 0; // "woman2" is the second one
+  return best[place % best.length] ?? spoken.find(inAccent);
+}
 
 /**
  * Fallback to the browser/WebView SpeechSynthesis API when server TTS quota hits 429.
@@ -173,15 +191,7 @@ function startBrowserVoice(
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = lang;
       utterance.rate = Math.max(0.6, Math.min(1.6, rate));
-      const prefix = lang.split('-')[0].toLowerCase();
-      const voices = window.speechSynthesis.getVoices();
-      const spoken = voices.filter((v) => v.lang.toLowerCase().startsWith(prefix));
-      const wanted = speaker.startsWith('man') ? MEN : WOMEN;
-      const fitting = spoken.filter((v) => wanted.test(v.name));
-      const voice =
-        (speaker.endsWith('2') ? fitting[1] : undefined) ??
-        fitting[0] ??
-        spoken.find((v) => v.lang.toLowerCase() === lang.toLowerCase());
+      const voice = browserVoice(window.speechSynthesis.getVoices(), lang, speaker);
       if (voice) utterance.voice = voice;
       utterance.onend = () => resolve();
       utterance.onerror = () => resolve();

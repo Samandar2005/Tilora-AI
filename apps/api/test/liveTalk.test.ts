@@ -361,9 +361,11 @@ describe('A live talk', () => {
     const end = await hear('end');
     expect(await store.getChatThread(userId, end.threadId!)).toMatchObject({ partner: 'leo' });
     expect((await store.getUserById(userId))?.partner).toBe('leo');
+    await store.updateUserProfile(userId, { voices: { leo: 'man4' } });
     const second = await call();
     await second.hear('ready');
     expect(openVoice.mock.calls[1][0].system).toContain('You are Leo');
+    expect(openVoice.mock.calls[1][0].speaker).toBe('man4'); // the voice the learner gave him
     expect(voice.sendText.mock.calls[1][0]).not.toContain('math exam');
     second.ws.close();
   });
@@ -372,7 +374,7 @@ describe('A live talk', () => {
     const { call, openVoice, voice, events, store, userId } = await setup();
     const { ws, hear } = await call({ scenarioSlug: 'visa-us-f1-student', targetAccent: 'UK' });
     await hear('ready');
-    expect(openVoice.mock.calls[0][0]).toMatchObject({ speaker: 'man2', targetAccent: 'UK' });
+    expect(openVoice.mock.calls[0][0]).toMatchObject({ speaker: 'man3', targetAccent: 'UK' });
     expect(openVoice.mock.calls[0][0].system).toContain('Consular Officer');
     expect(voice.sendText.mock.calls[0][0]).toContain('Your passport, please');
     await hear('time');

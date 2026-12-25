@@ -130,6 +130,14 @@ class CoachViewModel extends SpeakingViewModel {
     changed();
   }
 
+  /// The learner has given a partner another voice.
+  void giveVoice(String partnerId, String voice) {
+    _partners = [
+      for (final partner in _partners) partner.id == partnerId ? partner.withVoice(voice) : partner,
+    ];
+    changed();
+  }
+
   /// Chooses who to talk to, and lets them say hello, so that their voice is known.
   Future<void> choose(Partner partner) async {
     if (!isReady) return;

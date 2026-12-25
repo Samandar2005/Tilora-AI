@@ -378,14 +378,14 @@ describe('Reading Azure answers', () => {
     expect(tracker.isNearMonthlyLimit()).toBe(true);
     const nextMonth = new Date();
     nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1, 1);
-    expect(tracker.getUsedSeconds(nextMonth)).toBe(0);
+    expect(tracker.getUsed(nextMonth)).toBe(0);
   });
 
   it('counts the seconds of a clip once', async () => {
-    const before = azureQuotaTracker.getUsedSeconds();
+    const before = azureQuotaTracker.getUsed();
     azure = azureAnswer(90, [['so', 90]]);
     await analyze();
-    expect(azureQuotaTracker.getUsedSeconds() - before).toBe(3);
+    expect(azureQuotaTracker.getUsed() - before).toBe(3);
   });
 });
 

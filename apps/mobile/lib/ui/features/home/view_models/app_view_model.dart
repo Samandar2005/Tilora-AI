@@ -11,10 +11,12 @@ import '../../../../data/services/tilora_api_service.dart';
 import '../../../../data/services/token_store.dart';
 import '../../../../data/services/voice_player.dart';
 import '../../../../data/services/voice_recorder.dart';
+import '../../../../domain/models/partner.dart';
 import '../../../../domain/models/phonetic_rule.dart';
 import '../../../../domain/models/practice_drills.dart';
 import '../../../../domain/models/scene.dart';
 import '../../../../domain/models/today.dart';
+import '../../../../domain/models/voice_choice.dart';
 import '../../../core/speaker.dart';
 import '../../auth/view_models/session_view_model.dart';
 import '../../coach/view_models/coach_view_model.dart';
@@ -79,6 +81,22 @@ class AppViewModel extends ChangeNotifier {
   void setAccentTarget(AccentTarget accent) {
     settings.choose(accent: accent);
     unawaited(_saveSettings());
+  }
+
+  /// Gives [partner] another voice or, without one, whoever reads words and sentences. Returns what
+  /// went wrong.
+  Future<ApiError?> chooseVoice(Partner? partner, String voice) async {
+    try {
+      await session.chooseVoice(who: partner?.id ?? VoiceChoice.reader, voice: voice);
+    } on ApiException catch (e) {
+      return e.error;
+    }
+    if (partner == null) {
+      speaker.forgetClips();
+    } else {
+      coach.giveVoice(partner.id, voice);
+    }
+    return null;
   }
 
   void setTab(AppTab tab) {

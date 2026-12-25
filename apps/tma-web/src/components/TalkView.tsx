@@ -35,17 +35,20 @@ import { split } from '../lib/split.tsx';
 import { isRunning } from '../lib/talkAge.ts';
 import { useFollowEnd } from '../lib/useFollowEnd.ts';
 import { useSay, type Say } from '../lib/useSay.ts';
+import { aboutVoice, isWoman, useVoices } from '../lib/useVoices.ts';
 import { pauseFor } from '../lib/utterance.ts';
 import type {
   AccentTarget,
   ChatThreadDetail,
   ChatThreadSummary,
   ChatTurnItem,
+  ChosenVoices,
   DailyQuota,
   DiagnosticSentence,
   HowToSay,
   LiveCallEnd,
   Partner,
+  Speaker,
   TalkEvent,
   UiLang,
   UserProfile,
@@ -63,6 +66,7 @@ import { TalkStart } from './TalkStart.tsx';
 import { TalkSummarySheet } from './TalkSummarySheet.tsx';
 import { Arriving, ListenButton, Sheet } from './ui.tsx';
 import { VoiceDock } from './VoiceDock.tsx';
+import { VoicePicker, VoiceRow } from './VoicePicker.tsx';
 
 const LiveCallView = split(() => import('./LiveCallView.tsx').then((m) => m.LiveCallView));
 
@@ -84,6 +88,7 @@ interface TalkViewProps {
   onProgressUpdated: (p: UserProgressSnapshot) => void;
   /** The learner talks to somebody else from now on. */
   onPartnerChosen: (partnerId: string) => void;
+  onVoiceChosen: (voices: ChosenVoices) => void;
   /** A call has been counted: the streak, the points and the sounds are other ones now. */
   onCallCounted: () => void;
   onPractiseSound: (ruleId: number) => void;
@@ -103,7 +108,7 @@ const TOPICS = [
 type Topic = (typeof TOPICS)[number];
 /** What the next words are for when they are not an answer: a question, or a mistake put right. */
 type Aside = { kind: 'ask' } | { kind: 'fix'; turnId: string };
-type OpenSheet = 'settings' | 'history' | 'feedback' | 'summary' | null;
+type OpenSheet = 'settings' | 'voice' | 'history' | 'feedback' | 'summary' | null;
 
 const SPEAK_FEEDBACK_KEY = 'tilora_speak_feedback_v1';
 const LOW_VOICE_SECONDS = 60;
@@ -115,20 +120,28 @@ export function TalkView(props: TalkViewProps) {
   const [partners, setPartners] = useState<Partner[]>([]);
   const [partnerId, setPartnerId] = useState(props.user.partner ?? 'emma');
   const partner = partners.find((item) => item.id === partnerId);
+  const voices = useVoices(props.token, props.targetAccent);
+  const voiceOf = (item: Partner): Speaker => props.user.voices?.[item.id] ?? item.speaker;
+  const partnerVoice = partner && voiceOf(partner);
+  /** Voices that are being read aloud: one may begin before the one it interrupts has ended. */
+  const readingRef = useRef(0);
   /** An open microphone must not take what the app reads aloud for an answer. */
-  const besideTheMic = (voice: Say): Say => ({
+  const besideTheMic = async (read: () => Promise<void>) => {
+    vadRef.current?.pause();
+    readingRef.current += 1;
+    try {
+      await read();
+    } finally {
+      readingRef.current -= 1;
+      if (readingRef.current === 0 && !busyRef.current) vadRef.current?.resume();
+    }
+  };
+  const quietly = (voice: Say): Say => ({
     ...voice,
-    say: async (text, speed) => {
-      vadRef.current?.pause();
-      try {
-        await voice.say(text, speed);
-      } finally {
-        if (!busyRef.current) vadRef.current?.resume();
-      }
-    },
+    say: (text, speed) => besideTheMic(() => voice.say(text, speed)),
   });
-  const say = besideTheMic(useSay(props.token, props.targetAccent));
-  const partnerSay = besideTheMic(useSay(props.token, props.targetAccent, partner?.speaker));
+  const say = quietly(useSay(props.token, props.targetAccent));
+  const partnerSay = quietly(useSay(props.token, props.targetAccent, partnerVoice));
 
   const [phase, setPhase] = useState<CoachPhase>('idle');
   const [topic, setTopic] = useState<Topic>('daily_life');
@@ -488,7 +501,7 @@ export function TalkView(props: TalkViewProps) {
         if (!mountedRef.current) return true;
         setPhase('playing_en');
         const { token, targetAccent } = props;
-        await playSpeech({ token, text: answer, targetAccent, speaker: partner?.speaker });
+        await playSpeech({ token, text: answer, targetAccent, speaker: partnerVoice });
       }
       if (speakFeedbackRef.current) {
         await Promise.race([
@@ -535,7 +548,7 @@ export function TalkView(props: TalkViewProps) {
       token,
       text: `Hi! I’m ${chosen.name}.`,
       targetAccent,
-      speaker: chosen.speaker,
+      speaker: voiceOf(chosen),
     });
   };
 
@@ -606,7 +619,7 @@ export function TalkView(props: TalkViewProps) {
       triggerHaptic('success');
       void fetchChatThreads(token, 'live_coach').then(setThreads, () => undefined);
       setPhase('playing_en');
-      await playSpeech({ token, text: opening.text, targetAccent, speaker: partner?.speaker });
+      await playSpeech({ token, text: opening.text, targetAccent, speaker: partnerVoice });
     });
 
   /** The partner's last line again, in easier words and slowly. */
@@ -625,8 +638,13 @@ export function TalkView(props: TalkViewProps) {
       if (!mountedRef.current) return;
       setTurns((prev) => prev.map((it) => (it.id === turn.id ? { ...it, simpler: line } : it)));
       setPhase('playing_en');
-      const speaker = partner?.speaker;
-      await playSpeech({ token, text: line.text, targetAccent, speaker, speed: 0.75 });
+      await playSpeech({
+        token,
+        text: line.text,
+        targetAccent,
+        speaker: partnerVoice,
+        speed: 0.75,
+      });
     });
 
   const closeMic = async () => {
@@ -971,6 +989,7 @@ export function TalkView(props: TalkViewProps) {
                 partners={partners}
                 partnerId={partnerId}
                 onPartner={choosePartner}
+                onVoice={voices.length > 0 ? () => setOpenSheet('voice') : undefined}
                 topics={TOPICS.map((id) => ({ id, label: topicLabels[id] }))}
                 topic={ownTopic.trim() ? null : topic}
                 ownTopic={ownTopic.trim()}
@@ -1270,8 +1289,34 @@ export function TalkView(props: TalkViewProps) {
         </Sheet>
       )}
 
+      {openSheet === 'voice' && partner && partnerVoice && (
+        <Sheet
+          title={t.voiceOf(partner.name)}
+          closeLabel={t.close}
+          onClose={() => setOpenSheet(null)}
+        >
+          <VoicePicker
+            token={props.token}
+            t={t}
+            uiLang={props.uiLang}
+            targetAccent={props.targetAccent}
+            voices={voices.filter(({ speakers }) => isWoman(speakers[0]) === isWoman(partnerVoice))}
+            chosen={partnerVoice}
+            onChoose={(speaker) => props.onVoiceChosen({ [partner.id]: speaker })}
+            beside={besideTheMic}
+          />
+        </Sheet>
+      )}
+
       {openSheet === 'settings' && (
         <Sheet title={t.talkSettings} closeLabel={t.close} onClose={() => setOpenSheet(null)}>
+          {partner && partnerVoice && voices.length > 0 && (
+            <VoiceRow
+              label={t.voiceOf(partner.name)}
+              about={aboutVoice(voices, partnerVoice, props.uiLang)}
+              onOpen={() => setOpenSheet('voice')}
+            />
+          )}
           <label className="field">
             {t.talkTopicLabel}
             <select

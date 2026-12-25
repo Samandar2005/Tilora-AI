@@ -9,6 +9,7 @@ import '../../domain/json_reader.dart';
 import '../../domain/models/account.dart';
 import '../../domain/models/coach_turn.dart';
 import '../../domain/models/partner.dart';
+import '../../domain/models/voice_choice.dart';
 import '../../domain/models/phonetic_rule.dart';
 import '../../domain/models/review_card.dart';
 import '../../domain/models/scene.dart';
@@ -306,7 +307,27 @@ class TiloraApiService {
     partnerId: json.object('thread').text('partner'),
   );
 
-  /// The people to talk to.
+  /// The voices to choose from.
+  Future<List<VoiceChoice>> fetchVoices(AccentTarget accent) async => [
+    for (final voice in (await _json(
+      'GET',
+      '/api/v1/voices?accent=${accent.code}',
+    )).objects('voices'))
+      if (voice.texts('speakers').isNotEmpty) VoiceChoice.fromJson(voice),
+  ];
+
+  /// Gives [who], the id of a partner or [VoiceChoice.reader], another voice.
+  Future<UserProfile> chooseVoice({required String who, required String voice}) async => _user(
+    await _json(
+      'PATCH',
+      '/api/v1/account/profile',
+      body: {
+        'voices': {who: voice},
+      },
+    ),
+  );
+
+  /// The people to talk to, with the voices they have for this learner.
   Future<List<Partner>> fetchPartners() async => [
     for (final partner in (await _json('GET', '/api/v1/partners')).objects('partners'))
       Partner.fromJson(partner),

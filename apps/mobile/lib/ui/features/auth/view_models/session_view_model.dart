@@ -100,6 +100,15 @@ class SessionViewModel extends ChangeNotifier {
   }) async =>
       _start(await _api.changePassword(currentPassword: currentPassword, newPassword: newPassword));
 
+  /// Gives a partner, or the reader of words and sentences, another voice.
+  Future<void> chooseVoice({required String who, required String voice}) async {
+    final token = _api.token;
+    final user = await _api.chooseVoice(who: who, voice: voice);
+    if (_api.token != token) return;
+    _user = user;
+    notifyListeners();
+  }
+
   Future<void> changeEmail({required String email, required String password}) async {
     final token = _api.token;
     final user = await _api.changeEmail(email: email, password: password);

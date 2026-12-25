@@ -19,7 +19,7 @@
 * **Multi-Provider AI & Audio Arxitekturasi:**
   * **Multi-Provider LLM Router:** Avtomatik zaxira o'tish (`Gemini` <-> `Groq` -> `Cerebras` -> `OpenRouter`) va `401/403` cooldown himoyasi.
   * **RAM-Only Audio Pipeline:** Foydalanuvchi ovozlari odatiy rejimda diskka saqlanmaydi; faqat tezkor xotirada qayta ishlanib tozalanadi (`optInDataset: true` bo'lgandagina PII siz anonim o'quv namunalari saqlanadi).
-  * **STT / Aksent / TTS:** Deepgram Nova, Groq Whisper, Azure Speech Pronunciation Assessment, Gemini Multimodal & Native Uzbek TTS (`gemini-3.8-flash-lite-tts`), self-hosted Kokoro-82M TTS va Cloudflare R2 statik audio keshi.
+  * **STT / Aksent / TTS:** Deepgram Nova, Groq Whisper, Azure Speech Pronunciation Assessment va HD ovozlari, Gemini Multimodal & Native Uzbek TTS (`gemini-3.8-flash-lite-tts`), self-hosted Kokoro-82M TTS va Cloudflare R2 statik audio keshi.
 * **Go WebSocket Voice Gateway (`apps/voice-gateway`):** Real-vaqt audio oqimi va Toshkent (`UTC+5`) bo'yicha kunlik kvota nazorati.
 * **CI/CD (`.github/workflows/`):**
   * `ci.yml` — `.env` xavfsizlik tekshiruvi (`secret-guard`), TypeScript `typecheck`/`build`, `Vitest` testlari, Python sintaksis va Go `vet`/`build`.

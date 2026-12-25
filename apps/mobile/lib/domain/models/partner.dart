@@ -22,6 +22,9 @@ class Partner {
     );
   }
 
+  Partner withVoice(String voice) =>
+      Partner(id: id, name: name, voice: voice, thing: thing, about: about);
+
   /// The pictures there are; a newer server may know others.
   static const Set<String> pictures = {'piyola', 'rocket', 'registan', 'truck', 'plane', 'laptop'};
 
