@@ -27,15 +27,15 @@ class MicrophoneRecorder implements VoiceRecorder {
 
   @override
   Future<Stream<Uint8List>> start() => _recorder.startStream(
-        const RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: SpeechCapture.sampleRate,
-          numChannels: 1,
-          autoGain: true,
-          echoCancel: true,
-          noiseSuppress: true,
-        ),
-      );
+    const RecordConfig(
+      encoder: AudioEncoder.pcm16bits,
+      sampleRate: SpeechCapture.sampleRate,
+      numChannels: 1,
+      autoGain: true,
+      echoCancel: true,
+      noiseSuppress: true,
+    ),
+  );
 
   @override
   Future<void> stop() => _recorder.stop();

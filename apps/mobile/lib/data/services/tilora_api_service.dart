@@ -5,9 +5,14 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
+import '../../domain/json_reader.dart';
 import '../../domain/models/account.dart';
 import '../../domain/models/coach_turn.dart';
 import '../../domain/models/phonetic_rule.dart';
+import '../../domain/models/review_card.dart';
+import '../../domain/models/scene.dart';
+import '../../domain/models/sound_try.dart';
+import '../../domain/models/today.dart';
 import '../../domain/use_cases/speech_capture.dart';
 
 /// Why a request failed, in terms the app can explain to the learner.
@@ -24,6 +29,14 @@ enum ApiError {
   tooManyAttempts,
   noMail,
   noSpeech,
+  tooShort,
+  needsPro,
+  gone,
+  wrongCode,
+  ownGroup,
+  groupFull,
+  noAttemptsLeft,
+  homeworkClosed,
 }
 
 class ApiException implements Exception {
@@ -35,17 +48,51 @@ class ApiException implements Exception {
   String toString() => 'ApiException(${error.name})';
 }
 
-/// One line of a written dialogue.
+/// One line of a dialogue.
 class ChatLine {
   const ChatLine({required this.fromLearner, required this.text});
 
   final bool fromLearner;
   final String text;
+
+  Map<String, Object?> toJson() => {'role': fromLearner ? 'user' : 'ai', 'text': text};
+}
+
+/// A review that is on its way to the server.
+class SentReview {
+  const SentReview({
+    required this.isMistake,
+    required this.id,
+    required this.grade,
+    required this.at,
+  });
+
+  static SentReview? fromJson(Map<String, Object?> json) {
+    final grade = ReviewGrade.values.where((grade) => grade.name == json['grade']).firstOrNull;
+    final at = json.time('at');
+    if (grade == null || at == null || json.text('id').isEmpty) return null;
+    return SentReview(isMistake: json.flag('isMistake'), id: json.text('id'), grade: grade, at: at);
+  }
+
+  final bool isMistake;
+  final String id;
+  final ReviewGrade grade;
+
+  /// When it was done. The server counts from this moment, and never counts it twice.
+  final DateTime at;
+
+  Map<String, Object?> toJson() => {
+    'isMistake': isMistake,
+    'id': id,
+    'grade': grade.name,
+    'at': at.toIso8601String(),
+  };
 }
 
 /// Client of the Tilora API. Every failure is an [ApiException].
 class TiloraApiService {
-  TiloraApiService({required this.baseUrl, http.Client? client}) : _client = client ?? http.Client();
+  TiloraApiService({required this.baseUrl, http.Client? client})
+    : _client = client ?? http.Client();
 
   /// `null` when this build has no address it may use; every call then fails without being sent.
   String? baseUrl;
@@ -60,15 +107,19 @@ class TiloraApiService {
 
   static const Duration _timeout = Duration(seconds: 20);
 
-  /// Uploading a minute of speech over a slow network, analysing it and making two voices.
+  /// Uploading a minute of speech over a slow network and answering it.
   static const Duration _aiTimeout = Duration(seconds: 90);
 
+  // ---------- account
+
   Future<AuthSession> login(String identifier, String password) async => _session(
-        await _json('POST', '/api/v1/auth/login', signedIn: false, body: {
-          'identifier': identifier.trim(),
-          'password': password,
-        }),
-      );
+    await _json(
+      'POST',
+      '/api/v1/auth/login',
+      signedIn: false,
+      body: {'identifier': identifier.trim(), 'password': password},
+    ),
+  );
 
   Future<AuthSession> register({
     required String username,
@@ -77,75 +128,79 @@ class TiloraApiService {
     required String email,
     required UiLang uiLang,
     required AccentTarget accent,
-  }) async =>
-      _session(
-        await _json('POST', '/api/v1/auth/register', signedIn: false, body: {
-          'username': username.trim(),
-          'displayName': displayName.trim(),
-          'password': password,
-          if (email.trim().isNotEmpty) 'email': email.trim(),
-          'uiLang': uiLang.code,
-          'targetAccent': accent.code,
-        }),
-      );
+  }) async => _session(
+    await _json(
+      'POST',
+      '/api/v1/auth/register',
+      signedIn: false,
+      body: {
+        'username': username.trim(),
+        'displayName': displayName.trim(),
+        'password': password,
+        if (email.trim().isNotEmpty) 'email': email.trim(),
+        'uiLang': uiLang.code,
+        'targetAccent': accent.code,
+      },
+    ),
+  );
 
   /// The local API's test account. Debug builds only: a real server does not have this route.
   Future<AuthSession> signInDemo(UiLang uiLang) async {
     if (!kDebugMode) throw const ApiException(ApiError.notConfigured);
     return _session(
-      await _json('POST', '/api/v1/auth/dev', signedIn: false, body: {
-        'uiLang': uiLang.code,
-        'demoUserNumber': 2001,
-      }),
+      await _json(
+        'POST',
+        '/api/v1/auth/dev',
+        signedIn: false,
+        body: {'uiLang': uiLang.code, 'demoUserNumber': 2001},
+      ),
     );
   }
 
-  Future<void> requestPasswordReset(String email) => _json(
-        'POST',
-        '/api/v1/auth/password/forgot',
-        signedIn: false,
-        body: {'email': email.trim()},
-      );
+  Future<void> requestPasswordReset(String email) =>
+      _json('POST', '/api/v1/auth/password/forgot', signedIn: false, body: {'email': email.trim()});
 
   Future<UserProfile> fetchProfile() async => _user(await _json('GET', '/api/v1/account/me'));
 
-  Future<UserProfile> updateProfile({
-    required UiLang uiLang,
-    required AccentTarget accent,
-  }) async =>
+  Future<UserProfile> updateProfile({required UiLang uiLang, required AccentTarget accent}) async =>
       _user(
-        await _json('PATCH', '/api/v1/account/profile', body: {
-          'uiLang': uiLang.code,
-          'targetAccent': accent.code,
-        }),
+        await _json(
+          'PATCH',
+          '/api/v1/account/profile',
+          body: {'uiLang': uiLang.code, 'targetAccent': accent.code},
+        ),
       );
 
   /// Ends every other session of the account, so the returned token replaces the current one.
   Future<AuthSession> changePassword({
     required String currentPassword,
     required String newPassword,
-  }) async =>
-      _session(
-        await _json('POST', '/api/v1/account/password', body: {
-          'currentPassword': currentPassword,
-          'newPassword': newPassword,
-        }),
-      );
+  }) async => _session(
+    await _json(
+      'POST',
+      '/api/v1/account/password',
+      body: {'currentPassword': currentPassword, 'newPassword': newPassword},
+    ),
+  );
 
   /// Sets the address for password recovery.
   Future<UserProfile> changeEmail({required String email, required String password}) async => _user(
-        await _json('POST', '/api/v1/account/email', body: {
-          'email': email.trim(),
-          'password': password,
-        }),
-      );
+    await _json(
+      'POST',
+      '/api/v1/account/email',
+      body: {'email': email.trim(), 'password': password},
+    ),
+  );
 
   Future<void> deleteAccount({required String? password}) =>
       _json('DELETE', '/api/v1/account', body: {'password': ?password});
 
-  /// Sends one spoken ([recording]) or typed ([text]) answer. An empty [threadId] starts a new
-  /// conversation; the returned one continues it.
-  Future<({CoachTurn turn, String threadId})> sendCoachTurn({
+  // ---------- conversation
+
+  /// Sends one spoken ([recording]) or typed ([text]) answer and tells what happens as soon as it
+  /// is known: what was heard, the partner's answer, and later the corrections. An empty [threadId]
+  /// starts a new conversation.
+  Stream<TalkEvent> sendCoachTurn({
     VoiceRecording? recording,
     String text = '',
     required String threadId,
@@ -154,70 +209,394 @@ class TiloraApiService {
     required UiLang uiLang,
     required AccentTarget accent,
     required bool optInDataset,
-  }) async {
-    const path = '/api/v1/coach/live-voice-turn';
-    final fields = <String, String>{
-      if (threadId.isNotEmpty) 'threadId': threadId,
-      'conversationContext': topic.code,
-      if (repeatTarget.isNotEmpty) 'repairTarget': repeatTarget,
-      'targetAccent': accent.code,
-      'uiLang': uiLang.code,
-    };
-
-    final Map<String, Object?> json;
-    if (recording == null) {
-      json = await _json('POST', path, timeout: _aiTimeout, body: {
-        ...fields,
-        'textInput': text,
-        'activeSpeechSec': 0,
-      });
-    } else {
-      // Sent as a file part: a base64 copy of the voice could not be overwritten afterwards
-      json = await _send(
-        (uri) => http.MultipartRequest('POST', uri)
-          ..fields.addAll({
-            ...fields,
-            'activeSpeechSec': '${(recording.duration.inMilliseconds / 1000).ceil()}',
-            'optInDataset': '$optInDataset',
-          })
-          ..files.add(http.MultipartFile.fromBytes(
-            'audio',
-            recording.wav,
-            filename: 'speech.wav',
-            contentType: MediaType('audio', 'wav'),
-          )),
-        path,
-        timeout: _aiTimeout,
-      );
+  }) async* {
+    final lines = _lines((uri) {
+      final request = http.MultipartRequest('POST', uri)
+        ..fields.addAll({
+          if (threadId.isNotEmpty) 'threadId': threadId,
+          'conversationContext': topic.code,
+          if (repeatTarget.isNotEmpty) 'repairTarget': repeatTarget,
+          'targetAccent': accent.code,
+          'uiLang': uiLang.code,
+          if (recording == null) 'textInput': text,
+          if (recording != null) 'activeSpeechSec': '${_seconds(recording)}',
+          if (recording != null) 'optInDataset': '$optInDataset',
+        });
+      if (recording != null) request.files.add(_voice(recording));
+      return request;
+    }, '/api/v1/coach/turn');
+    await for (final line in lines) {
+      switch (line['type']) {
+        case 'heard':
+          yield LearnerHeard(line.text('text'));
+        case 'reply':
+          yield PartnerReplied(
+            turnId: line.text('turnId'),
+            text: line.text('text'),
+            ideas: [for (final idea in line.objects('ideas')) idea.text('english')],
+            threadId: line.object('thread').text('id'),
+          );
+        case 'analysis':
+          yield TurnReviewed(
+            turnId: line.text('turnId'),
+            analysis: line['analysis'] == null ? null : line.object('analysis'),
+          );
+      }
     }
+  }
 
+  /// The conversation the learner had last, on any device, or `null`.
+  Future<({String id, CoachTopic topic, List<CoachTurn> turns})?> fetchLastTalk() async {
+    final list = await _json('GET', '/api/v1/coach/conversations?kind=live_coach&limit=1');
+    final id = list.objects('threads').firstOrNull?.text('id') ?? '';
+    if (id.isEmpty) return null;
+    final thread = (await _json(
+      'GET',
+      '/api/v1/coach/conversations/${_part(id)}',
+    )).object('thread');
     return (
-      turn: _coachTurn(json, typedText: recording == null ? text : null),
-      threadId: _text(_map(json['thread']), 'id'),
+      id: id,
+      topic: CoachTopic.fromCode(thread.text('contextPreset')) ?? CoachTopic.daily,
+      turns: [for (final turn in thread.objects('turnsJson')) CoachTurn.saved(turn)],
     );
   }
 
-  /// Sends a written message to the freight broker and returns the broker's answer.
-  Future<String> sendBrokerMessage({
-    required String message,
+  Future<TalkSummary> summarizeTalk(String threadId) async => TalkSummary.fromJson(
+    (await _json(
+      'POST',
+      '/api/v1/coach/conversations/${_part(threadId)}/summary',
+      body: const {},
+      timeout: _aiTimeout,
+    )).object('summary'),
+  );
+
+  /// Why something is wrong, in the learner's language, with examples.
+  Future<({String answer, List<({String english, String meaning})> examples})> explain({
+    required String said,
+    required String better,
+  }) async {
+    final json = await _json(
+      'POST',
+      '/api/v1/coach/explain',
+      body: {'said': said, 'better': better},
+      timeout: _aiTimeout,
+    );
+    return (
+      answer: json.text('answer'),
+      examples: [
+        for (final example in json.objects('examples'))
+          (english: example.text('english'), meaning: example.text('meaning')),
+      ],
+    );
+  }
+
+  /// English read aloud.
+  Future<VoiceClip> speak(
+    String text, {
+    required AccentTarget accent,
+    bool slow = false,
+    String voice = '',
+  }) async {
+    const slowly = 0.75;
+    final response = await _response(
+      _request('POST', {
+        'text': text,
+        'targetAccent': accent.code,
+        if (voice.isNotEmpty) 'speaker': voice,
+        if (slow) 'speed': slowly,
+        'cacheStatic': true,
+      }),
+      '/api/v1/tts/speak',
+      timeout: _aiTimeout,
+    );
+    if (response.statusCode != 200) throw ApiException(_errorOf(response));
+    return VoiceClip(
+      bytes: response.bodyBytes,
+      mimeType: response.headers['content-type']?.split(';').first ?? 'audio/wav',
+      rate: slow && response.headers['x-tts-speed-applied'] == 'false' ? slowly : 1,
+    );
+  }
+
+  /// An explanation read in the learner's own language.
+  Future<VoiceClip> speakExplanation(String text, {required UiLang uiLang}) async {
+    final json = await _json(
+      'POST',
+      '/api/v1/coach/speak-uz',
+      timeout: _aiTimeout,
+      body: {'text': text.length > 400 ? text.substring(0, 400) : text, 'uiLang': uiLang.code},
+    );
+    try {
+      final bytes = base64Decode(json.text('audioBase64'));
+      if (bytes.isEmpty) throw const ApiException(ApiError.server);
+      final mimeType = json.text('mimeType');
+      return VoiceClip(bytes: bytes, mimeType: mimeType.isEmpty ? 'audio/wav' : mimeType);
+    } on FormatException {
+      throw const ApiException(ApiError.server);
+    }
+  }
+
+  // ---------- scenes
+
+  Future<({List<Scene> catalogue, List<Scene> own})> fetchScenes() async {
+    final json = await _json('GET', '/api/v1/scenarios');
+    return (
+      catalogue: [for (final scene in json.objects('scenarios')) Scene.fromJson(scene)],
+      own: [for (final scene in json.objects('own')) Scene.fromJson(scene)],
+    );
+  }
+
+  /// Sends one answer in a scene. The other person's reply comes back with the goals reached so far.
+  Future<({String heard, String reply, List<String> goalsDone})> sendSceneTurn({
+    required Scene scene,
+    VoiceRecording? recording,
+    String text = '',
     required List<ChatLine> history,
+    required List<String> goalsDone,
     required UiLang uiLang,
     required AccentTarget accent,
   }) async {
-    final json = await _json('POST', '/api/v1/chat/turn', timeout: _aiTimeout, body: {
-      'scenarioSlug': 'dispatch-rate-negotiation',
-      'userUtterance': message,
-      'activeSpeechSec': 0, // the server estimates it from the text
-      'targetAccent': accent.code,
-      'uiLang': uiLang.code,
-      'history': [
-        for (final line in history) {'role': line.fromLearner ? 'user' : 'ai', 'text': line.text},
-      ],
-    });
-    final reply = _text(_map(_decode(_text(json, 'responseRaw'))), 'reply');
+    final earlier = [for (final line in history) line.toJson()];
+    final Map<String, Object?> json;
+    if (recording == null) {
+      json = await _json(
+        'POST',
+        '/api/v1/chat/turn',
+        timeout: _aiTimeout,
+        body: {
+          'scenarioSlug': scene.slug,
+          'userUtterance': text,
+          'activeSpeechSec': 0, // the server estimates it from the text
+          'targetAccent': accent.code,
+          'uiLang': uiLang.code,
+          'history': earlier,
+          'goalsDone': goalsDone,
+        },
+      );
+    } else {
+      json = await _send(
+        (uri) => http.MultipartRequest('POST', uri)
+          ..fields.addAll({
+            'scenarioSlug': scene.slug,
+            'activeSpeechSec': '${_seconds(recording)}',
+            'targetAccent': accent.code,
+            'uiLang': uiLang.code,
+            'historyJson': jsonEncode(earlier),
+            'goalsDone': goalsDone.join(','),
+          })
+          ..files.add(_voice(recording)),
+        '/api/v1/chat/voice-turn',
+        timeout: _aiTimeout,
+      );
+    }
+    final raw = json.text('responseRaw');
+    final answer = asObject(_decode(raw));
+    final reply = answer.text('reply').isEmpty
+        ? answer.text('estimated_score')
+        : answer.text('reply');
     if (reply.isEmpty) throw const ApiException(ApiError.server);
-    return reply;
+    return (
+      heard: recording == null ? text : json.text('transcript'),
+      reply: reply,
+      goalsDone: json.texts('goalsDone'),
+    );
   }
+
+  /// The saved talk of a scene, so that it goes on where it stopped, here or in the web app.
+  Future<({String id, List<ChatLine> lines, List<String> goalsDone})?> fetchSceneTalk(
+    Scene scene,
+  ) async {
+    final list = await _json('GET', '/api/v1/coach/conversations?kind=roleplay&limit=50');
+    final id =
+        list
+            .objects('threads')
+            .where((thread) => thread.text('contextPreset') == scene.slug)
+            .firstOrNull
+            ?.text('id') ??
+        '';
+    if (id.isEmpty) return null;
+    final thread = (await _json(
+      'GET',
+      '/api/v1/coach/conversations/${_part(id)}',
+    )).object('thread');
+    return (
+      id: id,
+      lines: [
+        for (final line in thread.objects('historyJson'))
+          ChatLine(fromLearner: line['role'] == 'user', text: line.text('text')),
+      ],
+      goalsDone: thread.objects('turnsJson').lastOrNull?.texts('goalsDone') ?? const [],
+    );
+  }
+
+  /// Saves the talk of a scene in the shape the web app saves it in. Returns its id.
+  Future<String> saveSceneTalk({
+    required String? id,
+    required Scene scene,
+    required String title,
+    required List<ChatLine> lines,
+    required List<String> goalsDone,
+    required AccentTarget accent,
+  }) async {
+    final json = await _json(
+      'POST',
+      '/api/v1/coach/conversations',
+      body: {
+        'id': ?id,
+        'kind': 'roleplay',
+        'title': title.length > 120 ? title.substring(0, 120) : title,
+        'contextPreset': scene.slug,
+        'targetAccent': accent.code,
+        'historyJson': [for (final line in lines) line.toJson()],
+        'turnsJson': [
+          for (final (index, line) in lines.indexed)
+            {
+              'id': 'rp_$index',
+              'heardText': line.fromLearner ? line.text : '',
+              'intendedEnglish': line.fromLearner ? line.text : '',
+              'betterVariant': '',
+              'upgradeReasonUz': '',
+              'aiReply': line.fromLearner ? '' : line.text,
+              'turnStatus': 'continue_chat',
+              'retryTarget': '',
+              'intelligibilityPct': null,
+              'cefr': '',
+              if (index == lines.length - 1 && goalsDone.isNotEmpty) 'goalsDone': goalsDone,
+            },
+        ],
+      },
+    );
+    return json.object('thread').text('id');
+  }
+
+  // ---------- words, mistakes and the day
+
+  /// The learner's words: today's, those to review, and the latest ones.
+  Future<List<LearnerWord>> fetchWords() async {
+    final json = await _json('GET', '/api/v1/vocab/daily', timeout: _aiTimeout);
+    final words = {
+      for (final word in [...json.objects('allWords'), ...json.objects('dueWords')])
+        word.text('id'): LearnerWord.fromJson(word),
+    };
+    return words.values.toList();
+  }
+
+  /// Keeps a word the learner has met somewhere. Its meaning is looked up by the server.
+  Future<({LearnerWord word, bool isNew})> addWord(String text, {String meaning = ''}) async {
+    final json = await _json(
+      'POST',
+      '/api/v1/vocab/words',
+      timeout: _aiTimeout,
+      body: {'text': text.trim(), if (meaning.isNotEmpty) 'meaning': meaning},
+    );
+    return (word: LearnerWord.fromJson(json.object('word')), isNew: json.flag('added'));
+  }
+
+  Future<List<Mistake>> fetchMistakes() async => [
+    for (final mistake in (await _json('GET', '/api/v1/mistakes')).objects('mistakes'))
+      Mistake.fromJson(mistake),
+  ];
+
+  Future<void> sendReview(SentReview review) => _json(
+    'POST',
+    '/api/v1/${review.isMistake ? 'mistakes' : 'vocab/words'}/${_part(review.id)}/review',
+    body: {'grade': review.grade.name, 'at': review.at.toIso8601String()},
+  );
+
+  Future<void> deleteMistake(String id) => _json('DELETE', '/api/v1/mistakes/${_part(id)}');
+
+  Future<List<PlanStep>> fetchPlan() async => [
+    for (final step in (await _json('GET', '/api/v1/plan/today')).objects('steps'))
+      ?PlanStep.fromJson(step),
+  ];
+
+  Future<List<Homework>> fetchHomework() async => [
+    for (final item in (await _json('GET', '/api/v1/homework')).objects('homework'))
+      ?Homework.fromJson(item),
+  ];
+
+  /// Answers a teacher's question aloud. Returns this answer and the homework's best score.
+  Future<({int score, MarkedAnswer answer, int best, int attempts})> answerHomework(
+    String id,
+    VoiceRecording recording,
+  ) async {
+    final json = await _send(
+      (uri) => http.MultipartRequest('POST', uri)..files.add(_voice(recording)),
+      '/api/v1/homework/${_part(id)}/answer',
+      timeout: _aiTimeout,
+    );
+    final result = json.object('result');
+    return (
+      score: json.count('score'),
+      answer: MarkedAnswer.fromJson(json.object('detail')),
+      best: result.count('score'),
+      attempts: result.count('attempts'),
+    );
+  }
+
+  /// How well each of the 12 sounds comes out, 0..100, for those that were measured.
+  Future<Map<int, int>> fetchSoundScores() async => {
+    for (final stat in (await _json('GET', '/api/v1/phonetics/rules')).objects('stats'))
+      if (stat.count('attempts') > 0) stat.count('ruleId'): stat.count('avgScore'),
+  };
+
+  /// Words with a sound to practise. Braces mark the letters that carry it: "{th}ink".
+  Future<List<String>> fetchSoundWords(int ruleId) async =>
+      (await _json('GET', '/api/v1/sounds/$ruleId/course')).object('course').texts('words');
+
+  /// Says some of those words, by their places in the list, and hears how the sound came out.
+  Future<SoundTry> sayWords(int ruleId, List<int> places, VoiceRecording recording) async =>
+      SoundTry.fromJson(
+        await _send(
+          (uri) => http.MultipartRequest('POST', uri)
+            ..fields.addAll({'step': 'word', 'items': places.join(',')})
+            ..files.add(_voice(recording)),
+          '/api/v1/sounds/$ruleId/say',
+          timeout: _aiTimeout,
+        ),
+      );
+
+  // ---------- groups of a teacher
+
+  Future<List<StudyGroup>> fetchGroups() async => [
+    for (final group in (await _json('GET', '/api/v1/groups')).objects('learning'))
+      StudyGroup.fromJson(group),
+  ];
+
+  /// Whose group a code belongs to. Nobody joins by looking.
+  Future<StudyGroup> findGroup(String code) async => StudyGroup.fromJson(
+    (await _json('GET', '/api/v1/groups/by-code/${_part(code.trim())}')).object('group'),
+  );
+
+  Future<void> joinGroup(String code) =>
+      _json('POST', '/api/v1/groups/join', body: {'code': code.trim()});
+
+  Future<void> leaveGroup(String id) => _json('DELETE', '/api/v1/groups/${_part(id)}/membership');
+
+  // ---------- requests
+
+  static String _part(String text) => Uri.encodeComponent(text);
+
+  static int _seconds(VoiceRecording recording) =>
+      (recording.duration.inMilliseconds / 1000).ceil();
+
+  /// Sent as a file part: a base64 copy of the voice could not be overwritten afterwards.
+  static http.MultipartFile _voice(VoiceRecording recording) => http.MultipartFile.fromBytes(
+    'audio',
+    recording.wav,
+    filename: 'speech.wav',
+    contentType: MediaType('audio', 'wav'),
+  );
+
+  static http.BaseRequest Function(Uri) _request(String method, Map<String, Object?>? body) =>
+      (uri) {
+        final request = http.Request(method, uri);
+        if (body != null) {
+          request
+            ..headers['Content-Type'] = 'application/json; charset=utf-8'
+            ..body = jsonEncode(body);
+        }
+        return request;
+      };
 
   Future<Map<String, Object?>> _json(
     String method,
@@ -225,23 +604,43 @@ class TiloraApiService {
     Map<String, Object?>? body,
     bool signedIn = true,
     Duration timeout = _timeout,
-  }) =>
-      _send(
-        (uri) {
-          final request = http.Request(method, uri);
-          if (body != null) {
-            request
-              ..headers['Content-Type'] = 'application/json; charset=utf-8'
-              ..body = jsonEncode(body);
-          }
-          return request;
-        },
-        path,
-        signedIn: signedIn,
-        timeout: timeout,
-      );
+  }) => _send(_request(method, body), path, signedIn: signedIn, timeout: timeout);
 
   Future<Map<String, Object?>> _send(
+    http.BaseRequest Function(Uri uri) build,
+    String path, {
+    bool signedIn = true,
+    required Duration timeout,
+  }) async {
+    final response = await _response(build, path, signedIn: signedIn, timeout: timeout);
+    final json = _decode(_textOf(response));
+    if (response.statusCode >= 200 && response.statusCode < 300 && json is Map<String, Object?>) {
+      return json;
+    }
+    throw ApiException(_errorOf(response));
+  }
+
+  Future<http.Response> _response(
+    http.BaseRequest Function(Uri uri) build,
+    String path, {
+    bool signedIn = true,
+    required Duration timeout,
+  }) async {
+    final (:response, usedToken: _) = await _open(
+      build,
+      path,
+      signedIn: signedIn,
+      timeout: timeout,
+    );
+    try {
+      return await http.Response.fromStream(response).timeout(timeout);
+    } on Object {
+      throw const ApiException(ApiError.connection); // it broke off in the middle
+    }
+  }
+
+  /// Sends a request. An answer that ends the session is reported before it is returned.
+  Future<({http.StreamedResponse response, String? usedToken})> _open(
     http.BaseRequest Function(Uri uri) build,
     String path, {
     bool signedIn = true,
@@ -251,44 +650,84 @@ class TiloraApiService {
     if (base == null) throw const ApiException(ApiError.notConfigured);
     final usedToken = signedIn ? token : null;
     if (signedIn && usedToken == null) throw const ApiException(ApiError.sessionEnded);
-
-    final http.Response response;
+    final http.StreamedResponse response;
     try {
       final request = build(Uri.parse('$base$path'));
       if (usedToken != null) request.headers['Authorization'] = 'Bearer $usedToken';
-      response = await _client.send(request).then(http.Response.fromStream).timeout(timeout);
+      response = await _client.send(request).timeout(timeout);
     } on Object {
       throw const ApiException(ApiError.connection); // no network, no answer in time, bad address
     }
-
-    // Decoded by hand: `response.body` would guess the charset from the headers
-    final json = _decode(utf8.decode(response.bodyBytes, allowMalformed: true));
-    if (json is! Map<String, Object?>) {
-      // Something else answered, such as a proxy or the sign-in page of a public Wi-Fi
-      throw ApiException(response.statusCode >= 500 ? ApiError.server : ApiError.connection);
+    if (response.statusCode != 401 || usedToken == null) {
+      return (response: response, usedToken: usedToken);
     }
-    if (response.statusCode >= 200 && response.statusCode < 300) return json;
-
-    final error = _errorFor(response.statusCode, json['error']);
+    final whole = await http.Response.fromStream(response);
     // An answer to an older token says nothing about the session that replaced it
-    if (error == ApiError.sessionEnded && usedToken != null && usedToken == token) {
-      onSessionEnded?.call();
+    if (_errorOf(whole) == ApiError.sessionEnded && usedToken == token) onSessionEnded?.call();
+    throw ApiException(_errorOf(whole));
+  }
+
+  /// An answer that comes line by line, each a JSON object.
+  Stream<Map<String, Object?>> _lines(
+    http.BaseRequest Function(Uri uri) build,
+    String path,
+  ) async* {
+    final (:response, usedToken: _) = await _open(build, path, timeout: _aiTimeout);
+    if (response.statusCode != 200) {
+      throw ApiException(_errorOf(await http.Response.fromStream(response)));
     }
-    throw ApiException(error);
+    final lines = response.stream
+        .timeout(_aiTimeout)
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter());
+    try {
+      await for (final line in lines) {
+        if (line.trim().isEmpty) continue;
+        final json = _decode(line);
+        if (json is! Map<String, Object?>) throw const ApiException(ApiError.connection);
+        if (json['type'] == 'error') {
+          throw ApiException(_errorFor(json.count('status'), json['error']));
+        }
+        yield json;
+      }
+    } on ApiException {
+      rethrow;
+    } on Object {
+      throw const ApiException(ApiError.connection);
+    }
+  }
+
+  static ApiError _errorOf(http.Response response) {
+    final json = _decode(_textOf(response));
+    if (json is Map<String, Object?>) return _errorFor(response.statusCode, json['error']);
+    // Something else answered, such as a proxy or the sign-in page of a public Wi-Fi
+    return response.statusCode >= 500 ? ApiError.server : ApiError.connection;
   }
 
   static ApiError _errorFor(int status, Object? code) => switch ((status, code)) {
-        (_, 'QUOTA_EXCEEDED') => ApiError.dailyLimit,
-        (_, 'INVALID_CREDENTIALS') => ApiError.wrongLogin,
-        (_, 'INVALID_PASSWORD') => ApiError.wrongPassword,
-        (_, 'MAIL_NOT_CONFIGURED') => ApiError.noMail,
-        (401, _) => ApiError.sessionEnded,
-        (409, _) => ApiError.nameTaken,
-        (422, _) => ApiError.noSpeech,
-        (429, _) => ApiError.tooManyAttempts,
-        (400 || 413, _) => ApiError.invalidInput,
-        _ => ApiError.server,
-      };
+    (_, 'QUOTA_EXCEEDED') => ApiError.dailyLimit,
+    (_, 'INVALID_CREDENTIALS') => ApiError.wrongLogin,
+    (_, 'INVALID_PASSWORD') => ApiError.wrongPassword,
+    (_, 'MAIL_NOT_CONFIGURED') => ApiError.noMail,
+    (_, 'WRONG_CODE') => ApiError.wrongCode,
+    (_, 'OWN_GROUP') => ApiError.ownGroup,
+    (_, 'GROUP_FULL') => ApiError.groupFull,
+    (_, 'NO_ATTEMPTS_LEFT') => ApiError.noAttemptsLeft,
+    (_, 'HOMEWORK_CLOSED') => ApiError.homeworkClosed,
+    (_, 'ANSWER_TOO_SHORT' || 'TALK_TOO_SHORT') => ApiError.tooShort,
+    (401, _) => ApiError.sessionEnded,
+    (403, _) => ApiError.needsPro,
+    (404, _) => ApiError.gone,
+    (409, _) => ApiError.nameTaken,
+    (422, _) => ApiError.noSpeech,
+    (429, _) => ApiError.tooManyAttempts,
+    (400 || 413, _) => ApiError.invalidInput,
+    _ => ApiError.server,
+  };
+
+  /// Decoded by hand: `response.body` would guess the charset from the headers.
+  static String _textOf(http.Response response) =>
+      utf8.decode(response.bodyBytes, allowMalformed: true);
 
   static Object? _decode(String text) {
     try {
@@ -298,72 +737,11 @@ class TiloraApiService {
     }
   }
 
-  static Map<String, Object?> _map(Object? json) => json is Map<String, Object?> ? json : const {};
-
-  static String _text(Map<String, Object?> json, String key) =>
-      switch (json[key]) { final String text => text.trim(), _ => '' };
-
-  static UserProfile _user(Map<String, Object?> json) => UserProfile.fromJson(_map(json['user']));
+  static UserProfile _user(Map<String, Object?> json) => UserProfile.fromJson(json.object('user'));
 
   static AuthSession _session(Map<String, Object?> json) {
-    final token = _text(json, 'token');
+    final token = json.text('token');
     if (token.isEmpty) throw const ApiException(ApiError.server);
     return AuthSession(token: token, user: _user(json));
-  }
-
-  static CoachTurn _coachTurn(Map<String, Object?> json, {required String? typedText}) {
-    final analysis = _map(json['analysis']);
-    String text(String key) => _text(analysis, key);
-
-    final heard = text('heard_transcript');
-    final learnerText = typedText ?? (heard.isEmpty ? text('intended_english') : heard);
-    final better = text('better_native_variant');
-    final mustRepeat = analysis['turn_status'] == 'needs_repair' && text('retry_target').isNotEmpty;
-    final clearPercent = switch (analysis['intelligibility_pct']) {
-      final num pct when typedText == null => pct.round().clamp(0, 100),
-      _ => null,
-    };
-
-    return CoachTurn(
-      learnerText: learnerText,
-      typed: typedText != null,
-      clearPercent: clearPercent,
-      feedback: text('spoken_feedback_localized'),
-      fixes: [
-        if (analysis['pinpoint_fixes'] case final List<Object?> fixes when clearPercent != null)
-          for (final fix in fixes.map(_map))
-            if (_text(fix, 'word').isNotEmpty)
-              PinpointFix(
-                word: _text(fix, 'word'),
-                wrongPart: _text(fix, 'wrong_part'),
-                howToFix: _text(fix, 'how_to_fix_uz'),
-              ),
-      ],
-      betterVariant: _sameWords(better, learnerText) ? '' : better,
-      betterReason: text('upgrade_reason_uz'),
-      partnerReply: mustRepeat ? '' : text('ai_partner_reply'),
-      repeatTarget: mustRepeat ? text('retry_target') : '',
-      feedbackVoice: _voice(json['uzbekFeedbackAudioBase64'], json['uzbekFeedbackMimeType']),
-      englishVoice: _voice(json['englishDemoAudioBase64'], json['englishDemoMimeType']),
-    );
-  }
-
-  /// Whether two phrases differ in case and punctuation only.
-  static bool _sameWords(String a, String b) {
-    String words(String s) => s.toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ').trim();
-    return words(a) == words(b);
-  }
-
-  /// The server sends an empty string when it could not make a voice.
-  static VoiceClip? _voice(Object? base64, Object? mimeType) {
-    if (base64 is! String || base64.isEmpty) return null;
-    try {
-      return VoiceClip(
-        bytes: base64Decode(base64),
-        mimeType: mimeType is String && mimeType.isNotEmpty ? mimeType : 'audio/wav',
-      );
-    } on FormatException {
-      return null;
-    }
   }
 }

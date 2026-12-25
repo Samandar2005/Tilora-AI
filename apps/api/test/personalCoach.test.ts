@@ -279,6 +279,10 @@ describe('Mistake notebook', () => {
 
     const { mistake: reviewed } = (await learner.ask('POST', `/mistakes/${id}/review`, { grade: 'good' })).json();
     expect(reviewed).toMatchObject({ intervalDays: 2, status: 'learning', due: false });
+    // The phone sends a review again when it never got the answer
+    const late = { grade: 'good', at: reviewed.lastUsedAt };
+    const { mistake: same } = (await learner.ask('POST', `/mistakes/${id}/review`, late)).json();
+    expect(same).toMatchObject({ intervalDays: 2, lastUsedAt: reviewed.lastUsedAt });
     // Made again: it is due tomorrow, not in two days
     await talk();
     const [again] = (await learner.ask('GET', '/mistakes')).json().mistakes;

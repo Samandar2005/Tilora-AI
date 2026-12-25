@@ -39,6 +39,7 @@ import { isAzureF0Configured } from './integrations/azureF0.js';
 import { openGeminiLive, type OpenLiveVoice } from './integrations/geminiLive.js';
 import {
   computeSm2ReviewUpdate,
+  reviewMoment,
   detectLearnedWordsUsedInText,
   generateDailyVocabularyBatch,
   generateTenSentencesForWord,
@@ -1278,10 +1279,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const body = z
       .object({
         grade: z.enum(['hard', 'good', 'easy']),
+        at: z.iso.datetime().optional(),
       })
       .parse(req.body ?? {});
 
-    const review = computeSm2ReviewUpdate(word, body.grade);
+    const at = reviewMoment(body.at, word.lastUsedAt);
+    if (!at) return { word, review: null };
+    const review = computeSm2ReviewUpdate(word, body.grade, at);
     const updated = await deps.store.upsertVocabWord({
       userId: claims.sub,
       assignedDate: word.assignedDate,

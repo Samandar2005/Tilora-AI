@@ -8,8 +8,7 @@ enum UiLang {
   final String code;
   final String label;
 
-  static UiLang? fromCode(Object? code) =>
-      values.where((lang) => lang.code == code).firstOrNull;
+  static UiLang? fromCode(Object? code) => values.where((lang) => lang.code == code).firstOrNull;
 }
 
 enum AccentTarget {

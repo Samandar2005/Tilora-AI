@@ -1,10 +1,6 @@
 import 'phonetic_rule.dart';
 
-enum DrillType {
-  dtmPicture,
-  ieltsCueCard,
-  shadowing,
-}
+enum DrillType { dtmPicture, ieltsCueCard, shadowing }
 
 class OfflineDrill {
   const OfflineDrill({

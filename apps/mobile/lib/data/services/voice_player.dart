@@ -5,8 +5,8 @@ import 'package:audioplayers/audioplayers.dart';
 
 /// Plays the voices that come back from the server.
 abstract interface class VoicePlayer {
-  /// Completes when the voice has ended or [stop] was called.
-  Future<void> play(Uint8List audio, {required String mimeType});
+  /// Completes when the voice has ended or [stop] was called. A [rate] below 1 plays it slower.
+  Future<void> play(Uint8List audio, {required String mimeType, double rate = 1});
 
   Future<void> stop();
 
@@ -21,7 +21,7 @@ class SpeakerPlayer implements VoicePlayer {
   Completer<void>? _playing;
 
   @override
-  Future<void> play(Uint8List audio, {required String mimeType}) async {
+  Future<void> play(Uint8List audio, {required String mimeType, double rate = 1}) async {
     await stop();
     final playing = _playing = Completer<void>();
     final ended = _player.onPlayerComplete.listen(
@@ -30,6 +30,7 @@ class SpeakerPlayer implements VoicePlayer {
     );
     try {
       await _player.play(BytesSource(audio, mimeType: mimeType));
+      await _player.setPlaybackRate(rate);
       // Stopped while it was still loading, and no other voice has taken its place
       if (playing.isCompleted && _playing == null) await _player.stop();
       await playing.future;

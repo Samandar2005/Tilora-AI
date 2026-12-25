@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tilora_mobile/domain/models/coach_turn.dart';
 import 'package:tilora_mobile/domain/models/phonetic_rule.dart';
 import 'package:tilora_mobile/l10n/app_strings.dart';
+import 'package:tilora_mobile/ui/core/speaking_view_model.dart';
 import 'package:tilora_mobile/ui/features/coach/view_models/coach_view_model.dart';
+import 'package:tilora_mobile/ui/features/home/view_models/app_view_model.dart';
 
 import 'support/fakes.dart';
 
@@ -13,7 +17,9 @@ void main() {
 
   Future<void> start([FakeServer? server]) async {
     app = await TestApp.start(token: 'saved', server: server);
+    app.viewModel.setTab(AppTab.talk);
     coach = app.viewModel.coach;
+    await app.arrive();
   }
 
   /// Taps the microphone, says something and waits for the answer. The voices are left playing.
@@ -36,12 +42,12 @@ void main() {
 
     test('is sent by itself after the learner goes quiet, with its real length', () async {
       await coach.toggleMicrophone();
-      expect(coach.phase, CoachPhase.listening);
+      expect(coach.phase, SpeakingPhase.listening);
 
       final speech = pcm(2300);
       app.recorder.hear(speech);
       await settle();
-      expect(coach.phase, CoachPhase.hearing);
+      expect(coach.phase, SpeakingPhase.hearing);
       expect(coach.micLevel.value, greaterThan(0.5));
       expect(app.server.coachTurns, isEmpty);
 
@@ -76,13 +82,13 @@ void main() {
       await coach.toggleMicrophone();
       app.recorder.hear(silence(4000));
       await settle();
-      expect(coach.phase, CoachPhase.listening, reason: 'still waiting for the first word');
+      expect(coach.phase, SpeakingPhase.listening, reason: 'still waiting for the first word');
 
       await coach.toggleMicrophone();
       await settle();
       expect(app.server.coachTurns, isEmpty);
       expect(coach.problem, Tr.errorNoSpeech);
-      expect(coach.phase, CoachPhase.idle);
+      expect(coach.phase, SpeakingPhase.idle);
     });
 
     test('is overwritten in memory after it was used, also when sending failed', () async {
@@ -97,7 +103,7 @@ void main() {
       expect(app.server.voiceBuffers.single, everyElement(0), reason: 'the WAV file');
 
       await finishVoices();
-      app.server.answers['POST /api/v1/coach/live-voice-turn'] = (_) => offline();
+      app.server.answers['POST /api/v1/coach/turn'] = (_) => offline();
       await speak();
       expect(coach.problem, Tr.errorConnection);
       expect(app.server.voiceBuffers, hasLength(2));
@@ -108,21 +114,21 @@ void main() {
       app.recorder.allowed = false;
       await coach.toggleMicrophone();
       expect(coach.problem, Tr.errorMicDenied);
-      expect(coach.phase, CoachPhase.idle);
+      expect(coach.phase, SpeakingPhase.idle);
       expect(app.log, isEmpty);
 
       // Allowed in the phone's settings meanwhile
       app.recorder.allowed = true;
       await coach.toggleMicrophone();
       expect(coach.problem, isNull);
-      expect(coach.phase, CoachPhase.listening);
+      expect(coach.phase, SpeakingPhase.listening);
     });
 
     test('tells the learner when the microphone does not work', () async {
       app.recorder.broken = true;
       await coach.toggleMicrophone();
       expect(coach.problem, Tr.errorMicFailed);
-      expect(coach.phase, CoachPhase.idle);
+      expect(coach.phase, SpeakingPhase.idle);
     });
 
     test('includes what the microphone delivers while it is switched off', () async {
@@ -154,14 +160,16 @@ void main() {
   test('a recording ends after 60 seconds at the latest', () {
     fakeAsync((time) {
       start();
-      time.flushMicrotasks();
+      time
+        ..flushMicrotasks()
+        ..elapse(const Duration(milliseconds: 1));
       coach.toggleMicrophone();
       time.flushMicrotasks();
       for (var second = 0; second < 59; second += 1) {
         app.recorder.hear(pcm(1000, amplitude: 0.1));
         time.elapse(const Duration(seconds: 1));
       }
-      expect(coach.phase, CoachPhase.hearing);
+      expect(coach.phase, SpeakingPhase.hearing);
       expect(app.server.coachTurns, isEmpty);
 
       time
@@ -175,24 +183,58 @@ void main() {
   group('Conversation', () {
     setUp(start);
 
-    test('shows the answer and plays the feedback first, then the partner', () async {
+    test('shows the partner’s answer at once and says it; the corrections follow', () async {
+      final events = StreamController<Map<String, Object?>>();
+      app.server.answers['POST /api/v1/coach/turn'] = (_) => slowLines(events);
+      final [heard, reply, analysis] = talkEvents();
       await speak();
-      final turn = coach.turns.single;
-      expect(turn.learnerText, 'I sink it is good');
-      expect(turn.clearPercent, 82);
-      expect(turn.fixes.single.word, 'think');
-      expect(turn.betterVariant, 'I reckon it’s pretty good');
-      expect(turn.partnerReply, 'Why do you like it?');
+      expect(coach.phase, SpeakingPhase.thinking);
 
-      expect(coach.phase, CoachPhase.playingFeedback);
-      expect(app.player.played, [(text: 'uz voice', mimeType: 'audio/wav')]);
-      app.player.finish();
+      events.add(heard);
       await settle();
-      expect(coach.phase, CoachPhase.playingPartner);
-      expect(app.player.played.last, (text: 'en voice', mimeType: 'audio/mpeg'));
-      app.player.finish();
+      expect(coach.pendingText, 'I sink it is good');
+      expect(coach.turns, isEmpty);
+
+      events.add(reply);
       await settle();
-      expect(coach.phase, CoachPhase.idle);
+      expect(coach.pendingText, isNull);
+      expect(coach.turns.single.learnerText, 'I sink it is good');
+      expect(coach.turns.single.partnerReply, 'Why do you like it?');
+      expect(coach.turns.single.ideas, ['Because it is fast.']);
+      expect(coach.turns.single.isReviewing, isTrue);
+      expect(coach.phase, SpeakingPhase.playing);
+      expect(app.player.played.single, (text: 'Why do you like it?', mimeType: 'audio/mpeg'));
+      await finishVoices();
+      expect(coach.phase, SpeakingPhase.idle);
+
+      // The next answer can be given while the last one is still being looked at
+      await coach.toggleMicrophone();
+      events.add(analysis);
+      await settle();
+      expect(coach.phase, SpeakingPhase.listening);
+      final review = coach.turns.single.review!;
+      expect(coach.turns.single.isReviewing, isFalse);
+      expect(review.clearPercent, 82);
+      expect(review.fixes.single.word, 'think');
+      expect(review.mistakes.single.correct, 'it’s good');
+      expect(review.betterVariant, 'I reckon it’s pretty good');
+      await events.close();
+    });
+
+    test('goes on without corrections when they cannot be made or never arrive', () async {
+      app.server.answers['POST /api/v1/coach/turn'] = (_) => lines(talkEvents(analysed: false));
+      await speak();
+      await finishVoices();
+      expect(coach.turns.single.review, isNull);
+      expect(coach.turns.single.isReviewing, isFalse);
+
+      app.server.answers['POST /api/v1/coach/turn'] = (_) =>
+          lines(talkEvents(turnId: 'turn-2').take(2).toList()); // the connection was cut
+      await speak();
+      await finishVoices();
+      expect(coach.turns, hasLength(2));
+      expect(coach.turns.last.isReviewing, isFalse);
+      expect(coach.problem, isNull);
     });
 
     test('continues the same thread on the next turn, spoken or typed', () async {
@@ -200,32 +242,66 @@ void main() {
       await finishVoices();
       await speak();
       await finishVoices();
+      app.server.answers['POST /api/v1/coach/turn'] = (_) =>
+          lines(talkEvents(heard: 'Because it saves time.', turnId: 'turn-3'));
       expect(await coach.sendText('  Because it saves time. '), isTrue);
+      await settle();
 
       final sent = app.server.coachTurns;
       expect(sent[0].fields, isNot(contains('threadId')));
       expect(sent[1].fields['threadId'], 'thread-1');
-      expect(sent[2].json, {
+      expect(sent[2].fields, {
         'threadId': 'thread-1',
         'conversationContext': 'daily_life',
         'targetAccent': 'US',
         'uiLang': 'uz_latn',
         'textInput': 'Because it saves time.',
-        'activeSpeechSec': 0,
       });
       expect(coach.turns, hasLength(3));
       expect(coach.turns.last.typed, isTrue);
       expect(coach.turns.last.learnerText, 'Because it saves time.');
-      expect(coach.turns.last.clearPercent, isNull); // whatever number the answer carries
+      expect(coach.turns.last.review!.clearPercent, isNull); // whatever number the answer carries
     });
 
     test('shows no score and no sound advice when the voice was not rated', () async {
-      app.server.answers['POST /api/v1/coach/live-voice-turn'] =
-          (_) => jsonAnswer(coachAnswer(clear: null));
+      app.server.answers['POST /api/v1/coach/turn'] = (_) => lines(talkEvents(clear: null));
       await speak();
-      expect(coach.turns.single.clearPercent, isNull);
-      expect(coach.turns.single.fixes, isEmpty);
+      expect(coach.turns.single.review!.clearPercent, isNull);
+      expect(coach.turns.single.review!.fixes, isEmpty);
       expect(coach.turns.single.partnerReply, 'Why do you like it?');
+    });
+
+    test('goes on with the last talk, also when it was held in the web app', () async {
+      final server = FakeServer();
+      server.answers['GET /api/v1/coach/conversations'] = (_) => jsonAnswer({
+        'threads': [
+          {'id': 'web-talk'},
+        ],
+      });
+      server.answers['GET /api/v1/coach/conversations/web-talk'] = (_) => jsonAnswer({
+        'thread': {
+          'id': 'web-talk',
+          'contextPreset': 'travel_visa',
+          'turnsJson': [
+            {
+              'id': 't1',
+              'heardText': 'I fly tomorrow',
+              'aiReply': 'Where to?',
+              'intelligibilityPct': 77,
+              'spokenFeedbackLocalized': 'Yaxshi',
+            },
+            {'id': 't2', 'heardText': 'To Rome', 'aiReply': 'Nice!', 'typed': true},
+          ],
+        },
+      });
+      await start(server);
+      await settle();
+      expect(coach.topic, CoachTopic.travel);
+      expect(coach.turns.map((turn) => turn.partnerReply), ['Where to?', 'Nice!']);
+      expect(coach.turns.first.review!.clearPercent, 77);
+      expect(coach.turns.last.review!.clearPercent, isNull);
+      await coach.sendText('And you?');
+      expect(app.server.coachTurns.last.fields['threadId'], 'web-talk');
     });
 
     test('a new conversation starts a new thread', () async {
@@ -240,14 +316,13 @@ void main() {
     });
 
     test('sends the phrase to repeat with the next answer until it is said or skipped', () async {
-      app.server.answers['POST /api/v1/coach/live-voice-turn'] =
-          (_) => jsonAnswer(coachAnswer(repeat: 'I think so'));
+      app.server.answers['POST /api/v1/coach/turn'] = (_) =>
+          lines(talkEvents(repeat: 'I think so'));
       await speak();
       await finishVoices();
       expect(coach.repeatTarget, 'I think so');
-      expect(coach.turns.single.partnerReply, isEmpty);
 
-      app.server.answers['POST /api/v1/coach/live-voice-turn'] = (_) => jsonAnswer(coachAnswer());
+      app.server.answers['POST /api/v1/coach/turn'] = (_) => lines(talkEvents(turnId: 'turn-2'));
       await speak();
       await finishVoices();
       expect(app.server.coachTurns.last.fields['repairTarget'], 'I think so');
@@ -269,11 +344,10 @@ void main() {
     });
 
     test('works without voices when the server could not make them', () async {
-      app.server.answers['POST /api/v1/coach/live-voice-turn'] =
-          (_) => jsonAnswer(coachAnswer(feedbackVoice: null, englishVoice: null));
+      app.server.answers['POST /api/v1/tts/speak'] = (_) => jsonAnswer({'error': 'x'}, 503);
       await speak();
       expect(coach.turns, hasLength(1));
-      expect(coach.phase, CoachPhase.idle);
+      expect(coach.phase, SpeakingPhase.idle);
       expect(app.player.played, isEmpty);
     });
 
@@ -285,11 +359,26 @@ void main() {
         ((_) => jsonAnswer({'error': 'QUOTA_EXCEEDED', 'message': 'x'}, 429), Tr.errorDailyLimit),
         ((_) => jsonAnswer({'error': 'REQUEST_ERROR', 'message': 'x'}, 422), Tr.errorNoSpeech),
         ((_) => jsonAnswer({'error': 'INTERNAL_ERROR', 'message': 'stack'}, 500), Tr.errorGeneric),
+        // The answer had begun when something went wrong
+        (
+          (_) => lines([
+            {'type': 'heard', 'text': 'Hello'},
+            {'type': 'error', 'status': 503, 'error': 'INTERNAL_ERROR', 'message': 'stack'},
+          ]),
+          Tr.errorGeneric,
+        ),
+        (
+          (_) => lines([
+            {'type': 'error', 'status': 429, 'error': 'QUOTA_EXCEEDED', 'message': 'x'},
+          ]),
+          Tr.errorDailyLimit,
+        ),
+        ((_) => lines(const []), Tr.errorConnection),
       ]) {
-        app.server.answers['POST /api/v1/coach/live-voice-turn'] = answer;
+        app.server.answers['POST /api/v1/coach/turn'] = answer;
         await speak();
         expect(coach.problem, problem);
-        expect(coach.phase, CoachPhase.idle);
+        expect(coach.phase, SpeakingPhase.idle);
         expect(coach.turns, hasLength(1));
       }
       expect(await coach.sendText('Hello'), isFalse, reason: 'the text goes back to the field');
@@ -306,60 +395,73 @@ void main() {
       await coach.toggleMicrophone();
       await settle();
       expect(app.log, ['stop playing', 'record']);
-      expect(coach.phase, CoachPhase.listening);
+      expect(coach.phase, SpeakingPhase.listening);
     });
 
-    test('skipping the feedback goes on to the partner', () async {
+    test('a voice can be skipped, and heard again', () async {
       await speak();
       await coach.skipVoice();
       await settle();
-      expect(coach.phase, CoachPhase.playingPartner);
-      await coach.skipVoice();
+      expect(coach.phase, SpeakingPhase.idle);
+      expect(app.player.isPlaying, isFalse);
+      final asked = app.server.to('POST /api/v1/tts/speak').length;
+      unawaited(app.viewModel.speaker.say('Why do you like it?'));
       await settle();
-      expect(coach.phase, CoachPhase.idle);
+      expect(app.player.isPlaying, isTrue);
+      expect(app.server.to('POST /api/v1/tts/speak'), hasLength(asked), reason: 'it is kept');
+    });
+
+    test('the explanation is read in the learner’s language, on request', () async {
+      await speak();
+      await finishVoices();
+      final feedback = coach.turns.single.review!.feedback;
+      unawaited(app.viewModel.speaker.explain(feedback));
+      await settle();
+      expect(app.player.played.last.text, 'uz: $feedback');
+      expect(app.server.to('POST /api/v1/coach/speak-uz').single.json['uiLang'], 'uz_latn');
     });
 
     test('leaving the screen silences a voice', () async {
       await speak();
-      app.viewModel.setTab(1);
+      app.viewModel.setTab(AppTab.words);
       await settle();
       expect(app.player.isPlaying, isFalse);
-      expect(app.player.played, hasLength(1), reason: 'the partner does not start either');
-      expect(coach.phase, CoachPhase.idle);
+      expect(app.player.played, hasLength(1));
+      expect(coach.phase, SpeakingPhase.idle);
     });
 
     test('leaving the screen ends a recording without sending it', () async {
       await coach.toggleMicrophone();
       app.recorder.hear(pcm(1000));
       await settle();
-      app.viewModel.setTab(1);
+      app.viewModel.setTab(AppTab.words);
       await settle();
       expect(app.recorder.isRecording, isFalse);
-      expect(coach.phase, CoachPhase.idle);
+      expect(coach.phase, SpeakingPhase.idle);
       expect(app.server.coachTurns, isEmpty);
     });
 
     test('leaving while the microphone is starting does not leave it on', () async {
       final starting = coach.toggleMicrophone();
-      app.viewModel.setTab(1);
+      app.viewModel.setTab(AppTab.words);
       await starting;
       await settle();
       expect(app.recorder.isRecording, isFalse);
-      expect(coach.phase, CoachPhase.idle);
+      expect(coach.phase, SpeakingPhase.idle);
     });
 
     test('an answer that arrives after leaving is kept but not spoken', () async {
       await coach.toggleMicrophone();
       app.recorder.hear(pcm(1000));
       await settle();
-      app.server.answers['POST /api/v1/coach/live-voice-turn'] = (_) {
-        app.viewModel.setTab(1);
-        return jsonAnswer(coachAnswer());
+      app.server.answers['POST /api/v1/coach/turn'] = (_) {
+        app.viewModel.setTab(AppTab.words);
+        return lines(talkEvents());
       };
       await coach.toggleMicrophone();
       await settle();
       expect(coach.turns, hasLength(1));
-      expect(coach.phase, CoachPhase.idle);
+      expect(coach.phase, SpeakingPhase.idle);
       expect(app.player.played, isEmpty);
     });
   });

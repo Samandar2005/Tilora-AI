@@ -6,11 +6,11 @@ abstract final class ApiAddress {
 
   /// The address for this build, or `null` when it has none it may use.
   static String? current() => resolve(
-        fromBuild: _fromBuild,
-        release: kReleaseMode,
-        web: kIsWeb,
-        platform: defaultTargetPlatform,
-      );
+    fromBuild: _fromBuild,
+    release: kReleaseMode,
+    web: kIsWeb,
+    platform: defaultTargetPlatform,
+  );
 
   /// Release builds talk to `https://` only and have no default, so that a build made without
   /// the address says so instead of sending passwords and voice over an open connection.

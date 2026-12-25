@@ -12,8 +12,7 @@ void main() {
     bool release = false,
     bool web = false,
     TargetPlatform platform = TargetPlatform.android,
-  }) =>
-      ApiAddress.resolve(fromBuild: fromBuild, release: release, web: web, platform: platform);
+  }) => ApiAddress.resolve(fromBuild: fromBuild, release: release, web: web, platform: platform);
 
   test('a release build accepts https only and has no default', () {
     expect(resolve('https://api.tilora.uz/', release: true), 'https://api.tilora.uz');

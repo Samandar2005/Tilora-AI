@@ -1,138 +1,136 @@
 import 'dart:convert';
 
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tilora_mobile/data/app_settings.dart';
 import 'package:tilora_mobile/data/repositories/offline_cache_repository.dart';
 import 'package:tilora_mobile/domain/models/phonetic_rule.dart';
-import 'package:tilora_mobile/domain/models/sm2_card.dart';
-import 'package:tilora_mobile/domain/use_cases/sm2_scheduler.dart';
+import 'package:tilora_mobile/domain/models/review_card.dart';
 
 import 'support/fakes.dart';
 
 const String progressKey = OfflineCacheRepository.progressKey;
 
 void main() {
-  test('the schedule grows 1 day, 6 days, then by ease, and starts again when forgotten', () {
-    const scheduler = Sm2Scheduler();
-    final day0 = DateTime.utc(2026, 12, 7);
-    final card = Sm2Card(
-      id: 'c1',
-      word: 'think',
-      ipa: '/θɪŋk/',
-      meanings: const {},
-      ruleId: 1,
-      exampleSentence: 'I think so.',
-      nextReviewAt: day0,
-    );
-
-    final first = scheduler.review(card, Sm2Quality.good, now: day0);
-    expect((first.repetitions, first.intervalDays), (1, 1));
-    final second = scheduler.review(first, Sm2Quality.good, now: day0);
-    expect((second.repetitions, second.intervalDays), (2, 6));
-    final third = scheduler.review(second, Sm2Quality.good, now: day0);
-    expect(third.intervalDays, 15);
-    final forgotten = scheduler.review(third, Sm2Quality.again, now: day0);
-    expect((forgotten.repetitions, forgotten.intervalDays), (0, 1));
-    expect(forgotten.nextReviewAt, day0.add(const Duration(days: 1)));
-  });
-
-  group('Review progress', () {
+  group('Progress of the words to start with', () {
     test('survives a restart', () async {
       final app = await TestApp.start();
-      final total = app.viewModel.allCards.length;
-      app.viewModel
-        ..gradeCard('card_2', Sm2Quality.easy)
-        ..gradeCard('card_1', Sm2Quality.again);
+      final [first, second, ...] = app.viewModel.words.words;
+      final total = app.viewModel.words.dueWords.length;
+      app.viewModel.words
+        ..grade(second, ReviewGrade.easy)
+        ..grade(first, ReviewGrade.hard);
       await settle();
-      final before = app.viewModel.allCards;
 
-      final reopened = (await app.restart()).viewModel;
-      expect(reopened.dueCards, hasLength(total - 2));
-      for (final (index, card) in reopened.allCards.indexed) {
-        if (card.id != 'card_1' && card.id != 'card_2') continue;
-        expect(card.progressToJson(), before[index].progressToJson());
-      }
-      expect(reopened.allCards[1].easeFactor, closeTo(2.6, 0.001));
+      final reopened = (await app.restart()).viewModel.words;
+      expect(reopened.dueWords, hasLength(total - 2));
+      expect(reopened.words[0].memory.intervalDays, 1);
+      expect(reopened.words[1].memory.intervalDays, 4);
+      expect(reopened.words[1].memory.easeFactor, closeTo(2.6, 0.001));
+      expect(app.server.requests, isEmpty, reason: 'there is no account to send it to');
     });
 
-    test('is applied to known cards while cards added by an update start fresh', () async {
-      // What a version that only knew card_1, and a since removed card, has saved
-      final due = DateTime.now().toUtc().add(const Duration(days: 9)).toIso8601String();
-      Map<String, Object> progress(int days) =>
-          {'repetitions': 3, 'intervalDays': days, 'easeFactor': 2.1, 'nextReviewAt': due};
-      final app = await TestApp.start(preferences: {
-        progressKey: jsonEncode({'card_1': progress(15), 'removed_card': progress(40)}),
-      });
-      final cards = app.viewModel.allCards;
-      expect(cards.first.intervalDays, 15);
-      expect(cards.skip(1).map((card) => card.repetitions), everyElement(0));
-      expect(app.viewModel.dueCards, hasLength(cards.length - 1));
+    test('is applied to known words while those added by an update start fresh', () async {
+      // What a version that only knew card_1, and a since removed word, has saved
+      final yesterday = DateTime.now().toUtc().subtract(const Duration(days: 1)).toIso8601String();
+      Map<String, Object> progress(int days) => {
+        'intervalDays': days,
+        'easeFactor': 2.1,
+        'lastUsedAt': yesterday,
+        'status': 'learning',
+      };
+      final app = await TestApp.start(
+        preferences: {
+          progressKey: jsonEncode({'card_1': progress(15), 'removed_card': progress(40)}),
+        },
+      );
+      final words = app.viewModel.words;
+      expect(words.words.first.memory.intervalDays, 15);
+      expect(words.words.skip(1).map((word) => word.memory.lastUsedAt), everyElement(isNull));
+      expect(words.dueWords, hasLength(words.words.length - 1));
 
-      // Saving again must not forget the card this version does not have
-      app.viewModel.gradeCard('card_2', Sm2Quality.good);
+      // Saving again must not forget the word this version does not have
+      words.grade(words.words[1], ReviewGrade.good);
       await settle();
       final saved = (await SharedPreferences.getInstance()).getString(progressKey)!;
-      expect(jsonDecode(saved), allOf(contains('card_1'), contains('card_2'), contains('removed_card')));
+      expect(
+        jsonDecode(saved),
+        allOf(contains('card_1'), contains('card_2'), contains('removed_card')),
+      );
     });
 
     for (final (name, stored) in <(String, Object)>[
-      ('broken JSON', '{"card_1": {"repet'),
+      ('broken JSON', '{"card_1": {"inter'),
       ('another JSON type', '[1, 2]'),
       ('another preference type', 42),
-      ('damaged entries', '{"card_1": 5, "card_2": {"repetitions": "x"}, "card_3": null}'),
-      (
-        'impossible values',
-        '{"card_1": {"repetitions": -1, "intervalDays": 1, "easeFactor": 99, "nextReviewAt": "2026-01-01"}}'
-      ),
-      (
-        'a damaged date',
-        '{"card_1": {"repetitions": 1, "intervalDays": 1, "easeFactor": 2.5, "nextReviewAt": "soon"}}'
-      ),
+      ('damaged entries', '{"card_1": 5, "card_2": {"intervalDays": "x"}, "card_3": null}'),
+      ('a damaged date', '{"card_1": {"intervalDays": 3, "lastUsedAt": "soon"}}'),
     ]) {
-      test('falls back to new cards on $name and can be saved again', () async {
+      test('starts again on $name and can be saved', () async {
         final app = await TestApp.start(preferences: {progressKey: stored});
-        expect(app.viewModel.dueCards, hasLength(app.viewModel.allCards.length));
+        final words = app.viewModel.words;
+        expect(words.dueWords, hasLength(words.words.length));
 
-        app.viewModel.gradeCard('card_1', Sm2Quality.good);
+        words.grade(words.words.first, ReviewGrade.good);
         await settle();
         final reopened = await app.restart();
-        expect(reopened.viewModel.allCards.first.repetitions, 1);
+        expect(reopened.viewModel.words.words.first.memory.intervalDays, 2);
       });
     }
 
+    test('stays within what is possible when the saved values are not', () async {
+      final app = await TestApp.start(
+        preferences: {
+          progressKey:
+              '{"card_1": {"intervalDays": -4, "easeFactor": 99, "lastUsedAt": "2026-01-01"}}',
+        },
+      );
+      final memory = app.viewModel.words.words.first.memory;
+      expect((memory.intervalDays, memory.easeFactor), (1, 3.0));
+    });
+
     test('keeps the good entries when one is damaged', () async {
-      final due = DateTime.now().toUtc().add(const Duration(days: 3)).toIso8601String();
-      final app = await TestApp.start(preferences: {
-        progressKey: jsonEncode({
-          'card_1': 'damaged',
-          'card_2': {'repetitions': 2, 'intervalDays': 6, 'easeFactor': 2, 'nextReviewAt': due},
-        }),
-      });
-      expect(app.viewModel.allCards[0].repetitions, 0);
-      expect(app.viewModel.allCards[1].intervalDays, 6);
+      final today = DateTime.now().toUtc().toIso8601String();
+      final app = await TestApp.start(
+        preferences: {
+          progressKey: jsonEncode({
+            'card_1': 'damaged',
+            'card_2': {'intervalDays': 6, 'easeFactor': 2, 'lastUsedAt': today},
+          }),
+        },
+      );
+      final [first, second, ...] = app.viewModel.words.words;
+      expect(first.memory.lastUsedAt, isNull);
+      expect(second.memory.intervalDays, 6);
     });
   });
 
-  group('Language and accent', () {
+  group('Language, accent and look', () {
     test('survive a restart', () async {
       final app = await TestApp.start();
       app.viewModel
         ..setUiLang(UiLang.ru)
-        ..setAccentTarget(AccentTarget.uk);
+        ..setAccentTarget(AccentTarget.uk)
+        ..settings.themeMode = ThemeMode.dark;
       await settle();
       final reopened = (await app.restart()).viewModel;
       expect(reopened.uiLang, UiLang.ru);
       expect(reopened.targetAccent, AccentTarget.uk);
+      expect(reopened.themeMode, ThemeMode.dark);
     });
 
     test('fall back to the defaults when the saved values are damaged', () async {
-      final app = await TestApp.start(preferences: {
-        AppSettings.languageKey: 'klingon',
-        AppSettings.accentKey: 7,
-      });
+      final app = await TestApp.start(
+        preferences: {
+          AppSettings.languageKey: 'klingon',
+          AppSettings.accentKey: 7,
+          AppSettings.themeKey: 'pink',
+        },
+      );
       expect(app.viewModel.uiLang, UiLang.uzLatn);
       expect(app.viewModel.targetAccent, AccentTarget.us);
+      expect(app.viewModel.themeMode, ThemeMode.system);
     });
 
     test('are saved to the profile', () async {
@@ -146,19 +144,19 @@ void main() {
 
     test('chosen without a connection are sent after the next start, not overwritten', () async {
       final app = await TestApp.start(token: 'saved');
-      app.server.answers['PATCH /api/v1/account/profile'] = (_) => offline();
+      app.server.isOffline = true;
       app.viewModel.setUiLang(UiLang.ru);
       await settle();
       app.server.requests.clear();
-      app.server.answers['PATCH /api/v1/account/profile'] = (_) => jsonAnswer({'user': app.server.user});
+      app.server.isOffline = false;
 
       final reopened = await app.restart();
       await settle();
       expect(reopened.viewModel.uiLang, UiLang.ru, reason: 'the profile still says uz_latn');
-      expect(
-        app.server.to('PATCH /api/v1/account/profile').single.json,
-        {'uiLang': 'ru', 'targetAccent': 'US'},
-      );
+      expect(app.server.to('PATCH /api/v1/account/profile').single.json, {
+        'uiLang': 'ru',
+        'targetAccent': 'US',
+      });
     });
 
     test('are taken from the profile when nothing was chosen on this phone', () async {

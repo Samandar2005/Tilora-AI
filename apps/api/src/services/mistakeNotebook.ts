@@ -1,5 +1,10 @@
 import type { MistakeSource, SpottedMistake } from '../domain/mistakes.js';
-import { computeSm2ReviewUpdate, isVocabWordDueToday, type VocabReviewGrade } from '../domain/vocabEngine.js';
+import {
+  computeSm2ReviewUpdate,
+  isVocabWordDueToday,
+  reviewMoment,
+  type VocabReviewGrade,
+} from '../domain/vocabEngine.js';
 import type { LearnerMistakeRecord, TiloraStore } from '../store/tiloraStore.js';
 import { getTashkentDateKey } from './quotaGuard.js';
 
@@ -36,10 +41,14 @@ export async function reviewMistake(
   userId: string,
   id: string,
   grade: VocabReviewGrade,
+  /** When it was done, if that was without a connection. */
+  doneAt?: string,
 ): Promise<NotebookEntry | null> {
   const mistake = (await store.listMistakes(userId)).find((item) => item.id === id);
   if (!mistake) return null;
-  const next = computeSm2ReviewUpdate(mistake, grade);
+  const at = reviewMoment(doneAt, mistake.lastUsedAt);
+  if (!at) return { ...mistake, due: isVocabWordDueToday(mistake) };
+  const next = computeSm2ReviewUpdate(mistake, grade, at);
   const saved = await store.updateMistake(userId, id, {
     easeFactor: next.easeFactor,
     intervalDays: next.intervalDays,

@@ -1,29 +1,41 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show ChangeNotifier, ThemeMode;
 
 import '../domain/models/account.dart';
 import '../domain/models/phonetic_rule.dart';
 import 'local_store.dart';
 
-/// Interface language and accent, remembered on the phone.
+/// Interface language, accent and look, remembered on the phone.
 class AppSettings extends ChangeNotifier {
   AppSettings(this._store)
-      : _uiLang = UiLang.fromCode(_store.read(languageKey)) ?? UiLang.uzLatn,
-        _accent = AccentTarget.fromCode(_store.read(accentKey)) ?? AccentTarget.us,
-        _unsaved = _store.read(unsavedKey) == 'true';
+    : _uiLang = UiLang.fromCode(_store.read(languageKey)) ?? UiLang.uzLatn,
+      _accent = AccentTarget.fromCode(_store.read(accentKey)) ?? AccentTarget.us,
+      _themeMode = ThemeMode.values.asNameMap()[_store.read(themeKey)] ?? ThemeMode.system,
+      _unsaved = _store.read(unsavedKey) == 'true';
 
   static const String languageKey = 'tilora.language';
   static const String accentKey = 'tilora.accent';
+  static const String themeKey = 'tilora.theme';
   static const String unsavedKey = 'tilora.settings_unsaved';
 
   final LocalStore _store;
   UiLang _uiLang;
   AccentTarget _accent;
+  ThemeMode _themeMode;
   bool _unsaved;
 
   UiLang get uiLang => _uiLang;
   AccentTarget get accent => _accent;
+
+  /// Light, dark, or whatever the phone is set to.
+  ThemeMode get themeMode => _themeMode;
+
+  set themeMode(ThemeMode mode) {
+    _themeMode = mode;
+    unawaited(_store.write(themeKey, mode.name));
+    notifyListeners();
+  }
 
   /// Whether the learner chose something here that their profile on the server does not have yet.
   bool get unsaved => _unsaved;

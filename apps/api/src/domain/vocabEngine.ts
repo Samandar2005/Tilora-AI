@@ -91,6 +91,20 @@ export function computeSm2ReviewUpdate(
   };
 }
 
+/**
+ * When a review was done: now, or earlier when it happened without a connection and is sent later.
+ * `null` means that it is counted already: it was sent twice, or the card was reviewed after it.
+ */
+export function reviewMoment(
+  at: string | undefined,
+  lastUsedAt: string | null,
+  now: Date = new Date(),
+): Date | null {
+  if (!at) return now;
+  const done = Math.min(Date.parse(at), now.getTime());
+  return lastUsedAt && done <= Date.parse(lastUsedAt) ? null : new Date(done);
+}
+
 export function getVocabNextReviewDateKey(
   word: Pick<UserVocabWordRecord, 'intervalDays' | 'lastUsedAt'>,
   todayKey: string = getTashkentDateKey(),

@@ -8,34 +8,31 @@ Future<void> showChangePasswordDialog(
   BuildContext context, {
   required SessionViewModel session,
   required AppStrings s,
-}) =>
-    _showAccountDialog(
-      context,
-      doneMessage: s(Tr.passwordChanged),
-      builder: (close) => _ChangePasswordDialog(session: session, s: s, onDone: close),
-    );
+}) => _showAccountDialog(
+  context,
+  doneMessage: s(Tr.passwordChanged),
+  builder: (close) => _ChangePasswordDialog(session: session, s: s, onDone: close),
+);
 
 Future<void> showChangeEmailDialog(
   BuildContext context, {
   required SessionViewModel session,
   required AppStrings s,
-}) =>
-    _showAccountDialog(
-      context,
-      doneMessage: s(Tr.emailSaved),
-      builder: (close) => _ChangeEmailDialog(session: session, s: s, onDone: close),
-    );
+}) => _showAccountDialog(
+  context,
+  doneMessage: s(Tr.emailSaved),
+  builder: (close) => _ChangeEmailDialog(session: session, s: s, onDone: close),
+);
 
 Future<void> showDeleteAccountDialog(
   BuildContext context, {
   required SessionViewModel session,
   required AppStrings s,
-}) =>
-    _showAccountDialog(
-      context,
-      doneMessage: s(Tr.accountDeleted),
-      builder: (close) => _DeleteAccountDialog(session: session, s: s, onDone: close),
-    );
+}) => _showAccountDialog(
+  context,
+  doneMessage: s(Tr.accountDeleted),
+  builder: (close) => _DeleteAccountDialog(session: session, s: s, onDone: close),
+);
 
 /// Shows a dialog and, once it has done its work, a short confirmation under it.
 Future<void> _showAccountDialog(
@@ -90,7 +87,12 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
           if (mounted) widget.onDone();
         },
         children: [
-          PasswordField(strings: s, controller: _current, label: s(Tr.currentPassword)),
+          PasswordField(
+            strings: s,
+            controller: _current,
+            label: s(Tr.currentPassword),
+            isLast: false,
+          ),
           PasswordField(strings: s, controller: _next, label: s(Tr.newPassword), isNew: true),
         ],
       ),
@@ -182,8 +184,7 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
         },
         children: [
           Text(s(Tr.deleteWarning)),
-          if (_hasPassword)
-            PasswordField(strings: s, controller: _password, label: s(Tr.password)),
+          if (_hasPassword) PasswordField(strings: s, controller: _password, label: s(Tr.password)),
         ],
       ),
       actions: [_CancelButton(s: s)],
@@ -197,8 +198,6 @@ class _CancelButton extends StatelessWidget {
   final AppStrings s;
 
   @override
-  Widget build(BuildContext context) => TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: Text(s(Tr.cancel)),
-      );
+  Widget build(BuildContext context) =>
+      TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(s(Tr.cancel)));
 }

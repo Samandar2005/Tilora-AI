@@ -1,9 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tilora_mobile/domain/models/phonetic_rule.dart';
+import 'package:tilora_mobile/domain/models/review_card.dart';
 import 'package:tilora_mobile/l10n/app_strings.dart';
 import 'package:tilora_mobile/main.dart';
+import 'package:tilora_mobile/ui/core/pieces.dart';
+import 'package:tilora_mobile/ui/features/coach/views/talk_summary_page.dart';
 import 'package:tilora_mobile/ui/features/home/view_models/app_view_model.dart';
+import 'package:tilora_mobile/ui/features/home/views/abr_tab_bar.dart';
+import 'package:tilora_mobile/ui/features/homework/homework_page.dart';
+import 'package:tilora_mobile/ui/features/scenes/views/drill_page.dart';
+import 'package:tilora_mobile/ui/features/scenes/views/scene_room.dart';
+import 'package:tilora_mobile/ui/features/settings/views/profile_page.dart';
+import 'package:tilora_mobile/ui/features/sounds/sounds_view.dart';
+import 'package:tilora_mobile/ui/features/words/views/card_review_page.dart';
 
 import 'support/fakes.dart';
 
@@ -15,25 +25,24 @@ void main() {
     String? token,
     FakeServer? server,
     String? baseUrl = testServer,
-    Map<String, Object> preferences = const {},
   }) async {
     tester.view
       ..physicalSize = const Size(390, 844) * 3
       ..devicePixelRatio = 3;
     addTearDown(tester.view.reset);
-    app = await TestApp.start(
-      token: token,
-      server: server,
-      baseUrl: baseUrl,
-      preferences: preferences,
+    // Movements end at once and the silk lies still; otherwise the app would never settle
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
     );
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    app = await TestApp.start(token: token, server: server, baseUrl: baseUrl);
     await tester.pumpWidget(TiloraMobileApp(viewModel: app.viewModel));
     await tester.pumpAndSettle();
   }
 
   /// Lets network answers and streams arrive. Not `pumpAndSettle`: a spinner never settles.
   Future<void> pumps(WidgetTester tester) async {
-    for (var i = 0; i < 20; i += 1) {
+    for (var i = 0; i < 25; i += 1) {
       await tester.pump(const Duration(milliseconds: 20));
     }
   }
@@ -42,24 +51,75 @@ void main() {
       find.text(AppStrings(app.viewModel.uiLang)(value, values));
   Finder button(Tr tooltip) => find.byTooltip(AppStrings(app.viewModel.uiLang)(tooltip));
   Finder field(Tr label) => find.widgetWithText(TextFormField, label.uzLatn);
+  Finder input(Tr hint) => find.widgetWithText(TextField, hint.uzLatn);
+  final back = find.byTooltip('Orqaga');
 
-  Future<void> tapSubmit(WidgetTester tester, Tr label) async {
-    final submit = find.widgetWithText(FilledButton, label.uzLatn);
-    await tester.ensureVisible(submit);
-    await tester.tap(submit);
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    if (finder.hitTestable().evaluate().isEmpty) {
+      await tester.ensureVisible(finder);
+      await pumps(tester);
+    }
+    await tester.tap(finder);
     await pumps(tester);
   }
 
-  group('Conversation screen', () {
+  Future<void> tapSubmit(WidgetTester tester, Tr label) =>
+      tap(tester, find.widgetWithText(FilledButton, label.uzLatn));
+
+  Future<void> goTo(WidgetTester tester, AppTab tab) async {
+    final label = switch (tab) {
+      AppTab.today => Tr.tabToday,
+      AppTab.talk => Tr.tabTalk,
+      AppTab.words => Tr.tabWords,
+      AppTab.sounds => Tr.tabSounds,
+      AppTab.scenes => Tr.tabScenes,
+    };
+    await tester.tap(find.descendant(of: find.byType(AbrTabBar), matching: text(label)));
+    await pumps(tester);
+  }
+
+  /// Scrolls the page until something below the edge of the screen has been built.
+  Future<void> reach(WidgetTester tester, Finder finder) async {
+    final list = find
+        .byWidgetPredicate((it) => it is ListView && it.scrollDirection == Axis.vertical)
+        .last;
+    if (finder.evaluate().isEmpty) {
+      await tester.drag(list, const Offset(0, 4000));
+      await tester.dragUntilVisible(finder, list, const Offset(0, -150));
+    }
+    await tester.ensureVisible(finder);
+    await pumps(tester);
+  }
+
+  /// Types an answer in the conversation and hears the partner out.
+  Future<void> answer(WidgetTester tester, String line) async {
+    await app.viewModel.coach.sendText(line);
+    await pumps(tester);
+    app.player.finish();
+    await pumps(tester);
+  }
+
+  Future<void> say(WidgetTester tester) async {
+    await tap(tester, button(Tr.micStart));
+    app.recorder
+      ..hear(pcm(1500))
+      ..hear(silence(1000));
+    await pumps(tester);
+  }
+
+  group('Conversation', () {
+    Future<void> enter(WidgetTester tester, [FakeServer? server]) async {
+      await open(tester, token: 'saved', server: server);
+      await goTo(tester, AppTab.talk);
+    }
+
     testWidgets('the microphone records, sends the voice and shows the answer', (tester) async {
-      await open(tester, token: 'saved');
+      await enter(tester);
       expect(text(Tr.topicTitle), findsOneWidget);
 
-      await tester.tap(button(Tr.micStart));
-      await pumps(tester);
+      await tap(tester, button(Tr.micStart));
       expect(app.recorder.isRecording, isTrue);
       expect(text(Tr.micListening), findsOneWidget);
-
       app.recorder.hear(pcm(1500));
       await pumps(tester);
       expect(text(Tr.micHearing), findsOneWidget);
@@ -68,52 +128,55 @@ void main() {
 
       expect(app.server.coachTurns.single.file.bytes, hasLength(greaterThan(44 + 1500 * 32)));
       expect(find.text('I sink it is good'), findsOneWidget);
-      expect(text(Tr.clearPercent, {'pct': 82}), findsOneWidget);
-      expect(find.textContaining('Til uchini tishlar orasiga'), findsOneWidget);
-      expect(find.text('I reckon it’s pretty good'), findsOneWidget);
       expect(find.text('Why do you like it?'), findsOneWidget);
-      expect(text(Tr.playingFeedback), findsOneWidget);
-      expect(app.player.isPlaying, isTrue);
+      expect(text(Tr.playingPartner), findsOneWidget);
+      expect(app.player.played.single.text, 'Why do you like it?');
+      expect(text(Tr.clearPercent, {'pct': 82}), findsOneWidget);
+      expect(find.textContaining('it’s good', findRichText: true), findsOneWidget);
+
+      // The rest is there for those who want it
+      expect(find.text('I reckon it’s pretty good'), findsNothing);
+      await tap(tester, text(Tr.feedback));
+      expect(find.text('I reckon it’s pretty good'), findsOneWidget);
+      expect(find.textContaining('Til uchini tishlar orasiga', findRichText: true), findsOneWidget);
     });
 
     testWidgets('a voice that was not rated is explained, a typed answer is not', (tester) async {
-      await open(tester, token: 'saved');
-      app.server.answers['POST /api/v1/coach/live-voice-turn'] =
-          (_) => jsonAnswer(coachAnswer(clear: null));
-      await tester.tap(button(Tr.micStart));
-      await pumps(tester);
-      app.recorder.hear(pcm(1500));
-      app.recorder.hear(silence(1000));
-      await pumps(tester);
-      expect(text(Tr.notRated), findsOneWidget);
+      await enter(tester);
+      app.server.answers['POST /api/v1/coach/turn'] = (_) => lines(talkEvents(clear: null));
+      await say(tester);
       expect(find.textContaining('%'), findsNothing);
-      expect(find.text('Why do you like it?'), findsOneWidget);
+      await tap(tester, text(Tr.feedback));
+      expect(text(Tr.notRated), findsOneWidget);
 
       app.player.finish();
       await pumps(tester);
-      app.player.finish();
-      await pumps(tester);
-      await app.viewModel.coach.sendText('Typed answer');
-      await pumps(tester);
-      expect(find.text('Typed answer'), findsOneWidget);
-      expect(text(Tr.notRated), findsNothing); // the older feedback is folded away
+      await tap(tester, button(Tr.newConversation));
+      await answer(tester, 'Typed answer');
+      await tap(tester, text(Tr.feedback));
+      expect(find.text('I reckon it’s pretty good'), findsOneWidget);
+      expect(text(Tr.notRated), findsNothing);
     });
 
-    testWidgets('earlier turns stay visible, with the partner’s last line next to the microphone',
-        (tester) async {
-      await open(tester, token: 'saved');
-      await app.viewModel.coach.sendText('First answer');
-      app.server.answers['POST /api/v1/coach/live-voice-turn'] =
-          (_) => jsonAnswer(coachAnswer(reply: 'Really?'));
-      await tester.tap(button(Tr.typeInstead));
-      await pumps(tester);
+    testWidgets('earlier turns stay visible, with the partner’s last line next to the microphone', (
+      tester,
+    ) async {
+      await enter(tester);
+      app.server.answers['POST /api/v1/coach/turn'] = (request) => lines(
+        talkEvents(
+          heard: request.fields['textInput']!,
+          reply: request.fields['textInput']! == 'First answer' ? 'Tell me more.' : 'Really?',
+          turnId: request.fields['textInput']!,
+        ),
+      );
+      await answer(tester, 'First answer');
+      await tap(tester, button(Tr.typeInstead));
       await tester.enterText(find.byType(TextField), 'Second answer');
-      await tester.tap(button(Tr.send));
-      await pumps(tester);
+      await tap(tester, button(Tr.send));
 
       expect(find.text('First answer'), findsOneWidget);
-      expect(find.text('Second answer'), findsOneWidget);
-      expect(app.server.coachTurns.last.json['threadId'], 'thread-1');
+      expect(find.text('Tell me more.'), findsOneWidget);
+      expect(app.server.coachTurns.last.fields['threadId'], 'thread-1');
       expect(
         tester.getTopLeft(find.text('Really?')).dy,
         greaterThan(tester.getTopLeft(find.text('Second answer')).dy),
@@ -122,43 +185,90 @@ void main() {
     });
 
     testWidgets('a typed answer that was not delivered goes back to the field', (tester) async {
-      await open(tester, token: 'saved');
-      app.server.answers['POST /api/v1/coach/live-voice-turn'] = (_) => offline();
-      await tester.tap(button(Tr.typeInstead));
-      await pumps(tester);
+      await enter(tester);
+      app.server.isOffline = true;
+      await tap(tester, button(Tr.typeInstead));
       await tester.enterText(find.byType(TextField), 'Hello');
-      await tester.tap(button(Tr.send));
-      await pumps(tester);
+      await tap(tester, button(Tr.send));
       expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'Hello');
       expect(text(Tr.errorConnection), findsOneWidget);
     });
 
+    testWidgets('an idea is sent with one tap', (tester) async {
+      await enter(tester);
+      await answer(tester, 'Hi');
+      await tap(tester, find.text('Because it is fast.'));
+      expect(app.server.coachTurns.last.fields['textInput'], 'Because it is fast.');
+    });
+
     testWidgets('explains that the microphone is not allowed', (tester) async {
-      await open(tester, token: 'saved');
+      await enter(tester);
       app.recorder.allowed = false;
-      await tester.tap(button(Tr.micStart));
-      await pumps(tester);
+      await tap(tester, button(Tr.micStart));
       expect(text(Tr.errorMicDenied), findsOneWidget);
       expect(app.server.coachTurns, isEmpty);
     });
 
     testWidgets('asks to repeat a phrase right above the microphone', (tester) async {
-      await open(tester, token: 'saved');
-      app.server.answers['POST /api/v1/coach/live-voice-turn'] =
-          (_) => jsonAnswer(coachAnswer(repeat: 'I think so', feedbackVoice: null, englishVoice: null));
-      await app.viewModel.coach.sendText('I sink so');
-      await pumps(tester);
+      await enter(tester);
+      app.server.answers['POST /api/v1/coach/turn'] = (_) =>
+          lines(talkEvents(repeat: 'I think so'));
+      await answer(tester, 'I sink so');
       expect(text(Tr.repeatTitle), findsOneWidget);
       expect(find.text('I think so'), findsOneWidget);
-      await tester.tap(button(Tr.skip));
-      await pumps(tester);
+      expect(text(Tr.ideasTitle), findsNothing);
+      await tap(tester, button(Tr.skip));
       expect(text(Tr.repeatTitle), findsNothing);
+      expect(text(Tr.ideasTitle), findsOneWidget);
+    });
+
+    testWidgets('ends with a summary; its phrases can be kept', (tester) async {
+      await enter(tester);
+      for (final turn in ['turn-1', 'turn-2']) {
+        app.server.answers['POST /api/v1/coach/turn'] = (_) => lines(talkEvents(turnId: turn));
+        await answer(tester, 'Hello');
+      }
+      app.server.answers['POST /api/v1/coach/conversations/thread-1/summary'] = (_) => jsonAnswer({
+        'summary': {
+          'summary': 'Ishga borish haqida gaplashdingiz.',
+          'mistakes': [
+            {'said': 'I go to', 'correct': 'I went to', 'why': 'O‘tgan zamon'},
+          ],
+          'phrases': [
+            {'english': 'be stuck in traffic', 'meaning': 'tirbandlikda qolmoq'},
+          ],
+          'nextStep': 'O‘tgan zamonni mashq qiling.',
+        },
+      });
+      app.server.answers['POST /api/v1/coach/explain'] = (_) => jsonAnswer({
+        'answer': 'Kecha bo‘lgan ish uchun o‘tgan zamon kerak.',
+        'examples': [
+          {'english': 'I went home.', 'meaning': 'Uyga bordim.'},
+        ],
+      });
+      app.server.answers['POST /api/v1/vocab/words'] = (request) => jsonAnswer({
+        'word': word('w3', request.json['text']! as String, request.json['meaning']! as String),
+        'added': true,
+      });
+      await tap(tester, text(Tr.talkFinish));
+      expect(text(Tr.summaryTitle), findsOneWidget);
+      expect(find.text('Ishga borish haqida gaplashdingiz.'), findsOneWidget);
+      expect(find.text('O‘tgan zamonni mashq qiling.'), findsOneWidget);
+
+      await tap(tester, text(Tr.why));
+      expect(find.text('Kecha bo‘lgan ish uchun o‘tgan zamon kerak.'), findsOneWidget);
+      expect(find.text('Uyga bordim.'), findsOneWidget);
+
+      await tap(tester, button(Tr.keepWord));
+      expect(button(Tr.keptWord), findsOneWidget);
+      expect(app.viewModel.words.words.first.word, 'be stuck in traffic');
+      await tap(tester, back);
+      expect(text(Tr.summaryTitle), findsNothing);
     });
 
     testWidgets('putting the app away switches the microphone off', (tester) async {
-      await open(tester, token: 'saved');
-      await tester.tap(button(Tr.micStart));
-      await pumps(tester);
+      await enter(tester);
+      await tap(tester, button(Tr.micStart));
       for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden]) {
         tester.binding.handleAppLifecycleStateChanged(state);
       }
@@ -172,7 +282,7 @@ void main() {
   });
 
   group('Signing in', () {
-    testWidgets('leads to the conversation', (tester) async {
+    testWidgets('leads to the day', (tester) async {
       await open(tester);
       expect(text(Tr.signInTitle), findsOneWidget);
 
@@ -182,15 +292,16 @@ void main() {
 
       await tester.enterText(field(Tr.usernameOrEmail), 'dilnoza');
       await tester.enterText(field(Tr.password), 'secret1');
-      await tapSubmit(tester, Tr.signIn);
+      await tester.testTextInput.receiveAction(TextInputAction.done); // the key on the keyboard
+      await pumps(tester);
       expect(app.server.to('POST /api/v1/auth/login'), hasLength(1));
-      expect(text(Tr.topicTitle), findsOneWidget);
+      expect(text(Tr.hello, {'name': 'Dilnoza'}), findsOneWidget);
     });
 
     testWidgets('shows a wrong password in words, without the server’s message', (tester) async {
       await open(tester);
-      app.server.answers['POST /api/v1/auth/login'] =
-          (_) => jsonAnswer({'error': 'INVALID_CREDENTIALS', 'message': 'raw message'}, 401);
+      app.server.answers['POST /api/v1/auth/login'] = (_) =>
+          jsonAnswer({'error': 'INVALID_CREDENTIALS', 'message': 'raw message'}, 401);
       await tester.enterText(field(Tr.usernameOrEmail), 'dilnoza');
       await tester.enterText(field(Tr.password), 'wrong');
       await tapSubmit(tester, Tr.signIn);
@@ -200,8 +311,7 @@ void main() {
 
     testWidgets('an account can be created', (tester) async {
       await open(tester);
-      await tester.tap(find.widgetWithText(OutlinedButton, Tr.createAccount.uzLatn));
-      await pumps(tester);
+      await tapSubmit(tester, Tr.createAccount);
       await tester.enterText(field(Tr.displayName), 'Dilnoza');
       await tester.enterText(field(Tr.username), 'di');
       await tester.enterText(field(Tr.emailOptional), 'dilnoza@');
@@ -217,58 +327,319 @@ void main() {
       await tester.enterText(field(Tr.password), '123456');
       await tapSubmit(tester, Tr.createAccount);
       expect(app.server.to('POST /api/v1/auth/register'), hasLength(1));
-      expect(text(Tr.topicTitle), findsOneWidget);
+      expect(text(Tr.planTitle), findsOneWidget);
     });
 
     testWidgets('a password reset can be asked for', (tester) async {
       await open(tester);
       app.server.answers['POST /api/v1/auth/password/forgot'] = (_) => jsonAnswer({'ok': true});
-      await tester.tap(text(Tr.forgotPassword));
-      await pumps(tester);
+      await tap(tester, text(Tr.forgotPassword));
       await tester.enterText(field(Tr.email), 'dilnoza@example.com');
       await tapSubmit(tester, Tr.forgotSend);
       expect(text(Tr.forgotSent), findsOneWidget);
     });
 
-    testWidgets('is asked for again when the server ends the session', (tester) async {
+    testWidgets('is asked for again when the server ends the session, on any page', (tester) async {
       await open(tester, token: 'saved');
-      app.server.answers['POST /api/v1/coach/live-voice-turn'] =
-          (_) => jsonAnswer({'error': 'REQUEST_ERROR', 'message': 'jwt expired'}, 401);
-      await app.viewModel.coach.sendText('Hello');
-      await pumps(tester);
+      await goTo(tester, AppTab.scenes);
+      await tap(tester, find.text('Title of dispatch-rate-negotiation'));
+      app.server.answers['POST /api/v1/chat/turn'] = (_) =>
+          jsonAnswer({'error': 'REQUEST_ERROR', 'message': 'jwt expired'}, 401);
+      await tap(tester, button(Tr.typeInstead));
+      await tester.enterText(find.byType(TextField), 'Hello');
+      await tap(tester, button(Tr.send));
       expect(text(Tr.errorSessionEnded), findsOneWidget);
       expect(field(Tr.usernameOrEmail), findsOneWidget);
       expect(find.textContaining('jwt'), findsNothing);
     });
   });
 
+  group('The day', () {
+    testWidgets('leads to everything that is planned', (tester) async {
+      final server = FakeServer()
+        ..homework = [
+          homeworkItem('h1', {'kind': 'speak'}),
+          homeworkItem('h2', {'kind': 'sound', 'ruleId': 3}, score: 85),
+        ];
+      await open(tester, token: 'saved', server: server);
+      expect(text(Tr.hello, {'name': 'Dilnoza'}), findsOneWidget);
+      expect(find.textContaining('28-dekabr'), findsNWidgets(2));
+      expect(find.text('85'), findsOneWidget);
+
+      // What this app does not have yet says where it is
+      await reach(tester, text(Tr.planLevel));
+      await tap(tester, text(Tr.planLevel));
+      expect(text(Tr.onlyOnWeb), findsOneWidget);
+
+      await reach(tester, text(Tr.planSound));
+      expect(text(Tr.planSoundWeak, {'sound': 'Jarangsiz th'}), findsOneWidget);
+      await tap(tester, text(Tr.planSound));
+      expect(find.text('Jarangsiz th'), findsOneWidget);
+      expect(text(Tr.howToSay), findsOneWidget);
+      await tap(tester, back);
+
+      await tap(tester, text(Tr.planTalk));
+      expect(app.viewModel.tab, AppTab.talk);
+    });
+
+    testWidgets('homework is answered and marked on the spot', (tester) async {
+      final server = FakeServer()
+        ..homework = [
+          homeworkItem('h1', {'kind': 'speak'}),
+        ];
+      server.answers['POST /api/v1/homework/h1/answer'] = (_) {
+        server.homework = [
+          homeworkItem('h1', {'kind': 'speak'}, score: 75, attempts: 1, detail: markedAnswer),
+        ];
+        return jsonAnswer({
+          'score': 75,
+          'detail': markedAnswer,
+          'result': {'score': 75, 'attempts': 1},
+        });
+      };
+      await open(tester, token: 'saved', server: server);
+      await tap(tester, find.text('Homework h1'));
+      expect(find.text('Nodira Aliyeva: Kamida 5 ta gap'), findsOneWidget);
+      await tap(tester, button(Tr.micStart));
+      expect(find.textContaining(Tr.homeworkTapStop.uzLatn), findsOneWidget);
+      app.recorder.hear(pcm(1500));
+      await pumps(tester);
+      await tap(tester, button(Tr.micFinish));
+
+      expect(find.text('75'), findsOneWidget);
+      expect(find.text('Savolga aniq javob berdingiz.'), findsOneWidget);
+      expect(find.text('8/10'), findsOneWidget);
+      expect(find.text('90%'), findsOneWidget);
+      expect(find.text('I go to work by bus yesterday'), findsOneWidget);
+
+      await tap(tester, back);
+      expect(find.text('75'), findsOneWidget, reason: 'it is on the list, too');
+    });
+  });
+
+  group('Reviewing cards', () {
+    Finder counter(int at, int of) => find.text('$at / $of');
+
+    testWidgets('turns a card, takes a grade and ends with a way into the conversation', (
+      tester,
+    ) async {
+      await open(tester, token: 'saved');
+      await reach(tester, text(Tr.planWords));
+      await tap(tester, text(Tr.planWords));
+      expect(counter(1, 2), findsOneWidget);
+      expect(find.text('reliable'), findsOneWidget);
+      expect(find.text('ishonchli'), findsNothing);
+      expect(text(Tr.gradeGood), findsNothing);
+
+      await tap(tester, text(Tr.showAnswer));
+      expect(find.text('ishonchli'), findsOneWidget);
+      expect(text(Tr.inDays, {'n': 2}), findsOneWidget);
+      await tap(tester, text(Tr.gradeGood));
+      expect(counter(2, 2), findsOneWidget);
+
+      await tap(tester, find.text('commute')); // a tap on the card turns it, too
+      await tap(tester, text(Tr.gradeHard));
+      expect(text(Tr.wordsReviewed, {'n': 2}), findsOneWidget);
+      expect(app.server.to('POST /api/v1/vocab/words/w1/review').single.json['grade'], 'good');
+      expect(app.server.to('POST /api/v1/vocab/words/w2/review').single.json['grade'], 'hard');
+      await tap(tester, text(Tr.reviewToTalk));
+      expect(app.viewModel.tab, AppTab.talk);
+    });
+
+    testWidgets('a turned card can be thrown; one that was hardly moved comes back', (
+      tester,
+    ) async {
+      await open(tester, token: 'saved');
+      await goTo(tester, AppTab.words);
+      await tap(tester, text(Tr.reviewStart));
+      final card = find.descendant(
+        of: find.byType(CardReviewPage),
+        matching: find.text('reliable'),
+      );
+      final place = tester.getCenter(card);
+
+      // Not before it was turned
+      await tester.drag(card, const Offset(300, 0));
+      await pumps(tester);
+      expect(counter(1, 2), findsOneWidget);
+      expect(tester.getCenter(card), place);
+
+      await tap(tester, text(Tr.showAnswer));
+      await tester.drag(find.text('ishonchli'), const Offset(60, 0));
+      await pumps(tester);
+      expect(counter(1, 2), findsOneWidget);
+      await tester.drag(find.text('ishonchli'), const Offset(-200, 10));
+      await pumps(tester);
+      expect(counter(2, 2), findsOneWidget);
+      expect(app.server.to('POST /api/v1/vocab/words/w1/review').single.json['grade'], 'hard');
+    });
+
+    testWidgets('mistakes ask for the right version', (tester) async {
+      await open(tester, token: 'saved');
+      await goTo(tester, AppTab.words);
+      await tap(tester, text(Tr.myMistakes));
+      await tap(tester, text(Tr.reviewStart));
+      expect(text(Tr.mistakeAsk), findsOneWidget);
+      expect(find.text('I went to'), findsNothing);
+      await tap(tester, text(Tr.mistakeReveal));
+      expect(find.text('I went to'), findsOneWidget);
+      expect(find.text('O‘tgan zamon'), findsOneWidget);
+    });
+  });
+
+  group('Words', () {
+    testWidgets('own words are added, and examples open under a word', (tester) async {
+      await open(tester, token: 'saved');
+      await goTo(tester, AppTab.words);
+      app.server.answers['POST /api/v1/vocab/words'] = (_) =>
+          jsonAnswer({'word': word('w3', 'figure out', 'tushunib yetmoq'), 'added': true});
+      await tester.enterText(input(Tr.ownWordHint), 'figure out');
+      await tap(tester, text(Tr.ownWordAdd));
+      expect(find.text('tushunib yetmoq'), findsOneWidget);
+      expect(find.text('A figure out thing.'), findsOneWidget, reason: 'the new one is open');
+      expect(text(Tr.wordAdded, {'word': 'figure out'}), findsOneWidget);
+
+      await tap(tester, find.text('commute'));
+      expect(find.text('A commute thing.'), findsOneWidget);
+      expect(find.text('A figure out thing.'), findsNothing);
+    });
+
+    testWidgets('something that was no mistake can be removed', (tester) async {
+      await open(tester, token: 'saved');
+      app.server.answers['DELETE /api/v1/mistakes/m1'] = (_) => jsonAnswer({'ok': true});
+      await goTo(tester, AppTab.words);
+      await tap(tester, text(Tr.myMistakes));
+      expect(find.text('I went to'), findsOneWidget);
+      await tap(tester, button(Tr.mistakeRemove));
+      expect(text(Tr.mistakesEmpty), findsOneWidget);
+    });
+
+    testWidgets('say how many reviews still have to be sent', (tester) async {
+      await open(tester, token: 'saved');
+      app.server.isOffline = true;
+      app.viewModel.words.grade(app.viewModel.words.words.first, ReviewGrade.good);
+      await goTo(tester, AppTab.words);
+      expect(text(Tr.reviewsWaiting, {'n': 1}), findsOneWidget);
+    });
+  });
+
+  group('Sounds', () {
+    testWidgets('are heard, slowly too, and practised', (tester) async {
+      await open(tester, token: 'saved');
+      app.server.answers['GET /api/v1/sounds/1/course'] = (_) => jsonAnswer({
+        'course': {
+          'words': ['{th}ink', '{th}ree', 'mon{th}'],
+        },
+      });
+      app.server.answers['POST /api/v1/sounds/1/say'] = (_) => jsonAnswer({
+        'words': [
+          {'word': 'think', 'score': 38, 'heard': 's'},
+          {'word': 'three', 'score': 92, 'heard': 'θ'},
+          {'word': 'month', 'score': 90, 'heard': 'θ'},
+        ],
+        'score': 73,
+        'isPassed': true,
+      });
+      await goTo(tester, AppTab.sounds);
+      expect(find.text('58%'), findsOneWidget);
+      await tap(tester, find.text('Jarangsiz th'));
+
+      await tap(tester, button(Tr.listenSlow).first);
+      expect(app.player.played.last.text, 'think');
+      expect(app.server.to('POST /api/v1/tts/speak').last.json['speed'], 0.75);
+      expect(app.player.lastRate, 0.75, reason: 'this voice cannot speak slowly by itself');
+      app.player.finish();
+
+      await reach(tester, text(Tr.sayYourself));
+      await tap(tester, button(Tr.micStart));
+      app.recorder.hear(pcm(1500));
+      await pumps(tester);
+      await tap(tester, button(Tr.micFinish));
+      expect(text(Tr.soundAlmost, {'word': 'think'}), findsOneWidget);
+      expect(text(Tr.heardInstead, {'sound': 's'}), findsOneWidget);
+      expect(find.text('38'), findsOneWidget);
+    });
+  });
+
+  group('Scenes', () {
+    testWidgets('begin with the goals, and tick them off', (tester) async {
+      await open(tester, token: 'saved');
+      await goTo(tester, AppTab.scenes);
+      await tap(tester, find.text('Title of dispatch-rate-negotiation'));
+      expect(find.text('Hi, this is Mike.'), findsOneWidget);
+      expect(find.text('Vaznini so‘rang'), findsOneWidget);
+      await tap(tester, text(Tr.scenePhrases));
+      expect(find.text('What does it pay?'), findsOneWidget);
+
+      await say(tester);
+      expect(find.text('I need a better rate'), findsOneWidget);
+      expect(find.text('Best I can do is 2,100.'), findsOneWidget);
+      expect(text(Tr.goalNext), findsOneWidget);
+      expect(find.text('Narxni kelishing'), findsOneWidget);
+      expect(find.text('Vaznini so‘rang'), findsNothing);
+
+      app.player.finish();
+      await pumps(tester);
+      app.server.answers['POST /api/v1/chat/voice-turn'] = (_) =>
+          jsonAnswer(sceneAnswer(heard: 'Deal.', goalsDone: ['g1', 'g2']));
+      await say(tester);
+      expect(text(Tr.goalsAll), findsOneWidget);
+      app.player.finish();
+      await pumps(tester);
+      await tap(tester, button(Tr.sceneAgain));
+      expect(find.text('Vaznini so‘rang'), findsOneWidget);
+      expect(find.text('Deal.'), findsNothing);
+    });
+
+    testWidgets('of the Pro plan say so', (tester) async {
+      await open(tester, token: 'saved');
+      await goTo(tester, AppTab.scenes);
+      expect(find.text('Pro'), findsOneWidget);
+      await tap(tester, find.text('Title of visa-us-f1-student'));
+      expect(text(Tr.onlyPro), findsOneWidget);
+      expect(find.text('Hi, this is Mike.'), findsNothing);
+    });
+  });
+
   group('Without a connection', () {
-    testWidgets('the saved session is kept, can be retried, and practice still works',
-        (tester) async {
-      final server = FakeServer()..answers['GET /api/v1/account/me'] = (_) => offline();
+    testWidgets('the saved session is kept, can be retried, and practice still works', (
+      tester,
+    ) async {
+      final server = FakeServer()..isOffline = true;
       await open(tester, token: 'saved', server: server);
       expect(text(Tr.offlineTitle), findsOneWidget);
 
-      await tester.tap(text(Tr.tabWords));
-      await tester.pumpAndSettle();
+      await goTo(tester, AppTab.words);
+      await tap(tester, text(Tr.reviewStart));
       expect(find.text('think'), findsOneWidget);
-      await tester.tap(text(Tr.showAnswer));
-      await tester.pump();
-      await tester.tap(text(Tr.gradeGood));
-      await tester.pumpAndSettle();
+      await tap(tester, text(Tr.showAnswer));
+      await tap(tester, text(Tr.gradeGood));
       expect(find.text('weather'), findsOneWidget);
-      await tester.tap(text(Tr.tabRules));
-      await tester.pumpAndSettle();
-      expect(text(Tr.rulesTitle), findsOneWidget);
-      await tester.tap(text(Tr.tabDrills));
-      await tester.pumpAndSettle();
-      expect(text(Tr.drillPicture), findsOneWidget);
+      await tap(tester, button(Tr.close));
 
-      server.answers['GET /api/v1/account/me'] = (_) => jsonAnswer({'user': server.user});
-      await tester.tap(text(Tr.tabTalk));
-      await tester.pumpAndSettle();
-      await tester.tap(text(Tr.retry));
-      await tester.pumpAndSettle();
+      await goTo(tester, AppTab.sounds);
+      await tap(tester, find.text('Jarangsiz th'));
+      expect(text(Tr.examples), findsOneWidget);
+      await reach(tester, find.text('month'));
+      expect(text(Tr.sayYourself), findsNothing, reason: 'nobody could listen');
+      await tap(tester, button(Tr.listen).first);
+      expect(
+        text(Tr.errorSessionEnded).evaluate().length + text(Tr.errorConnection).evaluate().length,
+        1,
+      );
+      await tap(tester, back);
+
+      await goTo(tester, AppTab.scenes);
+      await reach(tester, text(Tr.drillPicture));
+      await tap(tester, text(Tr.drillPicture));
+      await tap(tester, text(Tr.timerStart));
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.textContaining('Tayyorlaning'), findsOneWidget);
+      await tap(tester, back);
+
+      server.isOffline = false;
+      await goTo(tester, AppTab.talk);
+      await tap(tester, text(Tr.retry));
       expect(text(Tr.topicTitle), findsOneWidget);
     });
 
@@ -280,154 +651,265 @@ void main() {
     });
   });
 
-  group('Settings', () {
-    Future<void> openSettings(WidgetTester tester) async {
-      await open(tester, token: 'saved');
-      await tester.tap(text(Tr.tabSettings));
-      await tester.pumpAndSettle();
-    }
-
-    /// Scrolls the settings to something below the edge of the screen; the list builds it only then.
-    Future<void> reach(WidgetTester tester, Finder finder) async {
-      if (finder.evaluate().isEmpty) {
-        final list = find.byType(ListView);
-        await tester.drag(list, const Offset(0, 3000));
-        await tester.dragUntilVisible(finder, list, const Offset(0, -150));
-      }
-      await tester.ensureVisible(finder);
-      await tester.pumpAndSettle();
+  group('Profile', () {
+    Future<void> openProfile(WidgetTester tester, [FakeServer? server]) async {
+      await open(tester, token: 'saved', server: server);
+      await tap(tester, button(Tr.profile));
     }
 
     Future<void> tapIn(WidgetTester tester, Finder finder) async {
       await reach(tester, finder);
       await tester.tap(finder);
-      await tester.pumpAndSettle();
+      await pumps(tester);
     }
 
     testWidgets('switching the language changes the whole app', (tester) async {
-      await openSettings(tester);
+      await openProfile(tester);
       for (final lang in UiLang.values) {
-        await tapIn(tester, find.widgetWithText(ChoiceChip, lang.label));
-        expect(find.text(Tr.tabTalk.of(lang)), findsOneWidget);
-        expect(find.text(Tr.accent.of(lang)), findsOneWidget);
+        await tapIn(tester, find.text(lang.label));
+        expect(find.text(Tr.profile.of(lang)), findsOneWidget);
+        await reach(tester, find.text(Tr.accent.of(lang)));
       }
+      await tester.binding.handlePopRoute();
+      await pumps(tester);
+      expect(find.text(Tr.tabTalk.of(UiLang.values.last)), findsOneWidget);
+    });
+
+    testWidgets('dark can be chosen, whatever the phone is set to', (tester) async {
+      await openProfile(tester);
+      Brightness brightness() => Theme.of(tester.element(text(Tr.profile))).brightness;
+      expect(brightness(), Brightness.light);
+      await tapIn(tester, text(Tr.themeDark));
+      expect(brightness(), Brightness.dark);
     });
 
     testWidgets('signing out leads back to the sign-in form', (tester) async {
-      await openSettings(tester);
-      await reach(tester, find.text('Dilnoza'));
+      await openProfile(tester);
+      expect(find.text('Dilnoza'), findsOneWidget);
       await tapIn(tester, text(Tr.signOut));
+      await reach(tester, text(Tr.accountNone));
       expect(find.text('Dilnoza'), findsNothing);
-      expect(text(Tr.accountNone), findsOneWidget);
       await tapIn(tester, find.widgetWithText(FilledButton, Tr.signIn.uzLatn));
       expect(text(Tr.signInTitle), findsOneWidget);
     });
 
+    testWidgets('a group is joined with a code, after reading what the teacher will see', (
+      tester,
+    ) async {
+      final server = FakeServer();
+      await openProfile(tester, server);
+      const group = {'id': 'g1', 'name': 'B2 kechki', 'teacherName': 'Nodira Aliyeva'};
+      server.answers['GET /api/v1/groups/by-code/K7M2PX'] = (_) =>
+          jsonAnswer({'error': 'WRONG_CODE'}, 404);
+      await tester.enterText(input(Tr.groupCode), 'K7M2PX');
+      await tap(tester, text(Tr.groupFind));
+      expect(text(Tr.errorWrongCode), findsOneWidget);
+
+      server.answers['GET /api/v1/groups/by-code/K7M2PX'] = (_) => jsonAnswer({'group': group});
+      server.answers['POST /api/v1/groups/join'] = (_) {
+        server
+          ..groups = [group]
+          ..homework = [
+            homeworkItem('h1', {'kind': 'scene', 'slug': 'visa-us-f1-student'}),
+          ];
+        return jsonAnswer({'group': group});
+      };
+      await tap(tester, text(Tr.groupFind));
+      expect(find.text('B2 kechki'), findsOneWidget);
+      expect(text(Tr.groupConsent), findsOneWidget);
+      expect(server.to('POST /api/v1/groups/join'), isEmpty);
+      await tap(tester, text(Tr.groupJoin));
+      expect(server.to('POST /api/v1/groups/join').single.json, {'code': 'K7M2PX'});
+      expect(text(Tr.groupConsent), findsNothing);
+      expect(find.text('B2 kechki'), findsOneWidget);
+      expect(app.viewModel.hub.homework, hasLength(1));
+
+      server.answers['DELETE /api/v1/groups/g1/membership'] = (_) {
+        server
+          ..groups = []
+          ..homework = [];
+        return jsonAnswer({'left': true});
+      };
+      await tap(tester, text(Tr.groupLeave).first);
+      expect(server.to('DELETE /api/v1/groups/g1/membership'), isEmpty, reason: 'asks first');
+      await tap(tester, text(Tr.groupLeaveSure));
+      expect(find.text('B2 kechki'), findsNothing);
+    });
+
     testWidgets('deleting the account warns first and needs the password', (tester) async {
-      await openSettings(tester);
-      app.server.answers['DELETE /api/v1/account'] =
-          (_) => jsonAnswer({'error': 'INVALID_PASSWORD'}, 403);
+      await openProfile(tester);
+      app.server.answers['DELETE /api/v1/account'] = (_) =>
+          jsonAnswer({'error': 'INVALID_PASSWORD'}, 403);
       await tapIn(tester, text(Tr.deleteAccount));
       expect(text(Tr.deleteWarning), findsOneWidget);
-      await tapIn(tester, text(Tr.cancel));
+      await tap(tester, text(Tr.cancel));
       expect(app.server.to('DELETE /api/v1/account'), isEmpty);
 
       await tapIn(tester, text(Tr.deleteAccount));
-      await tapIn(tester, text(Tr.deleteConfirm));
+      await tap(tester, text(Tr.deleteConfirm));
       expect(text(Tr.needValue), findsOneWidget);
       expect(app.server.to('DELETE /api/v1/account'), isEmpty);
 
       await tester.enterText(field(Tr.password), 'wrong');
-      await tapIn(tester, text(Tr.deleteConfirm));
+      await tap(tester, text(Tr.deleteConfirm));
       expect(text(Tr.errorWrongPassword), findsOneWidget);
 
       app.server.answers['DELETE /api/v1/account'] = (_) => jsonAnswer({'deleted': true});
       await tester.enterText(field(Tr.password), 'secret1');
-      await tapIn(tester, text(Tr.deleteConfirm));
+      await tap(tester, text(Tr.deleteConfirm));
       expect(app.server.to('DELETE /api/v1/account').last.json, {'password': 'secret1'});
       expect(text(Tr.accountDeleted), findsOneWidget);
-      expect(text(Tr.accountNone), findsOneWidget);
+      await reach(tester, text(Tr.accountNone));
     });
 
     testWidgets('an account without a password is not asked for one', (tester) async {
       final server = FakeServer();
       server.user = {...server.user, 'hasPassword': false};
       server.answers['DELETE /api/v1/account'] = (_) => jsonAnswer({'deleted': true});
-      await open(tester, token: 'saved', server: server);
-      await tester.tap(text(Tr.tabSettings));
-      await tester.pumpAndSettle();
+      await openProfile(tester, server);
       await tapIn(tester, text(Tr.deleteAccount));
       expect(text(Tr.changePassword), findsNothing);
       expect(text(Tr.addEmail), findsNothing);
       expect(find.byType(TextFormField), findsNothing);
-      await tapIn(tester, text(Tr.deleteConfirm));
+      await tap(tester, text(Tr.deleteConfirm));
       expect(server.to('DELETE /api/v1/account').single.json, isEmpty);
     });
 
     testWidgets('an email for password recovery can be added', (tester) async {
-      await openSettings(tester);
+      await openProfile(tester);
       await reach(tester, text(Tr.addEmail));
       expect(text(Tr.emailMissing), findsOneWidget);
       await tapIn(tester, text(Tr.addEmail));
       await tester.enterText(field(Tr.email), 'not an email');
       await tester.enterText(field(Tr.currentPassword), 'secret1');
-      await tapIn(tester, text(Tr.save));
+      await tap(tester, text(Tr.save));
       expect(text(Tr.needEmail), findsOneWidget);
       expect(app.server.to('POST /api/v1/account/email'), isEmpty);
 
       app.server.answers['POST /api/v1/account/email'] = (_) => jsonAnswer({'error': 'x'}, 409);
       await tester.enterText(field(Tr.email), ' dilnoza@mail.example ');
-      await tapIn(tester, text(Tr.save));
+      await tap(tester, text(Tr.save));
       expect(text(Tr.errorNameTaken), findsOneWidget);
 
       app.server.answers['POST /api/v1/account/email'] = (_) => jsonAnswer({
-            'user': {...app.server.user, 'email': 'dilnoza@mail.example'},
-          });
-      await tapIn(tester, text(Tr.save));
-      expect(
-        app.server.to('POST /api/v1/account/email').last.json,
-        {'email': 'dilnoza@mail.example', 'password': 'secret1'},
-      );
+        'user': {...app.server.user, 'email': 'dilnoza@mail.example'},
+      });
+      await tap(tester, text(Tr.save));
+      expect(app.server.to('POST /api/v1/account/email').last.json, {
+        'email': 'dilnoza@mail.example',
+        'password': 'secret1',
+      });
       expect(text(Tr.emailSaved), findsOneWidget);
       expect(find.text('dilnoza@mail.example'), findsOneWidget);
       expect(text(Tr.changeEmail), findsOneWidget);
     });
 
     testWidgets('the password can be changed', (tester) async {
-      await openSettings(tester);
-      app.server.answers['POST /api/v1/account/password'] =
-          (_) => jsonAnswer(app.server.session('fresh'));
+      await openProfile(tester);
+      app.server.answers['POST /api/v1/account/password'] = (_) =>
+          jsonAnswer(app.server.session('fresh'));
       await tapIn(tester, text(Tr.changePassword));
       await tester.enterText(field(Tr.currentPassword), 'secret1');
       await tester.enterText(field(Tr.newPassword), 'secret2');
-      await tapIn(tester, text(Tr.save));
+      await tap(tester, text(Tr.save));
       expect(text(Tr.passwordChanged), findsOneWidget);
       expect(app.api.token, 'fresh');
     });
   });
 
   testWidgets('every screen fits a small phone with large text, in every language', (tester) async {
-    await open(tester, token: 'saved');
+    final server = FakeServer()
+      ..groups = [
+        {'id': 'g1', 'name': 'B2 kechki guruh, payshanba', 'teacherName': 'Nodira Aliyeva'},
+      ]
+      ..homework = [
+        homeworkItem('h1', {'kind': 'speak'}, score: 75, attempts: 1, detail: markedAnswer),
+        homeworkItem('h2', {'kind': 'words'}),
+      ];
+    server.user = {
+      ...server.user,
+      'cefrLevel': 'B1',
+      'cefrScore': 48.2,
+      'progress': {'nextLevel': 'B2', 'pointsToNextLevel': 14.8},
+      'avgIntelligibility': 81,
+      'sessionsCount': 128,
+      'currentStreak': 12,
+    };
+    server.answers['GET /api/v1/sounds/9/course'] = (_) => jsonAnswer({
+      'course': {
+        'words': ['c{a}t', 'b{e}d', 'underst{a}nd'],
+      },
+    });
+    server.answers['POST /api/v1/coach/conversations/thread-1/summary'] = (_) => jsonAnswer({
+      'summary': {
+        'summary': 'Ishga borish haqida gaplashdingiz.',
+        'mistakes': markedAnswer['mistakes'],
+        'phrases': [
+          {'english': 'be stuck in traffic', 'meaning': 'tirbandlikda qolmoq'},
+        ],
+        'nextStep': 'O‘tgan zamonni mashq qiling.',
+      },
+    });
+    await open(tester, token: 'saved', server: server);
     tester.view
       ..physicalSize = const Size(320, 568) * 2
       ..devicePixelRatio = 2;
     tester.platformDispatcher.textScaleFactorTestValue = 1.3;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    app.server.answers['POST /api/v1/coach/live-voice-turn'] =
-        (_) => jsonAnswer(coachAnswer(repeat: 'I think it is a good idea to go there tomorrow'));
-    await app.viewModel.coach.sendText('Hello');
-    app.player.finish();
-    for (final lang in UiLang.values) {
-      app.viewModel.setUiLang(lang);
-      for (var tab = 0; tab < 5; tab += 1) {
-        app.viewModel.setTab(tab);
-        await pumps(tester);
-        expect(tester.takeException(), isNull, reason: 'tab $tab in ${lang.name}');
+
+    final vm = app.viewModel;
+    server.answers['POST /api/v1/coach/turn'] = (_) =>
+        lines(talkEvents(repeat: 'I think it is a good idea to go there tomorrow'));
+    await answer(tester, 'Hello');
+    final [free, locked] = vm.hub.scenes;
+    final pages = <String, Widget Function()>{
+      'a scene': () => SceneRoom(viewModel: vm, scene: free),
+      'a sound': () => SoundPage(viewModel: vm, rule: vm.rules[8]),
+      'homework': () => HomeworkPage(viewModel: vm, homework: vm.hub.homework.last),
+      'the profile': () => ProfilePage(viewModel: vm),
+      'cards': () => CardReviewPage(viewModel: vm, cards: vm.words.words),
+      'no cards': () => CardReviewPage(viewModel: vm, cards: const []),
+      'an exam task': () => DrillPage(viewModel: vm, drill: vm.drills.first),
+      'the summary': () => TalkSummaryPage(viewModel: vm, threadId: 'thread-1'),
+    };
+    expect(vm.canPlay(locked), isFalse);
+
+    /// Goes down the page, so that all of it is built.
+    Future<void> expectFits(String what) async {
+      await pumps(tester);
+      final lists = find.byWidgetPredicate(
+        (it) => it is ListView && it.scrollDirection == Axis.vertical,
+      );
+      for (var i = 0; i < 6; i += 1) {
+        expect(tester.takeException(), isNull, reason: '$what in ${vm.uiLang.name}');
+        if (lists.evaluate().isEmpty) return;
+        await tester.drag(lists.last, const Offset(0, -350), warnIfMissed: false);
+        await tester.pump(const Duration(milliseconds: 400));
       }
     }
-    await app.viewModel.session.signOut();
-    app.viewModel.setTab(AppViewModel.talkTab);
-    await pumps(tester);
-    expect(tester.takeException(), isNull);
+
+    for (final lang in UiLang.values) {
+      vm.setUiLang(lang);
+      for (final tab in AppTab.values) {
+        vm.setTab(tab);
+        await expectFits(tab.name);
+      }
+      for (final MapEntry(key: name, value: build) in pages.entries) {
+        openPage<void>(tester.element(find.byType(AbrTabBar)), build()).ignore();
+        await expectFits(name);
+        if (name == 'cards') {
+          await tap(tester, text(Tr.showAnswer));
+          await expectFits('a turned card');
+        }
+        await tester.binding.handlePopRoute();
+        await pumps(tester);
+      }
+    }
+    await vm.session.signOut();
+    vm.setTab(AppTab.today);
+    for (final lang in UiLang.values) {
+      vm.setUiLang(lang);
+      await expectFits('signing in');
+    }
   });
 }

@@ -125,8 +125,10 @@ export function registerCoachRoutes(app: FastifyInstance, kit: RouteKit): void {
   app.post('/api/v1/mistakes/:id/review', async (req) => {
     const { sub } = await kit.requireAuth(req);
     const { id } = IdParams.parse(req.params);
-    const { grade } = z.object({ grade: z.enum(['hard', 'good', 'easy']) }).parse(req.body ?? {});
-    const mistake = await reviewMistake(store, sub, id, grade);
+    const { grade, at } = z
+      .object({ grade: z.enum(['hard', 'good', 'easy']), at: z.iso.datetime().optional() })
+      .parse(req.body ?? {});
+    const mistake = await reviewMistake(store, sub, id, grade, at);
     if (!mistake) throw httpError(404, 'Bu yozuv topilmadi.', 'MISTAKE_NOT_FOUND');
     return { mistake };
   });

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show ThemeMode;
 
 import '../../../../config/api_address.dart';
 import '../../../../data/app_settings.dart';
@@ -12,50 +13,63 @@ import '../../../../data/services/voice_player.dart';
 import '../../../../data/services/voice_recorder.dart';
 import '../../../../domain/models/phonetic_rule.dart';
 import '../../../../domain/models/practice_drills.dart';
-import '../../../../domain/models/sm2_card.dart';
+import '../../../../domain/models/scene.dart';
+import '../../../../domain/models/today.dart';
+import '../../../core/speaker.dart';
 import '../../auth/view_models/session_view_model.dart';
 import '../../coach/view_models/coach_view_model.dart';
-import '../../drills/view_models/broker_chat_view_model.dart';
+import '../../homework/homework_view_model.dart';
+import '../../scenes/view_models/scene_view_model.dart';
+import '../../sounds/sound_view_model.dart';
+import '../../words/view_models/words_view_model.dart';
+import 'hub_view_model.dart';
 
-/// Root view model: the selected tab, the offline practice, and how the session, the settings
-/// and the conversations depend on each other.
+/// The five parts of the app, the same as on the web.
+enum AppTab { today, talk, words, sounds, scenes }
+
+/// Root view model: the selected tab, and how the session, the settings, the words and the
+/// conversations depend on each other.
 class AppViewModel extends ChangeNotifier {
   AppViewModel({
     required LocalStore store,
-    required this._api,
+    required this.api,
     required TokenStore tokens,
-    required VoiceRecorder recorder,
-    required VoicePlayer player,
-  })  : settings = AppSettings(store),
-        _practice = OfflineCacheRepository(store: store),
-        session = SessionViewModel(api: _api, tokens: tokens) {
-    coach = CoachViewModel(api: _api, recorder: recorder, player: player, settings: settings);
-    brokerChat = BrokerChatViewModel(api: _api, settings: settings);
+    required this._recorder,
+    required this._player,
+  }) : settings = AppSettings(store),
+       _practice = OfflineCacheRepository(store: store),
+       session = SessionViewModel(api: api, tokens: tokens),
+       hub = HubViewModel(api: api) {
+    speaker = Speaker(api: api, player: _player, settings: settings);
+    coach = CoachViewModel(api: api, recorder: _recorder, speaker: speaker, settings: settings);
+    words = WordsViewModel(api: api, store: store, settings: settings, practice: _practice);
     session.addListener(_onSessionChanged);
     settings.addListener(notifyListeners);
   }
 
-  static const int talkTab = 0;
-
-  final TiloraApiService _api;
+  final TiloraApiService api;
+  final VoiceRecorder _recorder;
+  final VoicePlayer _player;
   final OfflineCacheRepository _practice;
   final AppSettings settings;
   final SessionViewModel session;
+  final HubViewModel hub;
+  late final Speaker speaker;
   late final CoachViewModel coach;
-  late final BrokerChatViewModel brokerChat;
+  late final WordsViewModel words;
 
-  int _selectedTab = talkTab;
+  AppTab _tab = AppTab.today;
   bool _wasSignedIn = false;
   bool _savingSettings = false;
 
-  int get selectedTab => _selectedTab;
+  AppTab get tab => _tab;
   UiLang get uiLang => settings.uiLang;
   AccentTarget get targetAccent => settings.accent;
+  ThemeMode get themeMode => settings.themeMode;
+  bool get isSignedIn => session.status == SessionStatus.signedIn;
 
   List<PhoneticRule> get rules => _practice.getTop12Rules();
   List<OfflineDrill> get drills => _practice.getOfflineDrills();
-  List<Sm2Card> get dueCards => _practice.getDueCards();
-  List<Sm2Card> get allCards => _practice.getAllCards();
 
   void setUiLang(UiLang lang) {
     settings.choose(uiLang: lang);
@@ -67,42 +81,86 @@ class AppViewModel extends ChangeNotifier {
     unawaited(_saveSettings());
   }
 
-  void setTab(int index) {
-    if (_selectedTab == index) return;
-    if (_selectedTab == talkTab) unawaited(coach.leave());
-    _selectedTab = index;
+  void setTab(AppTab tab) {
+    if (_tab == tab) return;
+    unawaited(quiet());
+    _tab = tab;
     notifyListeners();
+    // What was done elsewhere has to be ticked off
+    if (tab == AppTab.today) unawaited(refreshToday());
   }
 
-  void gradeCard(String cardId, Sm2Quality quality) {
-    unawaited(_practice.gradeCard(cardId, quality));
-    notifyListeners();
+  /// Nothing is recorded or played behind the learner's back.
+  Future<void> quiet() async {
+    await coach.leave();
+    await speaker.stop();
   }
+
+  Future<void> refreshToday() async {
+    if (!isSignedIn) return;
+    await words.send(); // the plan and the homework count what was reviewed
+    await Future.wait([hub.refreshToday(), words.refresh(), session.refresh()]);
+  }
+
+  /// Whether the learner may play a scene. One that a teacher has given is open without Pro.
+  bool canPlay(Scene scene) =>
+      scene.isFree || scene.isOwn || (session.user?.isPro ?? false) || hub.isGiven(scene);
+
+  /// The page that shows it disposes of it.
+  SceneViewModel playScene(Scene scene) => SceneViewModel(
+    scene: scene,
+    api: api,
+    recorder: _recorder,
+    speaker: speaker,
+    settings: settings,
+  );
+
+  HomeworkViewModel answerHomework(Homework homework) => HomeworkViewModel(
+    homework: homework,
+    api: api,
+    recorder: _recorder,
+    speaker: speaker,
+    settings: settings,
+  );
+
+  SoundViewModel practiseSound(int ruleId) => SoundViewModel(
+    ruleId: ruleId,
+    api: api,
+    recorder: _recorder,
+    speaker: speaker,
+    settings: settings,
+  );
 
   /// The server this build talks to, or `null`. Only debug builds can change it.
-  String? get serverAddress => _api.baseUrl;
+  String? get serverAddress => api.baseUrl;
 
   void changeServer(String address) {
     if (!kDebugMode) return;
-    _api.baseUrl = ApiAddress.normalize(address, httpsOnly: false);
+    api.baseUrl = ApiAddress.normalize(address, httpsOnly: false);
     unawaited(session.restore());
   }
 
   void _onSessionChanged() {
-    final signedIn = session.status == SessionStatus.signedIn;
-    if (signedIn && !_wasSignedIn) {
+    final user = session.user;
+    if (isSignedIn && !_wasSignedIn && user != null) {
       if (settings.unsaved) {
         unawaited(_saveSettings());
-      } else if (session.user case final user?) {
+      } else {
         settings.adopt(user);
       }
+      unawaited(words.open(user.id));
+      unawaited(words.send().then((_) => hub.open()));
+      unawaited(coach.resume());
     }
+    if (session.status == SessionStatus.unreachable) words.openKept();
     if (session.status == SessionStatus.signedOut) {
       unawaited(coach.forgetLearner());
-      brokerChat.clear();
-      if (session.endedByServer) setTab(talkTab); // where the sign-in form is
+      unawaited(words.close(keep: session.endedByServer));
+      speaker.clear();
+      hub.clear();
+      if (session.endedByServer) setTab(AppTab.today); // where the sign-in form is
     }
-    _wasSignedIn = signedIn;
+    _wasSignedIn = isSignedIn;
     notifyListeners();
   }
 
@@ -111,10 +169,10 @@ class AppViewModel extends ChangeNotifier {
   Future<void> _saveSettings() async {
     if (_savingSettings) return;
     _savingSettings = true;
-    while (settings.unsaved && session.status == SessionStatus.signedIn) {
+    while (settings.unsaved && isSignedIn) {
       final (uiLang, accent) = (settings.uiLang, settings.accent);
       try {
-        await _api.updateProfile(uiLang: uiLang, accent: accent);
+        await api.updateProfile(uiLang: uiLang, accent: accent);
       } on ApiException {
         break;
       }
@@ -127,8 +185,12 @@ class AppViewModel extends ChangeNotifier {
   void dispose() {
     session.dispose();
     coach.dispose();
-    brokerChat.dispose();
+    words.dispose();
+    hub.dispose();
+    speaker.dispose();
     settings.dispose();
+    unawaited(_recorder.dispose());
+    unawaited(_player.dispose());
     super.dispose();
   }
 }

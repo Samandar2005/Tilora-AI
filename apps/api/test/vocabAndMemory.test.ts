@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   buildCalibratedLiveVoiceCoachPrompt,
@@ -284,6 +285,24 @@ describe('Daily 10-Word Vocabulary, 10 Sentences per Word & Cross-App Learner Me
     await app.close();
   });
 
+  it('keeps the review schedule that the mobile app calculates by itself without internet', () => {
+    // The app's tests check the same examples, see review_schedule_test.dart. When the rules change,
+    // both have to
+    const { reviewedAt, cases } = JSON.parse(
+      readFileSync(
+        new URL('../../mobile/test/fixtures/review_schedule.json', import.meta.url),
+        'utf8',
+      ),
+    );
+    expect(cases).toHaveLength(30);
+    for (const { card, grade, next, dueOn } of cases) {
+      const review = computeSm2ReviewUpdate(card, grade, new Date(reviewedAt));
+      expect(review).toMatchObject(next);
+      expect(review.nextReviewDate).toBe(dueOn);
+      expect(isVocabWordDueToday(review, dueOn)).toBe(true);
+    }
+  });
+
   it('schedules SM-2 vocabulary reviews (hard/good/easy), updates due queue, and persists via /api/v1/vocab/words/:id/review', async () => {
     const now = new Date('2026-12-18T12:00:00.000Z'); // 2026-12-18 17:00 Tashkent
     const todayKey = '2026-12-18';
@@ -374,6 +393,28 @@ describe('Daily 10-Word Vocabulary, 10 Sentences per Word & Cross-App Learner Me
     });
     expect(dailyAfter.statusCode).toBe(200);
     expect(dailyAfter.json().stats.dueTodayCount).toBe(9);
+
+    // Reviewed without internet and sent later: it counts from the day it was done, and only once
+    const other = dailyBefore.json().todayWords[1];
+    const review = (grade: string, at: Date) =>
+      app
+        .inject({
+          method: 'POST',
+          url: `/api/v1/vocab/words/${other.id}/review`,
+          headers: { authorization: `Bearer ${token}` },
+          payload: { grade, at: at.toISOString() },
+        })
+        .then((res) => res.json());
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    const first = await review('good', twoDaysAgo);
+    expect(first.word).toMatchObject({ intervalDays: 2, lastUsedAt: twoDaysAgo.toISOString() });
+    const again = await review('good', twoDaysAgo);
+    expect(again).toMatchObject({ word: { intervalDays: 2 }, review: null });
+    expect((await review('easy', new Date(Date.now() - 3 * 24 * 60 * 60 * 1000))).review).toBeNull();
+    // A phone whose clock runs ahead cannot review tomorrow
+    const ahead = await review('good', new Date(Date.now() + 5 * 24 * 60 * 60 * 1000));
+    expect(ahead.word.intervalDays).toBe(6);
+    expect(Date.parse(ahead.word.lastUsedAt)).toBeLessThanOrEqual(Date.now());
 
     await app.close();
   });

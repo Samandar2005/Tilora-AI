@@ -1,134 +1,127 @@
 import 'dart:convert';
 
+import '../../domain/json_reader.dart';
 import '../../domain/models/phonetic_rule.dart';
 import '../../domain/models/practice_drills.dart';
-import '../../domain/models/sm2_card.dart';
-import '../../domain/use_cases/sm2_scheduler.dart';
+import '../../domain/models/review_card.dart';
+import '../../domain/use_cases/review_schedule.dart';
 import '../local_store.dart';
 
-/// The practice that works without internet: pronunciation rules, exam tasks and word cards,
-/// together with the learner's review progress, which is saved on the phone.
+typedef _StarterWord = ({
+  String id,
+  String word,
+  String ipa,
+  Map<UiLang, String> meanings,
+  String example,
+});
+
+/// The practice that works without internet and without an account: sounds, exam tasks and a few
+/// words to start with, together with the review progress of those words, saved on the phone.
 class OfflineCacheRepository {
-  OfflineCacheRepository({this._store, this._scheduler = const Sm2Scheduler()}) {
+  OfflineCacheRepository({this._store}) {
     _progress = _readProgress();
-    _cards = [
-      for (final card in _initialCards()) card.withProgress(_progress[card.id]),
-    ];
   }
 
-  static const String progressKey = 'tilora.card_progress.v1';
+  static const String progressKey = 'tilora.starter_words.v1';
 
   final LocalStore? _store;
-  final Sm2Scheduler _scheduler;
-  late final List<Sm2Card> _cards;
 
-  /// Saved progress by card id. Entries of cards this version does not have are kept,
-  /// so nothing is lost if such a card comes back in an update.
+  /// Saved progress by word id. Entries of words this version does not have are kept, so nothing is
+  /// lost if such a word comes back in an update.
   late final Map<String, Object?> _progress;
 
   List<PhoneticRule> getTop12Rules() => _top12Rules;
 
   List<OfflineDrill> getOfflineDrills() => _offlineDrills;
 
-  List<Sm2Card> getAllCards() => List<Sm2Card>.unmodifiable(_cards);
+  List<LearnerWord> starterWords(UiLang lang) => [
+    for (final item in _starterWords)
+      LearnerWord(
+        id: item.id,
+        word: item.word,
+        ipa: item.ipa,
+        meaning: item.meanings[lang] ?? '',
+        examples: [(english: item.example, meaning: '')],
+        memory: Memory.fromJson(asObject(_progress[item.id])),
+      ),
+  ];
 
-  List<Sm2Card> getDueCards({DateTime? now}) => _scheduler.dueCards(_cards, now: now);
-
-  Future<void> gradeCard(String cardId, Sm2Quality quality, {DateTime? now}) async {
-    final idx = _cards.indexWhere((c) => c.id == cardId);
-    if (idx < 0) {
-      throw ArgumentError('Card not found: $cardId');
-    }
-    final updated = _scheduler.review(_cards[idx], quality, now: now);
-    _cards[idx] = updated;
-    _progress[cardId] = updated.progressToJson();
+  Future<void> gradeWord(String id, ReviewGrade grade, {required DateTime now}) async {
+    final before = Memory.fromJson(asObject(_progress[id]));
+    _progress[id] = ReviewSchedule.review(before, grade, now).toJson();
     await _store?.write(progressKey, jsonEncode(_progress));
   }
 
   Map<String, Object?> _readProgress() {
     try {
-      final json = jsonDecode(_store?.read(progressKey) ?? '{}');
-      return json is Map<String, Object?> ? json : {};
+      return {...asObject(jsonDecode(_store?.read(progressKey) ?? '{}'))};
     } on FormatException {
       return {};
     }
   }
 
-  static List<Sm2Card> _initialCards() {
-    final now = DateTime.now().toUtc();
-    return [
-      Sm2Card(
-        id: 'card_1',
-        word: 'think',
-        ipa: '/θɪŋk/',
-        meanings: const {
-          UiLang.uzLatn: 'o‘ylamoq (til tishlar orasida, yumshoq /θ/)',
-          UiLang.uzCyrl: 'ўйламоқ (тил тишлар орасида, юмшоқ /θ/)',
-          UiLang.ru: 'думать (язык между зубами, мягкий /θ/)',
-          UiLang.en: 'to use your mind (tongue between the teeth, soft /θ/)',
-        },
-        ruleId: 1,
-        exampleSentence: 'I think this method works well.',
-        nextReviewAt: now,
-      ),
-      Sm2Card(
-        id: 'card_2',
-        word: 'weather',
-        ipa: '/ˈweðər/',
-        meanings: const {
-          UiLang.uzLatn: 'ob-havo (/w/ da lablar doira, /ð/ jarangli)',
-          UiLang.uzCyrl: 'об-ҳаво (/w/ да лаблар доира, /ð/ жарангли)',
-          UiLang.ru: 'погода (для /w/ округлите губы, /ð/ звонкий)',
-          UiLang.en: 'sun, rain, wind and so on (round lips for /w/, voiced /ð/)',
-        },
-        ruleId: 2,
-        exampleSentence: 'The weather in Tashkent is sunny today.',
-        nextReviewAt: now,
-      ),
-      Sm2Card(
-        id: 'card_3',
-        word: 'developer',
-        ipa: '/dɪˈveləpər/',
-        meanings: const {
-          UiLang.uzLatn: 'dasturchi (urg‘u 2-bo‘g‘inda: de-VE-lo-per)',
-          UiLang.uzCyrl: 'дастурчи (урғу 2-бўғинда: de-VE-lo-per)',
-          UiLang.ru: 'разработчик (ударение на 2-м слоге: de-VE-lo-per)',
-          UiLang.en: 'a person who writes software (stress the 2nd syllable: de-VE-lo-per)',
-        },
-        ruleId: 11,
-        exampleSentence: 'Our backend developer improved latency.',
-        nextReviewAt: now,
-      ),
-      Sm2Card(
-        id: 'card_4',
-        word: 'comfortable',
-        ipa: '/ˈkʌmftərbəl/',
-        meanings: const {
-          UiLang.uzLatn: 'qulay (urg‘u 1-bo‘g‘inda: COMF-ta-bl)',
-          UiLang.uzCyrl: 'қулай (урғу 1-бўғинда: COMF-ta-bl)',
-          UiLang.ru: 'удобный (ударение на 1-м слоге: COMF-ta-bl)',
-          UiLang.en: 'pleasant to use or sit in (stress the 1st syllable: COMF-ta-bl)',
-        },
-        ruleId: 11,
-        exampleSentence: 'Please make yourself comfortable.',
-        nextReviewAt: now,
-      ),
-      Sm2Card(
-        id: 'card_5',
-        word: 'freight',
-        ipa: '/freɪt/',
-        meanings: const {
-          UiLang.uzLatn: 'yuk, yuk tashish (/f/ da tish labga tegadi, /r/ yumshoq)',
-          UiLang.uzCyrl: 'юк, юк ташиш (/f/ да тиш лабга тегади, /r/ юмшоқ)',
-          UiLang.ru: 'груз, перевозка (для /f/ зубы касаются губы, /r/ мягкий)',
-          UiLang.en: 'goods carried by truck, ship or train (teeth on the lip for /f/, soft /r/)',
-        },
-        ruleId: 5,
-        exampleSentence: 'We need a better freight rate for Atlanta.',
-        nextReviewAt: now,
-      ),
-    ];
-  }
+  static const List<_StarterWord> _starterWords = [
+    (
+      id: 'card_1',
+      word: 'think',
+      ipa: '/θɪŋk/',
+      meanings: {
+        UiLang.uzLatn: 'o‘ylamoq (til tishlar orasida, yumshoq /θ/)',
+        UiLang.uzCyrl: 'ўйламоқ (тил тишлар орасида, юмшоқ /θ/)',
+        UiLang.ru: 'думать (язык между зубами, мягкий /θ/)',
+        UiLang.en: 'to use your mind (tongue between the teeth, soft /θ/)',
+      },
+      example: 'I think this method works well.',
+    ),
+    (
+      id: 'card_2',
+      word: 'weather',
+      ipa: '/ˈweðər/',
+      meanings: {
+        UiLang.uzLatn: 'ob-havo (/w/ da lablar doira, /ð/ jarangli)',
+        UiLang.uzCyrl: 'об-ҳаво (/w/ да лаблар доира, /ð/ жарангли)',
+        UiLang.ru: 'погода (для /w/ округлите губы, /ð/ звонкий)',
+        UiLang.en: 'sun, rain, wind and so on (round lips for /w/, voiced /ð/)',
+      },
+      example: 'The weather in Tashkent is sunny today.',
+    ),
+    (
+      id: 'card_3',
+      word: 'developer',
+      ipa: '/dɪˈveləpər/',
+      meanings: {
+        UiLang.uzLatn: 'dasturchi (urg‘u 2-bo‘g‘inda: de-VE-lo-per)',
+        UiLang.uzCyrl: 'дастурчи (урғу 2-бўғинда: de-VE-lo-per)',
+        UiLang.ru: 'разработчик (ударение на 2-м слоге: de-VE-lo-per)',
+        UiLang.en: 'a person who writes software (stress the 2nd syllable: de-VE-lo-per)',
+      },
+      example: 'Our backend developer improved latency.',
+    ),
+    (
+      id: 'card_4',
+      word: 'comfortable',
+      ipa: '/ˈkʌmftərbəl/',
+      meanings: {
+        UiLang.uzLatn: 'qulay (urg‘u 1-bo‘g‘inda: COMF-ta-bl)',
+        UiLang.uzCyrl: 'қулай (урғу 1-бўғинда: COMF-ta-bl)',
+        UiLang.ru: 'удобный (ударение на 1-м слоге: COMF-ta-bl)',
+        UiLang.en: 'pleasant to use or sit in (stress the 1st syllable: COMF-ta-bl)',
+      },
+      example: 'Please make yourself comfortable.',
+    ),
+    (
+      id: 'card_5',
+      word: 'freight',
+      ipa: '/freɪt/',
+      meanings: {
+        UiLang.uzLatn: 'yuk, yuk tashish (/f/ da tish labga tegadi, /r/ yumshoq)',
+        UiLang.uzCyrl: 'юк, юк ташиш (/f/ да тиш лабга тегади, /r/ юмшоқ)',
+        UiLang.ru: 'груз, перевозка (для /f/ зубы касаются губы, /r/ мягкий)',
+        UiLang.en: 'goods carried by truck, ship or train (teeth on the lip for /f/, soft /r/)',
+      },
+      example: 'We need a better freight rate for Atlanta.',
+    ),
+  ];
 
   static const List<PhoneticRule> _top12Rules = [
     PhoneticRule(
@@ -414,17 +407,24 @@ class OfflineCacheRepository {
       id: 'dtm_picture_1',
       type: DrillType.dtmPicture,
       title: 'DTM B2/C1, Part 1',
-      promptText:
-          'Compare working in a busy city office versus working remotely from home in your hometown.',
+      promptText: 'Compare working in a busy city office versus working remotely from home in your hometown.',
       taskPoints: [
         'Describe both environments clearly',
         'Mention 2 advantages and 1 challenge of remote work',
       ],
       tips: {
-        UiLang.uzLatn: ['So‘z oxiridagi /d, g, b, z/ jarangli qolsin, urg‘uni oxirgi bo‘g‘inga surmang.'],
-        UiLang.uzCyrl: ['Сўз охиридаги /d, g, b, z/ жарангли қолсин, урғуни охирги бўғинга сурманг.'],
-        UiLang.ru: ['Звонкие /d, g, b, z/ в конце слова не оглушайте, ударение не сдвигайте на последний слог.'],
-        UiLang.en: ['Keep final /d, g, b, z/ voiced and don’t move the stress to the last syllable.'],
+        UiLang.uzLatn: [
+          'So‘z oxiridagi /d, g, b, z/ jarangli qolsin, urg‘uni oxirgi bo‘g‘inga surmang.',
+        ],
+        UiLang.uzCyrl: [
+          'Сўз охиридаги /d, g, b, z/ жарангли қолсин, урғуни охирги бўғинга сурманг.',
+        ],
+        UiLang.ru: [
+          'Звонкие /d, g, b, z/ в конце слова не оглушайте, ударение не сдвигайте на последний слог.',
+        ],
+        UiLang.en: [
+          'Keep final /d, g, b, z/ voiced and don’t move the stress to the last syllable.',
+        ],
       },
       prepSeconds: 30,
       speakSeconds: 60,
@@ -452,8 +452,7 @@ class OfflineCacheRepository {
       id: 'shadow_dispatch_1',
       type: DrillType.shadowing,
       title: 'US Dispatch',
-      promptText:
-          'I think this weather makes work hard, so the driver will confirm the freight rate over the phone.',
+      promptText: 'I think this weather makes work hard, so the driver will confirm the freight rate over the phone.',
       taskPoints: [],
       tips: {
         UiLang.uzLatn: [

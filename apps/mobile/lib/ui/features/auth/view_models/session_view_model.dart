@@ -55,6 +55,20 @@ class SessionViewModel extends ChangeNotifier {
     }
   }
 
+  /// Asks for the profile again: the level and the streak change while the learner practises.
+  Future<void> refresh() async {
+    final token = _api.token;
+    if (_status != SessionStatus.signedIn || token == null) return;
+    try {
+      final user = await _api.fetchProfile();
+      if (_api.token != token) return;
+      _user = user;
+      notifyListeners();
+    } on ApiException {
+      // What was known before stays
+    }
+  }
+
   Future<void> signIn(String identifier, String password) async =>
       _start(await _api.login(identifier, password));
 
@@ -65,17 +79,16 @@ class SessionViewModel extends ChangeNotifier {
     required String email,
     required UiLang uiLang,
     required AccentTarget accent,
-  }) async =>
-      _start(
-        await _api.register(
-          username: username,
-          displayName: displayName,
-          password: password,
-          email: email,
-          uiLang: uiLang,
-          accent: accent,
-        ),
-      );
+  }) async => _start(
+    await _api.register(
+      username: username,
+      displayName: displayName,
+      password: password,
+      email: email,
+      uiLang: uiLang,
+      accent: accent,
+    ),
+  );
 
   Future<void> signInDemo(UiLang uiLang) async => _start(await _api.signInDemo(uiLang));
 
@@ -85,9 +98,7 @@ class SessionViewModel extends ChangeNotifier {
     required String currentPassword,
     required String newPassword,
   }) async =>
-      _start(
-        await _api.changePassword(currentPassword: currentPassword, newPassword: newPassword),
-      );
+      _start(await _api.changePassword(currentPassword: currentPassword, newPassword: newPassword));
 
   Future<void> changeEmail({required String email, required String password}) async {
     final token = _api.token;

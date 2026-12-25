@@ -13,6 +13,9 @@ import 'package:tilora_mobile/data/services/tilora_api_service.dart';
 import 'package:tilora_mobile/data/services/token_store.dart';
 import 'package:tilora_mobile/data/services/voice_player.dart';
 import 'package:tilora_mobile/data/services/voice_recorder.dart';
+import 'package:tilora_mobile/domain/models/review_card.dart';
+import 'package:tilora_mobile/domain/use_cases/review_schedule.dart';
+import 'package:tilora_mobile/domain/use_cases/tashkent_day.dart';
 import 'package:tilora_mobile/ui/features/home/view_models/app_view_model.dart';
 
 const String testServer = 'https://api.test';
@@ -68,7 +71,10 @@ class FakePlayer implements VoicePlayer {
   FakePlayer(this.log);
 
   final List<String> log;
+
+  /// Voices are plain text in these tests, so it shows what was said.
   final List<({String text, String mimeType})> played = [];
+  double lastRate = 1;
 
   Completer<void>? _playing;
 
@@ -82,8 +88,9 @@ class FakePlayer implements VoicePlayer {
   }
 
   @override
-  Future<void> play(Uint8List audio, {required String mimeType}) {
+  Future<void> play(Uint8List audio, {required String mimeType, double rate = 1}) {
     finish();
+    lastRate = rate;
     log.add('play');
     played.add((text: utf8.decode(audio), mimeType: mimeType));
     return (_playing = Completer<void>()).future;
@@ -105,14 +112,15 @@ class SentRequest {
   final http.Request _request;
 
   String get route => '${_request.method} ${_request.url.path}';
+  Map<String, String> get query => _request.url.queryParameters;
   String? get authorization => _request.headers['authorization'];
   Map<String, Object?> get json => jsonDecode(_request.body) as Map<String, Object?>;
 
   /// Text fields of a multipart request.
   Map<String, String> get fields => {
-        for (final (:headers, :body) in _parts)
-          if (!headers.contains('filename=')) _name(headers): utf8.decode(body),
-      };
+    for (final (:headers, :body) in _parts)
+      if (!headers.contains('filename=')) _name(headers): utf8.decode(body),
+  };
 
   /// The uploaded file of a multipart request.
   ({String name, String headers, Uint8List bytes}) get file {
@@ -123,7 +131,9 @@ class SentRequest {
   static String _name(String headers) => RegExp(' name="([^"]+)"').firstMatch(headers)!.group(1)!;
 
   Iterable<({String headers, List<int> body})> get _parts sync* {
-    final boundary = RegExp('boundary=(.+)').firstMatch(_request.headers['content-type']!)!.group(1)!;
+    final boundary = RegExp('boundary=(.+)')
+        .firstMatch(_request.headers['content-type']!)!
+        .group(1)!;
     // latin1 maps every byte to one character, so positions in the text are positions in the bytes
     final text = latin1.decode(_request.bodyBytes);
     for (final part in text.split('--$boundary').skip(1)) {
@@ -137,27 +147,91 @@ class SentRequest {
   }
 }
 
-typedef Answer = http.Response Function(SentRequest request);
+typedef Answer = http.BaseResponse Function(SentRequest request);
 
 http.Response jsonAnswer(Object? json, [int status = 200]) => http.Response.bytes(
-      utf8.encode(jsonEncode(json)),
-      status,
-      headers: {'content-type': 'application/json'},
-    );
+  utf8.encode(jsonEncode(json)),
+  status,
+  headers: {'content-type': 'application/json'},
+);
 
 http.Response offline() => throw http.ClientException('no network');
+
+/// An answer that comes line by line.
+http.Response lines(List<Map<String, Object?>> events) => http.Response.bytes(
+  utf8.encode(events.map((event) => '${jsonEncode(event)}\n').join()),
+  200,
+  headers: {'content-type': 'application/x-ndjson'},
+);
+
+/// The same with the test deciding when each line arrives.
+http.StreamedResponse slowLines(StreamController<Map<String, Object?>> events) =>
+    http.StreamedResponse(events.stream.map((event) => utf8.encode('${jsonEncode(event)}\n')), 200);
 
 /// A Tilora API in memory. Tests replace the answers they care about.
 class FakeServer {
   final List<SentRequest> requests = [];
+
+  /// Nothing arrives while this is on.
+  bool isOffline = false;
 
   late final Map<String, Answer> answers = {
     'GET /api/v1/account/me': (_) => jsonAnswer({'user': user}),
     'PATCH /api/v1/account/profile': (_) => jsonAnswer({'user': user}),
     'POST /api/v1/auth/login': (_) => jsonAnswer(session('login-token')),
     'POST /api/v1/auth/register': (_) => jsonAnswer(session('new-token')),
-    'POST /api/v1/coach/live-voice-turn': (_) => jsonAnswer(coachAnswer()),
+    'POST /api/v1/coach/turn': (_) => lines(talkEvents()),
+    'GET /api/v1/coach/conversations': (_) => jsonAnswer({'threads': <Object>[]}),
+    'POST /api/v1/coach/conversations': (_) => jsonAnswer({
+      'thread': {'id': 'scene-talk'},
+    }),
+    'POST /api/v1/coach/speak-uz': (request) => jsonAnswer({
+      'audioBase64': base64Encode(utf8.encode('uz: ${request.json['text']}')),
+      'mimeType': 'audio/wav',
+    }),
+    'POST /api/v1/tts/speak': (request) => http.Response.bytes(
+      utf8.encode(request.json['text']! as String),
+      200,
+      headers: {'content-type': 'audio/mpeg', 'x-tts-speed-applied': 'false'},
+    ),
+    'GET /api/v1/vocab/daily': (_) => jsonAnswer({'allWords': words, 'dueWords': words}),
+    'GET /api/v1/mistakes': (_) => jsonAnswer({'mistakes': mistakes}),
+    for (final id in ['w1', 'w2'])
+      'POST /api/v1/vocab/words/$id/review': (request) => _reviewed(words, id, request),
+    'POST /api/v1/mistakes/m1/review': (request) => _reviewed(mistakes, 'm1', request),
+    'POST /api/v1/chat/turn': (_) => jsonAnswer(sceneAnswer()),
+    'POST /api/v1/chat/voice-turn': (_) => jsonAnswer(sceneAnswer(heard: 'I need a better rate')),
+    'GET /api/v1/plan/today': (_) => jsonAnswer({'steps': plan}),
+    'GET /api/v1/homework': (_) => jsonAnswer({'homework': homework}),
+    'GET /api/v1/phonetics/rules': (_) => jsonAnswer({
+      'stats': [
+        {'ruleId': 1, 'attempts': 3, 'avgScore': 58.4},
+        {'ruleId': 2, 'attempts': 0, 'avgScore': 0},
+      ],
+    }),
+    'GET /api/v1/scenarios': (_) => jsonAnswer({'scenarios': scenes, 'own': <Object>[]}),
+    'GET /api/v1/groups': (_) => jsonAnswer({'teaching': <Object>[], 'learning': groups}),
   };
+
+  List<Map<String, Object?>> words = [
+    word('w1', 'reliable', 'ishonchli'),
+    word('w2', 'commute', 'qatnamoq'),
+  ];
+  List<Map<String, Object?>> mistakes = [
+    {'id': 'm1', 'said': 'I go to', 'correct': 'I went to', 'why': 'O‘tgan zamon'},
+  ];
+  List<Map<String, Object?>> plan = [
+    {'kind': 'level', 'done': false},
+    {'kind': 'words', 'count': 2, 'done': false},
+    {'kind': 'sound', 'ruleId': 1, 'done': false},
+    {'kind': 'talk', 'done': true},
+  ];
+  List<Map<String, Object?>> homework = [];
+  List<Map<String, Object?>> groups = [];
+  List<Map<String, Object?>> scenes = [
+    scene('dispatch-rate-negotiation', isFree: true),
+    scene('visa-us-f1-student'),
+  ];
 
   Map<String, Object?> user = {
     'id': 'u1',
@@ -168,7 +242,20 @@ class FakeServer {
     'hasPassword': true,
   };
 
-  Map<String, Object?> session(String token) => {'token': token, 'user': user, 'quota': <String, Object?>{}};
+  Map<String, Object?> session(String token) => {
+    'token': token,
+    'user': user,
+    'quota': <String, Object?>{},
+  };
+
+  static http.Response _reviewed(List<Map<String, Object?>> cards, String id, SentRequest request) {
+    final card = cards.where((card) => card['id'] == id).firstOrNull;
+    if (card == null) return jsonAnswer({'error': 'NOT_FOUND'}, 404);
+    final grade = ReviewGrade.values.byName(request.json['grade']! as String);
+    final at = DateTime.parse(request.json['at']! as String);
+    card.addAll(ReviewSchedule.review(Memory.fromJson(card), grade, at).toJson());
+    return jsonAnswer({'word': card});
+  }
 
   /// The app's own buffers with the voices it sent: not copies, so tests see them overwritten.
   final List<List<int>> voiceBuffers = [];
@@ -183,9 +270,12 @@ class FakeServer {
         ..headers.addAll(request.headers)
         ..bodyBytes = parts.expand((part) => part).toList(),
     );
+    if (isOffline) throw http.ClientException('no network');
     requests.add(sent);
     final answer = answers[sent.route];
     final response = answer == null ? jsonAnswer({'error': 'NOT_FOUND'}, 404) : answer(sent);
+    if (response is http.StreamedResponse) return response;
+    response as http.Response;
     return http.StreamedResponse(
       Stream.value(response.bodyBytes),
       response.statusCode,
@@ -195,41 +285,146 @@ class FakeServer {
 
   List<SentRequest> to(String route) => requests.where((r) => r.route == route).toList();
 
-  List<SentRequest> get coachTurns => to('POST /api/v1/coach/live-voice-turn');
+  List<SentRequest> get coachTurns => to('POST /api/v1/coach/turn');
 }
 
-/// The API's answer to one turn; the "voices" are plain text so tests can tell them apart.
-Map<String, Object?> coachAnswer({
+/// What the server tells about one turn: what was heard, the partner's answer, the corrections.
+List<Map<String, Object?>> talkEvents({
   String heard = 'I sink it is good',
   String reply = 'Why do you like it?',
   String repeat = '',
   String threadId = 'thread-1',
-  String? feedbackVoice = 'uz voice',
-  String? englishVoice = 'en voice',
+  String turnId = 'turn-1',
   num? clear = 81.6,
-}) =>
-    {
-      'analysis': {
-        'heard_transcript': heard,
-        'intended_english': 'I think it is good',
-        'better_native_variant': 'I reckon it’s pretty good',
-        'upgrade_reason_uz': 'Kundalik nutqda shunday aytiladi',
-        'pinpoint_fixes': [
-          {'word': 'think', 'wrong_part': 's', 'how_to_fix_uz': 'Til uchini tishlar orasiga qo‘ying'},
-        ],
-        'intelligibility_pct': clear,
-        'estimated_cefr': 'B1',
-        'turn_status': repeat.isEmpty ? 'continue_chat' : 'needs_repair',
-        'retry_target': repeat,
-        'ai_partner_reply': reply,
-        'spoken_feedback_localized': 'Yaxshi, faqat «th» tovushiga e’tibor bering.',
-      },
-      'uzbekFeedbackAudioBase64': feedbackVoice == null ? '' : base64Encode(utf8.encode(feedbackVoice)),
-      'uzbekFeedbackMimeType': 'audio/wav',
-      'englishDemoAudioBase64': englishVoice == null ? '' : base64Encode(utf8.encode(englishVoice)),
-      'englishDemoMimeType': 'audio/mpeg',
-      'thread': {'id': threadId, 'title': 'Kundalik hayot', 'turnsCount': 1},
-    };
+  bool analysed = true,
+}) => [
+  {'type': 'heard', 'text': heard},
+  {
+    'type': 'reply',
+    'turnId': turnId,
+    'text': reply,
+    'ideas': [
+      {'english': 'Because it is fast.'},
+    ],
+    'thread': {'id': threadId, 'title': 'Kundalik hayot', 'turnsCount': 1},
+  },
+  {
+    'type': 'analysis',
+    'turnId': turnId,
+    'analysis': analysed
+        ? {
+            'heard_transcript': heard,
+            'intended_english': 'I think it is good',
+            'better_native_variant': 'I reckon it’s pretty good',
+            'upgrade_reason_uz': 'Kundalik nutqda shunday aytiladi',
+            'pinpoint_fixes': [
+              {
+                'word': 'think',
+                'wrong_part': 'th → s',
+                'how_to_fix_uz': 'Til uchini tishlar orasiga qo‘ying',
+              },
+            ],
+            'mistakes': [
+              {'said': 'it is good', 'correct': 'it’s good', 'why': 'Qisqartma tabiiyroq'},
+            ],
+            'intelligibility_pct': clear,
+            'turn_status': repeat.isEmpty ? 'continue_chat' : 'needs_repair',
+            'retry_target': repeat,
+            'spoken_feedback_localized': 'Yaxshi, faqat «th» tovushiga e’tibor bering.',
+          }
+        : null,
+  },
+];
+
+/// The other person's answer in a scene. The AI writes it as JSON of its own.
+Map<String, Object?> sceneAnswer({
+  String? heard,
+  String reply = 'Best I can do is 2,100.',
+  List<String> goalsDone = const ['g1'],
+}) => {
+  'transcript': ?heard,
+  'responseRaw': jsonEncode({'reply': reply}),
+  'goalsDone': goalsDone,
+};
+
+/// A homework as the learner's list has it.
+Map<String, Object?> homeworkItem(
+  String id,
+  Map<String, Object?> task, {
+  int? score,
+  int attempts = 0,
+  bool isLate = false,
+  Map<String, Object?>? detail,
+}) => {
+  'id': id,
+  'task': task,
+  'title': 'Homework $id',
+  'note': 'Kamida 5 ta gap',
+  'dueDate': '2026-12-28',
+  'teacherName': 'Nodira Aliyeva',
+  'isLate': isLate,
+  'result': score == null ? null : {'score': score, 'attempts': attempts, 'detail': detail},
+};
+
+const Map<String, Object?> markedAnswer = {
+  'transcript': 'I go to work by bus yesterday',
+  'marks': {'content': 8, 'grammar': 6, 'vocabulary': 7},
+  'clarityPct': 90,
+  'mistakes': [
+    {'said': 'I go to', 'correct': 'I went to', 'why': 'O‘tgan zamon kerak.'},
+  ],
+  'comment': 'Savolga aniq javob berdingiz.',
+};
+
+Map<String, Object?> word(
+  String id,
+  String english,
+  String meaning, {
+  String? lastUsedAt,
+  int intervalDays = 1,
+}) => {
+  'id': id,
+  'word': english,
+  'ipa': '/x/',
+  'meaningLocalized': meaning,
+  'examplesJson': [
+    {'english': 'A $english thing.', 'localized': ''},
+  ],
+  'source': 'daily',
+  'assignedDate': tashkentDay(DateTime.now()),
+  'status': lastUsedAt == null ? 'new' : 'learning',
+  'easeFactor': 2.5,
+  'intervalDays': intervalDays,
+  'lastUsedAt': lastUsedAt,
+};
+
+Map<String, Object?> scene(String slug, {bool isFree = false}) {
+  Map<String, String> everywhere(String text) => {
+    'uz_latn': text,
+    'uz_cyrl': text,
+    'ru': text,
+    'en': text,
+  };
+  return {
+    'slug': slug,
+    'mode': slug.startsWith('visa') ? 'VISA' : 'DISPATCH',
+    'cefrTarget': 'B1',
+    'isFreeTier': isFree,
+    'isOwn': false,
+    'titleJson': everywhere('Title of $slug'),
+    'descriptionJson': everywhere('About $slug'),
+    'speaker': 'man',
+    'opening': 'Hi, this is Mike.',
+    'goals': [
+      {'id': 'g1', 'text': everywhere('Vaznini so‘rang')},
+      {'id': 'g2', 'text': everywhere('Narxni kelishing')},
+    ],
+    'phrases': [
+      {'english': 'What does it pay?', 'meaning': everywhere('Qancha to‘laydi?')},
+    ],
+    'thing': null,
+  };
+}
 
 /// The whole app on top of fakes. [restart] opens it again with what the phone has kept.
 class TestApp {
@@ -253,6 +448,12 @@ class TestApp {
     SharedPreferences.setMockInitialValues(preferences);
     FlutterSecureStorage.setMockInitialValues({TokenStore.key: ?token});
     return _open(server ?? FakeServer(), baseUrl);
+  }
+
+  /// Forgets what was asked so far, so that a test sees only what it causes itself.
+  Future<void> arrive() async {
+    await settle();
+    server.requests.clear();
   }
 
   Future<TestApp> restart() async {

@@ -15,8 +15,10 @@ void main() {
     texts['rule ${rule.id} tip'] = rule.tips;
     texts['rule ${rule.id} mistake'] = rule.commonMistakes;
   }
-  for (final card in practice.getAllCards()) {
-    texts['${card.id} meaning'] = card.meanings;
+  for (final (index, word) in practice.starterWords(UiLang.uzLatn).indexed) {
+    texts['${word.word} meaning'] = {
+      for (final lang in UiLang.values) lang: practice.starterWords(lang)[index].meaning,
+    };
   }
   for (final drill in practice.getOfflineDrills()) {
     texts['${drill.id} tips'] = {
@@ -37,7 +39,7 @@ void main() {
     final cyrillic = RegExp('[А-Яа-яЁёЎўҚқҒғҲҳ]');
     // English words and names that stay as they are in every language
     final kept = RegExp(
-      r'Email|email|https|Tilora AI|\bAI\b|US Dispatch|IELTS|DTM|IT|COMF-ta-bl|de-VE-lo-per|'
+      r'Email|email|https|Tilora AI|Telegram|\bPro\b|\bAI\b|US Dispatch|IELTS|DTM|IT|COMF-ta-bl|de-VE-lo-per|'
       r'deveLOPER|comforTABLE|Schwa|Linking|\bth\b|«[^»]*»|/[^/]*/',
     );
     for (final MapEntry(key: name, value: translations) in texts.entries) {
