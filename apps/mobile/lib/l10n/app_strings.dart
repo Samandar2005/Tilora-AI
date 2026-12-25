@@ -200,6 +200,33 @@ enum Tr {
     'Теперь скажите это сами',
     'Now say it yourself',
   ),
+  fixOne('Bitta xato bor', 'Битта хато бор', 'Есть одна ошибка', 'There is one mistake'),
+  fixMine('Tuzataman', 'Тузатаман', 'Исправлю', 'I’ll fix it'),
+  fixShow('Javobini ko‘rish', 'Жавобини кўриш', 'Показать ответ', 'Show the answer'),
+  fixSelf(
+    'O‘zingiz tuzatdingiz',
+    'Ўзингиз тузатдингиз',
+    'Вы исправили сами',
+    'You put it right yourself',
+  ),
+  fixSpeak(
+    'Shu qismini to‘g‘ri ayting',
+    'Шу қисмини тўғри айтинг',
+    'Скажите это правильно',
+    'Say this part correctly',
+  ),
+  fixType(
+    'Shu qismini to‘g‘ri yozing',
+    'Шу қисмини тўғри ёзинг',
+    'Напишите это правильно',
+    'Write this part correctly',
+  ),
+  practised(
+    'Bu safar to‘g‘ri aytdingiz: {rule}',
+    'Бу сафар тўғри айтдингиз: {rule}',
+    'На этот раз правильно: {rule}',
+    'Right this time: {rule}',
+  ),
   simplerAsk('Tushunmadim', 'Тушунмадим', 'Не понимаю', 'I didn’t get it'),
   simplerMeaning('Ma’nosini ko‘rish', 'Маъносини кўриш', 'Показать перевод', 'Show the meaning'),
   errorWriteInstead(

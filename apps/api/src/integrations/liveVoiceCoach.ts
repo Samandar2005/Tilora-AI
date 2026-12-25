@@ -80,6 +80,8 @@ export const LiveVoiceAnalysisSchema = z.object({
     .default([])
     .catch([]),
   mistakes: MistakeListSchema.default([]),
+  /** Whether the learner used what the partner had asked for, see `rulePractice.ts`. */
+  practised: z.enum(['right', 'wrong', 'none']).catch('none'),
   /** `null` when nobody listened to the voice: the turn was typed, or the AI only got its words. */
   intelligibility_pct: PercentSchema.nullable().catch(null),
   accent_influence: z.string().catch(''),
@@ -211,6 +213,8 @@ export async function runDualVoiceCoachTurn(params: {
   skipTts?: boolean;
   /** The partner answers elsewhere: only the language of this message is looked at. */
   analysisOnly?: boolean;
+  /** What the partner's last question was meant to make the learner use. */
+  practised?: string;
   sessionUuid?: string;
   analyzeAudioFn?: (input: {
     promptText: string;
@@ -243,6 +247,7 @@ export async function runDualVoiceCoachTurn(params: {
     targetAccent: params.targetAccent,
     uiLang: params.uiLang,
     analysisOnly: params.analysisOnly,
+    practised: params.practised,
   };
 
   const rawTextInput = params.textInput?.trim() ?? '';

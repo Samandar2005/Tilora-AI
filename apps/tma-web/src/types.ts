@@ -155,6 +155,14 @@ export interface SpottedMistake {
   correct: string;
   why: string;
   kind: 'grammar' | 'word';
+  /** Makes the learner think without telling the answer. Only in talks. */
+  hint?: string;
+}
+
+/** How the mistake of a turn ended: put right by the learner, or shown. */
+export interface MistakeFix {
+  by: 'self' | 'shown' | null;
+  tries: number;
 }
 
 export interface TalkSummary {
@@ -183,6 +191,9 @@ export interface ChatTurnItem {
   alternativeVariants?: AlternativeVariant[];
   pinpointFixes?: PinpointFix[];
   mistakes?: SpottedMistake[];
+  fix?: MistakeFix;
+  /** A closer hint after a wrong try. Not kept with the talk. */
+  nextHint?: string;
   words?: WordAssessment[];
   spokenFeedbackLocalized?: string;
   nativeDemoPhrase?: string;
@@ -698,5 +709,7 @@ export type TalkEvent =
       analysis: LiveVoiceAnalysis | null;
       userProgress: UserProgressSnapshot | null;
       usedLearnedWords: UsedLearnedWordChip[];
+      /** A rule that used to go wrong and was right this time. */
+      practisedRule?: string | null;
     }
   | { type: 'error'; status: number; error: string; message: string };

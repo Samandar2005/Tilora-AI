@@ -574,6 +574,13 @@ svg {
   text-decoration-color: var(--weak);
 }
 
+/* Words to look at again: about the language, so not in a colour of the sounds */
+.w.marked {
+  padding: 1px 2px;
+  background: var(--brand-soft);
+  box-shadow: 0 2px 0 var(--brand-text);
+}
+
 .w[aria-pressed='true'] {
   background: var(--brand-soft);
   box-shadow: 0 0 0 4px var(--brand-soft);
@@ -1389,6 +1396,27 @@ button.row:active {
   font-size: 17px;
 }
 
+.learner-fix .found {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  font-weight: 600;
+  color: var(--strong);
+}
+
+.find-mistake > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.dock-strip small + .read {
+  margin: 2px 0;
+}
+
 .learner-foot {
   display: flex;
   align-items: center;
@@ -1589,6 +1617,22 @@ button.row:active {
 .ideas-head .btn {
   flex: none;
   margin-right: -8px;
+}
+
+/* On a low screen the learner's own line has often gone up, and its mistake with it */
+.ideas-head .low-only {
+  display: none;
+}
+
+@media (max-height: 700px) {
+  .ideas-head .low-only {
+    display: inline-flex;
+    margin: 0 0 0 -8px;
+  }
+
+  .ideas-head .low-only + p {
+    display: none;
+  }
 }
 
 .ideas-head strong {

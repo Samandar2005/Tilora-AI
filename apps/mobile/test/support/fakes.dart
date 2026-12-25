@@ -186,6 +186,7 @@ class FakeServer {
         jsonAnswer(opening(partner: request.json['partner'] as String? ?? 'emma')),
     'POST /api/v1/coach/how-to-say': (_) => jsonAnswer(howToSay),
     'POST /api/v1/coach/simpler': (_) => jsonAnswer(simplerLine),
+    'POST /api/v1/coach/fix': (request) => jsonAnswer(fixed(request)),
     'GET /api/v1/coach/conversations': (_) => jsonAnswer({'threads': <Object>[]}),
     'POST /api/v1/coach/conversations': (_) => jsonAnswer({
       'thread': {'id': 'scene-talk'},
@@ -323,6 +324,15 @@ Map<String, Object?> opening({String partner = 'emma', String text = 'Hi! How wa
   'thread': {'id': 'thread-1', 'partner': partner, 'title': 'Kundalik hayot', 'turnsCount': 1},
 };
 
+/// The first wrong try gets a closer hint; "it's" is right; giving up shows the answer.
+Map<String, Object?> fixed(SentRequest request) {
+  final text = request.json['text']! as String;
+  if (request.json['giveUp'] == true) return {'by': 'shown', 'tries': 0, 'hint': ''};
+  return text.contains('it’s')
+      ? {'by': 'self', 'tries': 1, 'hint': ''}
+      : {'by': null, 'tries': 1, 'hint': 'Qisqa shakl: i… good'};
+}
+
 const Map<String, Object?> howToSay = {
   'heard': 'Men ertaga kela olmayman, chunki imtihonim bor',
   'phrases': [
@@ -352,6 +362,8 @@ List<Map<String, Object?>> talkEvents({
   String turnId = 'turn-1',
   num? clear = 81.6,
   bool analysed = true,
+  String hint = '',
+  String practisedRule = '',
 }) => [
   {'type': 'heard', 'text': heard},
   {
@@ -380,7 +392,12 @@ List<Map<String, Object?>> talkEvents({
               },
             ],
             'mistakes': [
-              {'said': 'it is good', 'correct': 'it’s good', 'why': 'Qisqartma tabiiyroq'},
+              {
+                'said': 'it is good',
+                'correct': 'it’s good',
+                'why': 'Qisqartma tabiiyroq',
+                'hint': hint,
+              },
             ],
             'intelligibility_pct': clear,
             'turn_status': repeat.isEmpty ? 'continue_chat' : 'needs_repair',
@@ -388,6 +405,7 @@ List<Map<String, Object?>> talkEvents({
             'spoken_feedback_localized': 'Yaxshi, faqat «th» tovushiga e’tibor bering.',
           }
         : null,
+    'practisedRule': practisedRule,
   },
 ];
 

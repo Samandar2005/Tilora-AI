@@ -34,6 +34,8 @@ class CoachViewModel extends SpeakingViewModel {
   String _threadId = '';
   String _repeatTarget = '';
   bool _isAsking = false;
+  String _fixingId = '';
+  String _practisedRule = '';
   HowToSay? _given;
   bool _optInDataset = false;
 
@@ -61,6 +63,13 @@ class CoachViewModel extends SpeakingViewModel {
 
   /// Whether the next thing said or written is a question in the learner's own language.
   bool get isAsking => _isAsking;
+
+  /// The turn whose mistake is being put right, or `null`.
+  CoachTurn? get fixing =>
+      _fixingId.isEmpty ? null : _turns.where((turn) => turn.id == _fixingId).firstOrNull;
+
+  /// A rule that used to go wrong and was right in the last answer, or empty.
+  String get practisedRule => _practisedRule;
 
   /// How to say what the learner has asked about, until they have said it.
   HowToSay? get given => _given;
@@ -154,13 +163,14 @@ class CoachViewModel extends SpeakingViewModel {
 
   void _endHelp() {
     _isAsking = false;
+    _fixingId = '';
     _given = null;
   }
 
   /// "How do I say…?": the next words are in the learner's own language.
   Future<void> askHow() async {
     if (!isReady) return;
-    _given = null;
+    _endHelp();
     _isAsking = true;
     changed();
     if (!isTyping) await toggleMicrophone();
@@ -168,10 +178,46 @@ class CoachViewModel extends SpeakingViewModel {
 
   /// Goes back to the talk without an answer, or with the answer read.
   Future<void> endHelp() async {
-    final wasAsking = _isAsking;
+    final wasListening = _isAsking || _fixingId.isNotEmpty;
     _endHelp();
     changed();
-    if (wasAsking) await leave();
+    if (wasListening) await leave();
+  }
+
+  /// The learner wants to put the mistake of [turn] right: the next words are for that.
+  Future<void> beginFix(CoachTurn turn) async {
+    if (!isReady) return;
+    _endHelp();
+    _fixingId = turn.id;
+    changed();
+    if (!isTyping) await toggleMicrophone();
+  }
+
+  /// Shows what would have been right.
+  Future<void> showAnswer(CoachTurn turn) =>
+      letThemBegin((isCurrent) => _settle(turn.id, isCurrent, giveUp: true));
+
+  Future<void> _settle(
+    String turnId,
+    bool Function() isCurrent, {
+    VoiceRecording? recording,
+    String text = '',
+    bool giveUp = false,
+  }) async {
+    showPending(null); // it is not said to the partner
+    final (:end, :hint) = await _api.fixMistake(
+      recording: recording,
+      text: text,
+      giveUp: giveUp,
+      threadId: _threadId,
+      turnId: turnId,
+      uiLang: settings.uiLang,
+    );
+    if (!isCurrent()) return;
+    _turns = List.unmodifiable([
+      for (final turn in _turns) turn.id == turnId ? turn.corrected(end, hint) : turn,
+    ]);
+    if (end != null) _fixingId = '';
   }
 
   Future<void> _findWords(VoiceRecording? recording, String text, bool Function() isCurrent) async {
@@ -222,6 +268,7 @@ class CoachViewModel extends SpeakingViewModel {
 
   Future<void> startOver() async {
     _endHelp();
+    _practisedRule = '';
     _turns = const [];
     _threadId = '';
     _repeatTarget = '';
@@ -247,6 +294,9 @@ class CoachViewModel extends SpeakingViewModel {
     required bool Function() isCurrent,
   }) async {
     if (_isAsking) return _findWords(recording, text, isCurrent);
+    if (_fixingId.isNotEmpty) {
+      return _settle(_fixingId, isCurrent, recording: recording, text: text);
+    }
     final replied = Completer<String>();
     var heard = text;
     var turnId = '';
@@ -272,6 +322,7 @@ class CoachViewModel extends SpeakingViewModel {
           case PartnerReplied():
             turnId = event.turnId;
             _given = null;
+            _practisedRule = '';
             _threadId = event.threadId;
             if (event.partnerId.isNotEmpty) _partnerId = event.partnerId;
             _repeatTarget = '';
@@ -287,7 +338,8 @@ class CoachViewModel extends SpeakingViewModel {
               ),
             ]);
             replied.complete(event.text);
-          case TurnReviewed(:final analysis):
+          case TurnReviewed(:final analysis, :final practisedRule):
+            if (event.turnId == _turns.lastOrNull?.id) _practisedRule = practisedRule;
             _review(event.turnId, analysis);
         }
       },

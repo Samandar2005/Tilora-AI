@@ -1,3 +1,4 @@
+import { RULE_FIELD } from './grammarRules.js';
 import { normalizeCefrLevel } from './cefrProgress.js';
 import { levelAbove, levelGuide } from './levelGuide.js';
 import type { AccentTarget, UiLang } from './phonetics.js';
@@ -96,6 +97,8 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
   textOnly?: boolean;
   /** The partner has answered already: only the language of this message is looked at. */
   analysisOnly?: boolean;
+  /** What the partner's last question was meant to make the learner use. */
+  practised?: string;
 }): string {
   const { textOnly = false, analysisOnly = false } = params;
   const level = normalizeCefrLevel(params.cefrLevel);
@@ -187,8 +190,9 @@ STRICT COACHING & STYLE RULES:
 5. ${repairBlock}
 6. ${analysisOnly ? 'YOU ARE NOT IN THE TALK: the conversation partner has already answered. Look only at the language of this one message; the earlier lines are there to understand it.' : 'REMEMBER THIS TALK: Build on what was said earlier, keep names and facts consistent, and never ask again what the learner already answered. Provide 2-3 "next_reply_ideas" so the learner can continue the dialogue effortlessly.'}
 7. "estimated_cefr" rates only the English of this one message. It may be above or below the learner level given above; do not copy it.
-8. "mistakes": 0-2 real grammar or word-choice mistakes of this message, the most useful first. "said" is copied word for word from the learner (2-8 words), "correct" is the same piece put right, "why" is one short sentence in ${feedbackLanguage}. Natural spoken English, accent and missing punctuation are not mistakes: then return [].
-9. ${limitsRule} Do NOT put unescaped double quotes inside JSON strings.
+8. "mistakes": 0-2 real grammar or word-choice mistakes of this message, the most useful first. "said" is copied word for word from the learner (2-8 words), "correct" is the same piece put right, "why" is one short sentence in ${feedbackLanguage}. Natural spoken English, accent and missing punctuation are not mistakes: then return []. ${RULE_FIELD} "hint" is one short sentence in ${feedbackLanguage} that makes the learner find the mistake on their own: name what to think of, never the right words.
+9. ${limitsRule} Do NOT put unescaped double quotes inside JSON strings.${params.practised ? `
+10. The partner's last question gave the learner a reason to use ${params.practised}. "practised" is "right" if this message uses it correctly, "wrong" if it was needed and is wrong, "none" if it was not used.` : ''}
 
 Return ONLY valid compact JSON:
 {${transcriptField}
@@ -199,7 +203,8 @@ Return ONLY valid compact JSON:
     {"style": "Kundalik", "english": "..."},
     {"style": "Tabiiy C1", "english": "..."}
   ],${voiceFields}
-  "mistakes": [{"said":"...","correct":"...","why":"...","kind":"grammar|word"}],
+  "mistakes": [{"said":"...","correct":"...","why":"...","kind":"grammar|word","rule":"...","hint":"..."}],${params.practised ? `
+  "practised": "right|wrong|none",` : ''}
   "estimated_cefr": "A1|A2|B1|B2|C1|C2",
   "turn_status": "continue_chat",
   "retry_target": "",${analysisOnly ? '' : `

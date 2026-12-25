@@ -26,6 +26,7 @@ import type {
   HowToSay,
   LearnerMemoryProfile,
   LearningGroup,
+  MistakeFix,
   MistakeNotebook,
   Partner,
   PhonemeStat,
@@ -711,6 +712,22 @@ export async function askHowToSay(params: {
   const path = '/api/v1/coach/how-to-say';
   if (!clip) return apiRequest(path, { method: 'POST', body: JSON.stringify(body) }, token);
   return (await sendWithClip(path, clip, body, token)).json();
+}
+
+/** A try to put the mistake of a turn right, aloud or in writing, or the wish to see the answer. */
+export async function fixMistake(params: {
+  token: string;
+  clip?: SpokenClip;
+  text?: string;
+  giveUp?: boolean;
+  threadId: string;
+  turnId: string;
+  uiLang: UiLang;
+}): Promise<MistakeFix & { heard: string; hint: string }> {
+  const { token, clip, giveUp, ...body } = params;
+  const path = '/api/v1/coach/fix';
+  if (clip) return (await sendWithClip(path, clip, body, token)).json();
+  return apiRequest(path, { method: 'POST', body: JSON.stringify({ ...body, giveUp }) }, token);
 }
 
 /** The partner's line in easier words. */

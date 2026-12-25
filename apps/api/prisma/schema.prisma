@@ -356,6 +356,7 @@ model LearnerMistake {
   correct      String
   why          String    @default("")
   kind         String    @default("grammar") // grammar | word
+  rule         String    @default("") // domain/grammarRules.ts, masalan past_simple
   source       String    @default("talk") // talk | exam | scene | sentence
   seenCount    Int       @default(1)
   status       String    @default("new") // new | learning | mastered

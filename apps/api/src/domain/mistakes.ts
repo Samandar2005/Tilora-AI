@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ruleOf } from './grammarRules.js';
 
 /** Where the learner made a mistake. */
 export type MistakeSource = 'talk' | 'exam' | 'scene' | 'sentence' | 'homework';
@@ -9,15 +10,30 @@ export interface SpottedMistake {
   correct: string;
   why: string;
   kind: 'grammar' | 'word';
+  /** What went wrong, see `grammarRules.ts`; empty when it fits no rule. */
+  rule?: string;
+  /** Makes the learner think without telling the answer. Only in talks. */
+  hint?: string;
 }
 
-const TEXT = (max: number) => z.string().trim().min(1).transform((text) => text.slice(0, max));
+const TEXT = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .transform((text) => text.slice(0, max));
 
 const MistakeSchema = z.object({
   said: TEXT(160),
   correct: TEXT(160),
   why: TEXT(300).catch(''),
   kind: z.enum(['grammar', 'word']).catch('grammar'),
+  rule: z
+    .string()
+    .transform((id) => ruleOf(id.trim())?.id)
+    .optional()
+    .catch(undefined),
+  hint: TEXT(200).optional().catch(undefined),
 });
 
 /** Mistakes in an AI answer. Items that are not whole are left out, never completed. */
@@ -27,13 +43,20 @@ export const MistakeListSchema = z
   .transform((items) =>
     items.flatMap((item): SpottedMistake[] => {
       const mistake = MistakeSchema.safeParse(item);
-      return mistake.success ? [mistake.data] : [];
+      if (!mistake.success) return [];
+      const { rule, hint, ...rest } = mistake.data;
+      return [{ ...rest, ...(rule ? { rule } : {}), ...(hint ? { hint } : {}) }];
     }),
   );
 
 /** Words only: how something was said, without punctuation and capitals. */
 export const plainWords = (text: string): string =>
-  (text.toLowerCase().replace(/[’‘`]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? []).join(' ');
+  (
+    text
+      .toLowerCase()
+      .replace(/[’‘`]/g, "'")
+      .match(/[\p{L}\p{N}']+/gu) ?? []
+  ).join(' ');
 
 export const wasSaid = (words: string, transcript: string): boolean => {
   const phrase = plainWords(words);
@@ -66,9 +89,10 @@ export const mistakeKey = (mistake: Pick<SpottedMistake, 'said' | 'correct'>): s
   `${plainWords(mistake.said)} > ${plainWords(mistake.correct)}`.slice(0, 200);
 
 /** Mistakes for one sitting: the ones made most often first, then the oldest. */
-export function mistakesToReview<
-  T extends { seenCount: number; createdAt: string; due: boolean },
->(mistakes: readonly T[], max = 10): T[] {
+export function mistakesToReview<T extends { seenCount: number; createdAt: string; due: boolean }>(
+  mistakes: readonly T[],
+  max = 10,
+): T[] {
   return mistakes
     .filter((mistake) => mistake.due)
     .sort((a, b) => b.seenCount - a.seenCount || a.createdAt.localeCompare(b.createdAt))

@@ -292,6 +292,7 @@ class TiloraApiService {
           yield TurnReviewed(
             turnId: line.text('turnId'),
             analysis: line['analysis'] == null ? null : line.object('analysis'),
+            practisedRule: line.text('practisedRule'),
           );
       }
     }
@@ -360,6 +361,39 @@ class TiloraApiService {
         ),
       ),
     );
+  }
+
+  /// A try to put the mistake of a turn right, aloud or in writing, or the wish to see the answer.
+  Future<({MistakeEnd? end, String hint})> fixMistake({
+    VoiceRecording? recording,
+    String text = '',
+    bool giveUp = false,
+    required String threadId,
+    required String turnId,
+    required UiLang uiLang,
+  }) async {
+    final fields = {'threadId': threadId, 'turnId': turnId, 'uiLang': uiLang.code};
+    const path = '/api/v1/coach/fix';
+    final json = recording == null
+        ? await _json(
+            'POST',
+            path,
+            body: {...fields, 'text': text, 'giveUp': giveUp},
+            timeout: _aiTimeout,
+          )
+        : await _aboutClip(
+            recording,
+            (clip) => _send(
+              (uri) {
+                final request = http.MultipartRequest('POST', uri)..fields.addAll(fields);
+                _addClip(request, recording, clip);
+                return request;
+              },
+              path,
+              timeout: _aiTimeout,
+            ),
+          );
+    return (end: MistakeEnd.fromCode(json['by']), hint: json.text('hint'));
   }
 
   /// A line of the partner in easier words.

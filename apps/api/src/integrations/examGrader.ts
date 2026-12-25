@@ -12,6 +12,7 @@ import {
   type ExamKind,
   type ExamTask,
 } from '../domain/exams.js';
+import { RULE_FIELD } from '../domain/grammarRules.js';
 import { MistakeListSchema, realMistakes, wasSaid, type SpottedMistake } from '../domain/mistakes.js';
 import type { UiLang } from '../domain/phonetics.js';
 import { UI_LANG_LABELS } from '../prompts/tiloraPrompts.js';
@@ -164,7 +165,7 @@ RULES:
       : `Pronunciation was measured from the voice: ${params.clarityPct} of 100 for clarity. Take it into account, but do not name single sounds.`
   }
 3. The transcript comes from speech recognition: do not punish punctuation, capital letters or odd names.
-4. "mistakes": up to 8 real mistakes in grammar or word choice, the most useful first. "said" is copied word for word from the answer, short; "correct" is the same piece put right. No mistakes means an empty list.
+4. "mistakes": up to 8 real mistakes in grammar or word choice, the most useful first. "said" is copied word for word from the answer, short; "correct" is the same piece put right. ${RULE_FIELD} No mistakes means an empty list.
 5. "better": the weakest longer answer, retold in English one level higher with the candidate's own ideas, 3-5 sentences.
 6. Write "summary", "strong", "improve" and "why" in ${feedbackLang}, plainly and to the point, without empty praise.
 Output ONLY valid JSON:
@@ -174,7 +175,7 @@ Output ONLY valid JSON:
   "summary": "2 sentences",
   "strong": ["2-3 things that went well"],
   "improve": [{"title":"3-5 words","advice":"1-2 sentences with something to do"}],
-  "mistakes": [{"said":"...","correct":"...","why":"...","kind":"grammar|word"}],
+  "mistakes": [{"said":"...","correct":"...","why":"...","kind":"grammar|word","rule":"..."}],
   "better": {"task":"id","text":"..."}
 }`;
   const byTask = new Map(params.answers.map((answer) => [answer.taskId, answer]));

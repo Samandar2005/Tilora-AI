@@ -9,8 +9,8 @@ import {
 } from '../integrations/talkHelper.js';
 import { httpError, type RouteKit } from '../routes/routeKit.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
-import type { ChatThreadRecord, ChatTurnRecord, UserRecord } from '../store/tiloraStore.js';
-import { inThreadOrder } from './talkThread.js';
+import type { ChatThreadRecord, UserRecord } from '../store/tiloraStore.js';
+import { changeTurn } from './talkThread.js';
 
 /** A question of up to this many seconds costs as much as one that was typed. */
 const SECONDS_A_HELP = 20;
@@ -30,21 +30,6 @@ export interface HelpRequest {
  */
 export function createHelp(kit: RouteKit) {
   const { store } = kit;
-
-  /** Changes one turn of a talk, whatever else is being saved to it at the moment. */
-  const changeTurn = (
-    userId: string,
-    threadId: string,
-    turnId: string,
-    change: (turn: ChatTurnRecord) => void,
-  ) =>
-    inThreadOrder(threadId, async () => {
-      const thread = await store.getChatThread(userId, threadId);
-      const turn = thread?.turnsJson.find((item) => item.id === turnId);
-      if (!thread || !turn) return; // deleted meanwhile
-      change(turn);
-      await store.upsertChatThread({ id: thread.id, userId, turnsJson: thread.turnsJson });
-    });
 
   const contextOf = (thread: ChatThreadRecord | null) =>
     thread ? [thread.contextPreset, thread.customContext].filter(Boolean).join(': ') : 'daily_life';
@@ -100,7 +85,7 @@ export function createHelp(kit: RouteKit) {
       );
       if (thread && last) {
         // Said back, they show nothing about the learner's own level
-        await changeTurn(user.id, thread.id, last.id, (turn) => {
+        await changeTurn(store, user.id, thread.id, last.id, (turn) => {
           turn.givenPhrases = [
             ...found.phrases.map((phrase) => phrase.english),
             ...(turn.givenPhrases ?? []),
@@ -138,7 +123,7 @@ export function createHelp(kit: RouteKit) {
           generate: kit.generate,
         }),
     );
-    await changeTurn(user.id, thread.id, turn.id, (item) => {
+    await changeTurn(store, user.id, thread.id, turn.id, (item) => {
       item.simpler = line;
     });
     return line;

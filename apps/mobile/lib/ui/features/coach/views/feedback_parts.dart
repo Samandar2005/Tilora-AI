@@ -39,6 +39,85 @@ class CorrectionLine extends StatelessWidget {
   }
 }
 
+/// A hint, and the choice between finding the answer and seeing it.
+class FindMistake extends StatelessWidget {
+  const FindMistake(this.turn, {super.key, required this.viewModel, required this.s});
+
+  /// A turn with an open mistake.
+  final CoachTurn turn;
+  final AppViewModel viewModel;
+  final AppStrings s;
+
+  @override
+  Widget build(BuildContext context) {
+    final coach = viewModel.coach;
+    final hint = turn.nextHint.isEmpty ? turn.openMistake?.hint ?? '' : turn.nextHint;
+    return Semantics(
+      liveRegion: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(hint, style: AbrText.small),
+          if (coach.fixing?.id != turn.id)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                spacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton(
+                    onPressed: coach.isReady ? () => coach.beginFix(turn) : null,
+                    child: Text(s(Tr.fixMine)),
+                  ),
+                  TextButton(
+                    onPressed: coach.isReady ? () => coach.showAnswer(turn) : null,
+                    child: Text(s(Tr.fixShow)),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// What the learner said, with the words to look at again marked.
+class AnswerWithMistake extends StatelessWidget {
+  const AnswerWithMistake(this.text, {super.key, required this.wrong});
+
+  final String text;
+
+  /// The words that are wrong, or empty.
+  final String wrong;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = AbrText.english(18.5);
+    final at = wrong.isEmpty ? -1 : text.toLowerCase().indexOf(wrong.toLowerCase());
+    if (at < 0) return Text(text, style: style);
+    final abr = Abr.of(context);
+    return Text.rich(
+      TextSpan(
+        style: style,
+        children: [
+          TextSpan(text: text.substring(0, at)),
+          TextSpan(
+            text: text.substring(at, at + wrong.length),
+            style: TextStyle(
+              backgroundColor: abr.brandSoft,
+              decoration: TextDecoration.underline,
+              decorationColor: abr.brandText,
+              decorationThickness: 2,
+            ),
+          ),
+          TextSpan(text: text.substring(at + wrong.length)),
+        ],
+      ),
+    );
+  }
+}
+
 /// A mistake with its reason, how the right version sounds, and more about it on request.
 class CorrectionCard extends StatelessWidget {
   const CorrectionCard(this.mistake, {super.key, required this.viewModel, required this.s});
@@ -157,20 +236,22 @@ class EnglishWithMeaning extends StatelessWidget {
 class FeedbackCard extends StatelessWidget {
   const FeedbackCard({
     super.key,
+    required this.turn,
     required this.review,
-    required this.isTyped,
     required this.viewModel,
     required this.s,
   });
 
+  final CoachTurn turn;
   final TurnReview review;
-  final bool isTyped;
   final AppViewModel viewModel;
   final AppStrings s;
 
   @override
   Widget build(BuildContext context) {
     final abr = Abr.of(context);
+    // Nothing here tells the answer while the learner may still find it
+    final isOpen = turn.openMistake != null;
     Widget heading(Tr text) => Padding(
       padding: const EdgeInsets.only(top: 14, bottom: 2),
       child: Text(
@@ -183,7 +264,7 @@ class FeedbackCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (review.feedback.isNotEmpty)
+          if (!isOpen && review.feedback.isNotEmpty)
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -208,12 +289,15 @@ class FeedbackCard extends StatelessWidget {
                 ),
               ],
             ),
-          if (!isTyped && review.clearPercent == null)
+          if (!turn.typed && review.clearPercent == null)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(s(Tr.notRated), style: AbrText.small.copyWith(color: abr.muted)),
             ),
-          if (review.mistakes.isNotEmpty) ...[
+          if (isOpen) ...[
+            heading(Tr.mistakesHere),
+            FindMistake(turn, viewModel: viewModel, s: s),
+          ] else if (review.mistakes.isNotEmpty) ...[
             heading(Tr.mistakesHere),
             for (final mistake in review.mistakes)
               CorrectionCard(mistake, viewModel: viewModel, s: s),
@@ -238,7 +322,7 @@ class FeedbackCard extends StatelessWidget {
                 ),
               ),
           ],
-          if (review.betterVariant.isNotEmpty) ...[
+          if (!isOpen && review.betterVariant.isNotEmpty) ...[
             heading(Tr.betterTitle),
             Row(
               children: [

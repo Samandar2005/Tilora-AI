@@ -206,6 +206,99 @@ void main() {
     });
   });
 
+  group('A mistake', () {
+    const route = 'POST /api/v1/coach/fix';
+    setUp(() async {
+      await start();
+      app.server.answers['POST /api/v1/coach/turn'] = (_) =>
+          lines(talkEvents(hint: 'Qisqaroq ayting'));
+      await coach.sendText('I think it is good');
+      await settle();
+      await finishVoices();
+    });
+
+    test('is put right by the learner, with a closer hint after a wrong try', () async {
+      expect(coach.turns.single.openMistake!.hint, 'Qisqaroq ayting');
+      coach.isTyping = true;
+      await coach.beginFix(coach.turns.single);
+      expect(coach.fixing!.id, 'turn-1');
+      expect(await coach.sendText('it is good'), isTrue);
+      expect(app.server.to(route).single.json, {
+        'threadId': 'thread-1',
+        'turnId': 'turn-1',
+        'uiLang': 'uz_latn',
+        'text': 'it is good',
+        'giveUp': false,
+      });
+      expect(coach.fixing!.nextHint, 'Qisqa shakl: i… good');
+      expect(coach.turns.single.openMistake, isNotNull);
+
+      expect(await coach.sendText('it’s good'), isTrue);
+      expect(coach.fixing, isNull);
+      expect(coach.turns.single.mistakeEnd, MistakeEnd.self);
+      expect(coach.turns.single.openMistake, isNull);
+      expect(app.server.coachTurns, hasLength(1), reason: 'the partner hears none of it');
+      await coach.sendText('And you?');
+      expect(app.server.coachTurns, hasLength(2));
+    });
+
+    test('is put right aloud', () async {
+      app.server.answers[route] = (_) => jsonAnswer({'by': 'self', 'tries': 1, 'hint': ''});
+      unawaited(coach.beginFix(coach.turns.single));
+      await settle();
+      expect(app.recorder.isRecording, isTrue);
+      app.recorder.hear(pcm(1000));
+      app.recorder.hear(silence(1600));
+      await settle();
+      final sent = app.server.to(route).single;
+      expect(sent.fields, {'threadId': 'thread-1', 'turnId': 'turn-1', 'uiLang': 'uz_latn'});
+      expect(sent.file.name, 'audio');
+      expect(coach.turns.single.mistakeEnd, MistakeEnd.self);
+      expect(coach.phase, SpeakingPhase.idle);
+    });
+
+    test('can be shown, or left alone', () async {
+      unawaited(coach.beginFix(coach.turns.single));
+      await settle();
+      await coach.endHelp();
+      expect(coach.fixing, isNull);
+      expect(app.recorder.isRecording, isFalse);
+      await coach.showAnswer(coach.turns.single);
+      expect(app.server.to(route).single.json['giveUp'], isTrue);
+      expect(coach.turns.single.mistakeEnd, MistakeEnd.shown);
+      expect(coach.turns.single.review, isNotNull);
+    });
+
+    test('of a rule that was right this time is praised until the next answer', () async {
+      app.server.answers['POST /api/v1/coach/turn'] = (_) =>
+          lines(talkEvents(turnId: 'turn-2', practisedRule: 'O‘tgan zamon'));
+      await coach.sendText('I went home');
+      await settle();
+      expect(coach.practisedRule, 'O‘tgan zamon');
+      app.server.answers['POST /api/v1/coach/turn'] = (_) => lines(talkEvents(turnId: 'turn-3'));
+      await coach.sendText('Yes');
+      await settle();
+      expect(coach.practisedRule, isEmpty);
+    });
+
+    test('is remembered as settled, and has no riddle in older talks', () {
+      CoachTurn saved(Object? hint, Object? fix) => CoachTurn.saved({
+        'id': 't',
+        'heardText': 'I go',
+        'aiReply': 'Oh',
+        'typed': true,
+        'mistakes': [
+          {'said': 'I go', 'correct': 'I went', 'why': '', 'hint': hint},
+        ],
+        'fix': fix,
+      });
+      expect(saved('Qachon?', null).openMistake, isNotNull);
+      expect(saved('Qachon?', {'by': null, 'tries': 1}).openMistake, isNotNull);
+      expect(saved('Qachon?', {'by': 'self', 'tries': 1}).mistakeEnd, MistakeEnd.self);
+      expect(saved(null, null).openMistake, isNull);
+    });
+  });
+
   group('Recording', () {
     setUp(start);
 

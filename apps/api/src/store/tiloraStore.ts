@@ -16,6 +16,7 @@ import type { LearnerEvent } from '../domain/learnerEvents.js';
 import { mistakeKey, type MistakeSource, type SpottedMistake } from '../domain/mistakes.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { SCENARIO_SEEDS } from '../domain/scenarios.js';
+import type { MistakeFix } from '../domain/selfCorrection.js';
 import { addSoundScore } from '../domain/sounds.js';
 import type {
   GroupRecord,
@@ -100,6 +101,10 @@ export interface ChatTurnRecord {
   nativeDemoPhrase?: string;
   aiReply: string;
   nextReplyIdeas?: Array<{ label_localized: string; english: string; level: string }>;
+  /** How the mistake of this turn ended; missing while nobody has tried. */
+  fix?: MistakeFix;
+  /** The rule the partner's line asks for, see `rulePractice.ts`. */
+  practises?: string;
   /** The partner's line in easier words, once the learner has asked for it. */
   simpler?: SimplerLine;
   /** What the learner was told to say after "how do I say this?". */
@@ -1120,6 +1125,7 @@ export class PrismaTiloraStore implements TiloraStore {
       correct: row.correct,
       why: row.why,
       kind: row.kind === 'word' ? 'word' : 'grammar',
+      rule: row.rule,
       source: row.source as MistakeSource,
       seenCount: row.seenCount,
       status: row.status === 'mastered' || row.status === 'learning' ? row.status : 'new',
@@ -1132,13 +1138,19 @@ export class PrismaTiloraStore implements TiloraStore {
 
   public async noteMistake(
     userId: string,
-    mistake: SpottedMistake & { source: MistakeSource },
+    { hint: _hint, ...mistake }: SpottedMistake & { source: MistakeSource },
   ): Promise<LearnerMistakeRecord> {
     const key = mistakeKey(mistake);
     const row = await this.prisma.learnerMistake.upsert({
       where: { userId_key: { userId, key } },
       create: { userId, key, ...mistake },
-      update: { seenCount: { increment: 1 }, intervalDays: 1, status: 'learning', why: mistake.why },
+      update: {
+        seenCount: { increment: 1 },
+        intervalDays: 1,
+        status: 'learning',
+        why: mistake.why,
+        rule: mistake.rule || undefined,
+      },
     });
     return this.mapMistake(row);
   }
@@ -2360,7 +2372,7 @@ export class InMemoryTiloraStore implements TiloraStore {
 
   public async noteMistake(
     userId: string,
-    mistake: SpottedMistake & { source: MistakeSource },
+    { hint: _hint, ...mistake }: SpottedMistake & { source: MistakeSource },
   ): Promise<LearnerMistakeRecord> {
     const key = mistakeKey(mistake);
     const known = [...this.mistakes.values()].find(
@@ -2372,6 +2384,7 @@ export class InMemoryTiloraStore implements TiloraStore {
         intervalDays: 1,
         status: 'learning',
         why: mistake.why,
+        rule: mistake.rule || known.rule,
       });
       this.onMutated();
       return { ...known };

@@ -313,6 +313,9 @@ class _TalkStart extends StatelessWidget {
   }
 }
 
+/// On a lower screen the learner's own line has often gone up, and its mistake with it.
+const double _lowScreen = 700;
+
 class _Dialogue extends StatelessWidget {
   const _Dialogue({required this.viewModel, required this.s});
 
@@ -324,6 +327,12 @@ class _Dialogue extends StatelessWidget {
     final coach = viewModel.coach;
     final turns = coach.turns;
     final given = coach.given;
+    final isLow = MediaQuery.sizeOf(context).height < _lowScreen;
+    final praise = coach.practisedRule.isNotEmpty
+        ? s(Tr.practised, {'rule': coach.practisedRule})
+        : isLow && turns.lastOrNull?.mistakeEnd == MistakeEnd.self
+        ? s(Tr.fixSelf)
+        : '';
     // Built from the bottom up, so the partner's last line stays next to the microphone
     return ListView(
       reverse: true,
@@ -331,12 +340,24 @@ class _Dialogue extends StatelessWidget {
       children: [
         if (coach.isAsking)
           _AskingStrip(coach: coach, s: s)
+        else if (coach.fixing case final turn? when turn.openMistake != null)
+          _FixingStrip(turn: turn, coach: coach, s: s)
         else if (given != null)
           _GivenPhrases(given, viewModel: viewModel, s: s)
         else if (coach.repeatTarget.isNotEmpty)
           _RepeatStrip(viewModel: viewModel, s: s)
         else if (coach.isReady && turns.isNotEmpty)
-          _Ideas(ideas: turns.last.ideas, coach: coach, s: s),
+          _Ideas(turn: turns.last, coach: coach, s: s),
+        if (praise.isNotEmpty)
+          Container(
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+            decoration: BoxDecoration(
+              color: Abr.of(context).strongSoft,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Semantics(liveRegion: true, child: Text(praise, style: AbrText.small)),
+          ),
         if (coach.pendingText case final text?)
           LearnerBubble(child: Text(text, style: AbrText.english(18.5))),
         for (var i = turns.length - 1; i >= 0; i -= 1)
@@ -386,10 +407,42 @@ class _TurnViewState extends State<_TurnView> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(turn.learnerText, style: AbrText.english(18.5)),
+                AnswerWithMistake(turn.learnerText, wrong: turn.openMistake?.said ?? ''),
                 // The one thing to take from this answer is there without opening anything
-                if (review?.mistakes.firstOrNull case final mistake?)
+                if (turn.openMistake != null) ...[
+                  if (widget.isLast)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: FindMistake(turn, viewModel: viewModel, s: s),
+                    ),
+                ] else if (review?.mistakes.firstOrNull case final mistake?) ...[
                   Padding(padding: const EdgeInsets.only(top: 8), child: CorrectionLine(mistake)),
+                  if (turn.mistakeEnd == MistakeEnd.self)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AbrIcon(AbrIcons.check, size: 17, color: abr.strong),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              s(Tr.fixSelf),
+                              style: AbrText.small.copyWith(
+                                color: abr.strong,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (turn.mistakeEnd == MistakeEnd.shown && mistake.why.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(mistake.why, style: AbrText.small),
+                    ),
+                ],
                 if (turn.isReviewing)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -446,7 +499,7 @@ class _TurnViewState extends State<_TurnView> {
         if (_isOpen && review != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
-            child: FeedbackCard(review: review, isTyped: turn.typed, viewModel: viewModel, s: s),
+            child: FeedbackCard(turn: turn, review: review, viewModel: viewModel, s: s),
           ),
         if (turn.partnerReply.isNotEmpty)
           PartnerLine(
@@ -591,6 +644,48 @@ class _AskingStrip extends StatelessWidget {
   }
 }
 
+/// While the learner puts a mistake right.
+class _FixingStrip extends StatelessWidget {
+  const _FixingStrip({required this.turn, required this.coach, required this.s});
+
+  final CoachTurn turn;
+  final CoachViewModel coach;
+  final AppStrings s;
+
+  @override
+  Widget build(BuildContext context) {
+    final abr = Abr.of(context);
+    final muted = AbrText.small.copyWith(color: abr.muted);
+    final mistake = turn.openMistake;
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
+      decoration: BoxDecoration(color: abr.brandSoft, borderRadius: BorderRadius.circular(14)),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(s(coach.isTyping ? Tr.fixType : Tr.fixSpeak), style: muted),
+                Text(mistake?.said ?? '', style: AbrText.english(18.5)),
+                Text(turn.nextHint.isEmpty ? mistake?.hint ?? '' : turn.nextHint, style: muted),
+              ],
+            ),
+          ),
+          if (coach.phase != SpeakingPhase.thinking)
+            IconButton(
+              onPressed: coach.endHelp,
+              tooltip: s(Tr.close),
+              color: abr.muted,
+              icon: const AbrIcon(AbrIcons.close),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// How to say it: heard first, and then said by the learner, or sent with one tap.
 class _GivenPhrases extends StatelessWidget {
   const _GivenPhrases(this.given, {required this.viewModel, required this.s});
@@ -674,25 +769,38 @@ class _GivenPhrases extends StatelessWidget {
 
 /// Ways to answer, for those who are stuck. One tap sends one.
 class _Ideas extends StatelessWidget {
-  const _Ideas({required this.ideas, required this.coach, required this.s});
+  const _Ideas({required this.turn, required this.coach, required this.s});
 
-  final List<String> ideas;
+  final CoachTurn turn;
   final CoachViewModel coach;
   final AppStrings s;
 
   @override
   Widget build(BuildContext context) {
     final abr = Abr.of(context);
+    final ideas = turn.ideas;
+    final showsMistake = turn.openMistake != null && MediaQuery.sizeOf(context).height < _lowScreen;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
             Expanded(
-              child: Text(
-                ideas.isEmpty ? '' : s(Tr.ideasTitle),
-                style: AbrText.small.copyWith(color: abr.muted),
-              ),
+              child: showsMistake
+                  ? Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: () => coach.beginFix(turn),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                        ),
+                        child: Text(s(Tr.fixOne)),
+                      ),
+                    )
+                  : Text(
+                      ideas.isEmpty ? '' : s(Tr.ideasTitle),
+                      style: AbrText.small.copyWith(color: abr.muted),
+                    ),
             ),
             TextButton.icon(
               onPressed: coach.askHow,

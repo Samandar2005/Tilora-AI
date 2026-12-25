@@ -131,6 +131,30 @@ void main() {
       expect(text(Tr.micIdle), findsOneWidget);
     });
 
+    testWidgets('a mistake is found by the learner before the answer is shown', (tester) async {
+      await enter(tester);
+      app.server.answers['POST /api/v1/coach/turn'] = (_) =>
+          lines(talkEvents(heard: 'I think it is good', hint: 'Qisqaroq ayting'));
+      await answer(tester, 'I think it is good');
+      expect(find.text('Qisqaroq ayting'), findsOneWidget);
+      expect(find.textContaining('it’s good', findRichText: true), findsNothing);
+      // Nor does the feedback tell it
+      await tap(tester, text(Tr.feedback));
+      expect(find.textContaining('it’s good', findRichText: true), findsNothing);
+      expect(find.text('I reckon it’s pretty good'), findsNothing);
+      await tap(tester, text(Tr.feedback));
+
+      app.viewModel.coach.isTyping = true;
+      await pumps(tester);
+      await tap(tester, text(Tr.fixMine));
+      expect(text(Tr.fixType), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'it’s good');
+      await tap(tester, button(Tr.send));
+      expect(text(Tr.fixSelf), findsOneWidget);
+      expect(find.textContaining('it’s good', findRichText: true), findsOneWidget);
+      expect(text(Tr.fixType), findsNothing);
+    });
+
     testWidgets('help is under the partner’s line and beside the ideas', (tester) async {
       await enter(tester);
       await answer(tester, 'Hello');
@@ -945,6 +969,24 @@ void main() {
       app.player.finish();
       await pumps(tester);
     }
+    server.answers['POST /api/v1/coach/turn'] = (_) => lines(
+      talkEvents(
+        heard: 'I think it is good to go there tomorrow with all of my friends',
+        hint: 'Bu qachon bo‘lgan? Birinchi so‘zga yana bir marta qarang.',
+        practisedRule: 'Predloglar (in, on, at, to)',
+      ),
+    );
+    await answer(tester, 'Hello');
+    for (final lang in UiLang.values) {
+      vm.setUiLang(lang);
+      await expectFits('a mistake to find');
+      await coach.beginFix(coach.turns.last);
+      await coach.sendText('it is good');
+      await expectFits('a mistake being put right');
+      await coach.endHelp();
+    }
+    await coach.showAnswer(coach.turns.last);
+    await expectFits('the answer');
     coach.isTyping = false;
 
     for (final lang in UiLang.values) {

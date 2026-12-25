@@ -36,6 +36,15 @@ export async function readNotebook(store: TiloraStore, userId: string): Promise<
   }));
 }
 
+/**
+ * The learner used a rule rightly in a talk, without being told to. That counts as a good review of
+ * what is due with this rule: it is worth more than a card turned over.
+ */
+export async function creditRule(store: TiloraStore, userId: string, rule: string): Promise<void> {
+  const due = (await readNotebook(store, userId)).filter((item) => item.due && item.rule === rule);
+  for (const { id } of due.slice(0, 5)) await reviewMistake(store, userId, id, 'good');
+}
+
 export async function reviewMistake(
   store: TiloraStore,
   userId: string,

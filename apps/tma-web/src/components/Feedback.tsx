@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import type { TranslationPack } from '../i18n/translations.ts';
 import { clarityOf } from '../lib/clarity.ts';
 import { markWords } from '../lib/markWords.ts';
@@ -13,13 +13,17 @@ export function SpokenLine(props: {
   text: string;
   words?: WordAssessment[];
   className?: string;
+  /** Places of words the learner is to look at again, see `wrongWords`. */
+  marked?: ReadonlySet<number>;
   selected?: WordAssessment | null;
   onPick?: (word: WordAssessment | null, text: string) => void;
 }) {
   return (
     <p className={`read ${props.className ?? ''}`} lang="en">
       {markWords(props.text, props.words).map(({ text, assessment }, idx) => {
-        const className = assessment ? `w ${assessment.color}` : 'w';
+        const className = ['w', assessment?.color, props.marked?.has(idx) && 'marked']
+          .filter(Boolean)
+          .join(' ');
         return (
           <span key={idx} style={{ '--i': idx } as CSSProperties}>
             {idx > 0 && ' '}
@@ -51,8 +55,11 @@ export function Feedback(props: {
   onReplayFeedback: (text: string) => Promise<void>;
   onPlayMine: (url: string) => void;
   onKept: () => void;
+  /** The mistake as long as the learner may still find it: then nothing here tells the answer. */
+  find: ReactNode;
 }) {
   const { turn, t, say } = props;
+  const isOpen = Boolean(props.find);
   const [replaying, setReplaying] = useState(false);
   const clarity = clarityOf(turn);
   const fixes = clarity === null ? [] : (turn.pinpointFixes ?? []);
@@ -85,7 +92,13 @@ export function Feedback(props: {
         )}
       </section>
 
-      {(turn.mistakes?.length ?? 0) > 0 && (
+      {isOpen && (
+        <section>
+          <h3>{t.mistakesHere}</h3>
+          {props.find}
+        </section>
+      )}
+      {!isOpen && (turn.mistakes?.length ?? 0) > 0 && (
         <section>
           <h3>{t.mistakesHere}</h3>
           {turn.mistakes?.map((mistake) => (
@@ -94,7 +107,7 @@ export function Feedback(props: {
         </section>
       )}
 
-      {turn.spokenFeedbackLocalized && (
+      {!isOpen && turn.spokenFeedbackLocalized && (
         <section>
           <p>{turn.spokenFeedbackLocalized}</p>
           <button
@@ -131,7 +144,7 @@ export function Feedback(props: {
         </section>
       )}
 
-      {turn.betterVariant && turn.betterVariant !== turn.heardText && (
+      {!isOpen && turn.betterVariant && turn.betterVariant !== turn.heardText && (
         <section>
           <h3>{t.betterTitle}</h3>
           <div className="phrase">
@@ -153,7 +166,7 @@ export function Feedback(props: {
         </section>
       )}
 
-      {(turn.alternativeVariants?.length ?? 0) > 0 && (
+      {!isOpen && (turn.alternativeVariants?.length ?? 0) > 0 && (
         <section>
           <h3>{t.variantsTitle}</h3>
           {turn.alternativeVariants?.map((variant) => (
@@ -176,7 +189,7 @@ export function Feedback(props: {
         </section>
       )}
 
-      {turn.userAudioUrl && (
+      {!isOpen && turn.userAudioUrl && (
         <section>
           <h3>{t.compareTitle}</h3>
           <div className="compare">

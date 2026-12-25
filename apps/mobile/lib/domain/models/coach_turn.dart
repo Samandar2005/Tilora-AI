@@ -29,14 +29,29 @@ class PinpointFix {
 
 /// Something said wrong, and how to say it.
 class Correction {
-  const Correction({required this.said, required this.correct, required this.why});
+  const Correction({required this.said, required this.correct, required this.why, this.hint = ''});
 
-  factory Correction.fromJson(Map<String, Object?> json) =>
-      Correction(said: json.text('said'), correct: json.text('correct'), why: json.text('why'));
+  factory Correction.fromJson(Map<String, Object?> json) => Correction(
+    said: json.text('said'),
+    correct: json.text('correct'),
+    why: json.text('why'),
+    hint: json.text('hint'),
+  );
 
   final String said;
   final String correct;
   final String why;
+
+  /// Makes the learner think without telling the answer; empty outside of talks.
+  final String hint;
+}
+
+/// How a mistake was settled: put right by the learner, or shown to them.
+enum MistakeEnd {
+  self,
+  shown;
+
+  static MistakeEnd? fromCode(Object? code) => values.where((it) => it.name == code).firstOrNull;
 }
 
 /// A voice made by the server.
@@ -163,6 +178,8 @@ class CoachTurn {
     this.review,
     this.isReviewing = false,
     this.simpler,
+    this.mistakeEnd,
+    this.nextHint = '',
   });
 
   /// A turn of a conversation that was saved, perhaps by the web app.
@@ -178,6 +195,7 @@ class CoachTurn {
       partnerReply: json.text('aiReply'),
       ideas: [for (final idea in json.objects('nextReplyIdeas')) idea.text('english')],
       simpler: json['simpler'] == null ? null : SimplerLine.fromJson(json.object('simpler')),
+      mistakeEnd: MistakeEnd.fromCode(json.object('fix')['by']),
       // Said in a live talk, where single sentences are not looked at
       review: json.flag('live')
           ? null
@@ -213,6 +231,18 @@ class CoachTurn {
   /// The partner's line in easier words, once the learner has asked for it.
   final SimplerLine? simpler;
 
+  /// How the mistake ended, or `null` while nobody has settled it.
+  final MistakeEnd? mistakeEnd;
+
+  /// A closer hint after a wrong try, or empty.
+  final String nextHint;
+
+  /// The mistake as long as the learner may still find it. Until then nothing shows the answer.
+  Correction? get openMistake {
+    final mistake = review?.mistakes.firstOrNull;
+    return mistake != null && mistake.hint.isNotEmpty && mistakeEnd == null ? mistake : null;
+  }
+
   CoachTurn reviewed(TurnReview? review, {String? learnerText}) => CoachTurn(
     id: id,
     learnerText: learnerText ?? this.learnerText,
@@ -221,6 +251,20 @@ class CoachTurn {
     ideas: ideas,
     review: review,
     simpler: simpler,
+    mistakeEnd: mistakeEnd,
+    nextHint: nextHint,
+  );
+
+  CoachTurn corrected(MistakeEnd? end, String hint) => CoachTurn(
+    id: id,
+    learnerText: learnerText,
+    typed: typed,
+    partnerReply: partnerReply,
+    ideas: ideas,
+    review: review,
+    simpler: simpler,
+    mistakeEnd: end,
+    nextHint: hint,
   );
 
   CoachTurn explained(SimplerLine simpler) => CoachTurn(
@@ -232,6 +276,8 @@ class CoachTurn {
     review: review,
     isReviewing: isReviewing,
     simpler: simpler,
+    mistakeEnd: mistakeEnd,
+    nextHint: nextHint,
   );
 }
 
@@ -264,12 +310,15 @@ class PartnerReplied extends TalkEvent {
 }
 
 class TurnReviewed extends TalkEvent {
-  const TurnReviewed({required this.turnId, required this.analysis});
+  const TurnReviewed({required this.turnId, required this.analysis, this.practisedRule = ''});
 
   final String turnId;
 
   /// `null` when it could not be made; the talk goes on without it.
   final Map<String, Object?>? analysis;
+
+  /// A rule that used to go wrong and was right this time, in the learner's language, or empty.
+  final String practisedRule;
 }
 
 /// A conversation that was saved, on any device.

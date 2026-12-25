@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { fixMistake } from '../services/mistakeFix.js';
 import { createHelp } from '../services/talkHelp.js';
 import { httpError, readClip, sentClip, type RouteKit } from './routeKit.js';
 
@@ -28,6 +29,30 @@ export function registerHelpRoutes(app: FastifyInstance, kit: RouteKit): void {
       mimeType: clip?.mimeType ?? '',
       text: body.text,
       threadId: body.threadId,
+      targetAccent: body.targetAccent ?? user.targetAccent,
+      uiLang: body.uiLang ?? user.uiLang,
+    });
+  });
+
+  /** The learner puts the mistake of a turn right: a clip, text, or giving up. */
+  app.post('/api/v1/coach/fix', async (req) => {
+    const user = await kit.requireUser(req);
+    const clip = req.isMultipart()
+      ? await readClip(req, (fields) => sentClip(kit, user.id, fields))
+      : null;
+    const body = Common.extend({
+      threadId: z.string().min(1).max(80),
+      turnId: z.string().min(1).max(80),
+      text: z.string().trim().max(400).default(''),
+      giveUp: z.boolean().default(false),
+    }).parse(clip?.fields ?? req.body ?? {});
+    if (!clip && !body.text && !body.giveUp) {
+      throw httpError(400, 'Audio fayl yoki matn topilmadi');
+    }
+    return fixMistake(kit, user, {
+      ...body,
+      audio: clip?.audio ?? null,
+      mimeType: clip?.mimeType ?? '',
       targetAccent: body.targetAccent ?? user.targetAccent,
       uiLang: body.uiLang ?? user.uiLang,
     });

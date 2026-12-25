@@ -1,4 +1,5 @@
 import { normalizeCefrLevel } from './cefrProgress.js';
+import { practiceMove, type Practice } from './rulePractice.js';
 import type { LiveCoachTurnMessage } from './uzbekAccentCalibration.js';
 
 /** An answer of this many words gives a partner little to go on. */
@@ -23,6 +24,8 @@ export function nextMove(params: {
   history: readonly LiveCoachTurnMessage[];
   heard: string;
   cefrLevel: string;
+  /** A rule to bring the learner back to; it needs a question, whatever came before. */
+  practice?: Practice | null;
 }): string {
   const said = params.history.filter((line) => line.role === 'ai').map((line) => line.text);
   let askedInARow = 0;
@@ -38,6 +41,7 @@ export function nextMove(params: {
   const answerFirst = asksSomething(params.heard)
     ? 'The learner asks you something: answer it first, from your own life. '
     : '';
+  if (params.practice) return `${answerFirst}${practiceMove(params.practice)}`;
   if (isBrief) {
     return `${answerFirst}The learner answers in a few words. Make it easier: tell one small thing about yourself, then offer a simple choice between two things.`;
   }

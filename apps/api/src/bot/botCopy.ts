@@ -31,6 +31,15 @@ export interface BotCopy {
   clear: (pct: number) => string;
   better: string;
   why: string;
+  /** Where a mistake is; the answer comes hidden below it. */
+  lookAgain: (said: string) => string;
+  answer: string;
+  fixMine: string;
+  fixAsk: string;
+  fixRight: string;
+  fixAgain: string;
+  /** A rule that used to go wrong was right this time. */
+  practised: (rule: string) => string;
   allGood: string;
 
   quizAsk: string;
@@ -96,6 +105,13 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     clear: (pct) => `Nutqingiz ${pct}% tushunarli.`,
     better: 'Tabiiyroq',
     why: 'Nega?',
+    lookAgain: (said) => `Shu yerda xato bor: <b>${said}</b>`,
+    answer: 'Javobi',
+    fixMine: 'Tuzataman',
+    fixAsk: 'To‘g‘risini ayting yoki yozing.',
+    fixRight: 'To‘g‘ri, o‘zingiz tuzatdingiz',
+    fixAgain: 'Hali emas.',
+    practised: (rule) => `Bu safar to‘g‘ri aytdingiz: ${rule}.`,
     allGood: 'Xato topilmadi.',
     quizAsk: 'Ma’nosi qaysi?',
     quizRight: 'To‘g‘ri',
@@ -162,6 +178,13 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     clear: (pct) => `Нутқингиз ${pct}% тушунарли.`,
     better: 'Табиийроқ',
     why: 'Нега?',
+    lookAgain: (said) => `Шу ерда хато бор: <b>${said}</b>`,
+    answer: 'Жавоби',
+    fixMine: 'Тузатаман',
+    fixAsk: 'Тўғрисини айтинг ёки ёзинг.',
+    fixRight: 'Тўғри, ўзингиз тузатдингиз',
+    fixAgain: 'Ҳали эмас.',
+    practised: (rule) => `Бу сафар тўғри айтдингиз: ${rule}.`,
     allGood: 'Хато топилмади.',
     quizAsk: 'Маъноси қайси?',
     quizRight: 'Тўғри',
@@ -227,6 +250,13 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     clear: (pct) => `Речь понятна на ${pct}%.`,
     better: 'Естественнее',
     why: 'Почему?',
+    lookAgain: (said) => `Здесь ошибка: <b>${said}</b>`,
+    answer: 'Ответ',
+    fixMine: 'Исправлю',
+    fixAsk: 'Скажите или напишите правильно.',
+    fixRight: 'Верно, вы исправили сами',
+    fixAgain: 'Пока нет.',
+    practised: (rule) => `На этот раз правильно: ${rule}.`,
     allGood: 'Ошибок нет.',
     quizAsk: 'Что это значит?',
     quizRight: 'Верно',
@@ -292,6 +322,13 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     clear: (pct) => `Your speech was ${pct}% clear.`,
     better: 'More natural',
     why: 'Why?',
+    lookAgain: (said) => `There is a mistake here: <b>${said}</b>`,
+    answer: 'The answer',
+    fixMine: 'I’ll fix it',
+    fixAsk: 'Say or write it correctly.',
+    fixRight: 'Right, you fixed it yourself',
+    fixAgain: 'Not yet.',
+    practised: (rule) => `Right this time: ${rule}.`,
     allGood: 'No mistakes found.',
     quizAsk: 'What does it mean?',
     quizRight: 'Right',

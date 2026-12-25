@@ -172,7 +172,7 @@ describe('What the bot says', () => {
         expect(text).not.toMatch(
           /undefined|NaN|\bL1\b|X-Ray|Rentgen|kvota|quota|\p{Extended_Pictographic}/iu,
         );
-        expect(text).not.toMatch(/[<&]/); // sent as HTML
+        expect(text.replace(/<\/?b>/g, '')).not.toMatch(/[<&]/); // sent as HTML
       }
     }
     expect(BOT_COPY.uz_latn.remind(0, 0, 0)).not.toContain('kutmoqda');
@@ -211,11 +211,12 @@ describe('A voice message', () => {
     expect(api.download).toHaveBeenCalledWith('f1');
     const [answer, correction] = texts();
     expect(answer.payload.text).toBe('Nice! What did you buy?');
-    expect(correction.payload.text).toContain('<s>I go to</s> → <b>I went to</b>');
+    expect(correction.payload.text).toContain('Shu yerda xato bor: <b>I go to</b>');
+    expect(correction.payload.text).toContain('Javobi: <tg-spoiler>I went to</tg-spoiler>');
     expect(correction.payload.text).toContain('81%');
     expect(correction.payload.text).toContain(HEARD);
-    const [why] = buttons(correction.payload);
-    expect(why.text).toBe('Nega?');
+    const [fix, why] = buttons(correction.payload);
+    expect([fix.text, why.text]).toEqual(['Tuzataman', 'Nega?']);
     expect(Buffer.byteLength(why.callback_data ?? '')).toBeLessThanOrEqual(64);
     const user = await learner();
     expect((await store.listMistakes(user.id))[0]).toMatchObject({ said: 'I go to' });
@@ -340,10 +341,38 @@ describe('A voice message', () => {
     expect(await store.listChatThreads((await learner()).id)).toHaveLength(0);
   });
 
+  it('lets the learner put a mistake right, with a closer hint each time', async () => {
+    const { bot, message, press, texts, store, learner } = await setup();
+    const copy = BOT_COPY.uz_latn;
+    const ownFix = async () => {
+      await bot.handle(message(voice));
+      const [fix] = buttons(texts().at(-1)!.payload);
+      await bot.handle(press(fix.callback_data ?? ''));
+      expect(texts().at(-1)?.payload.text).toBe(copy.fixAsk);
+    };
+    await ownFix();
+    await bot.handle(message({ text: 'I go to the market' }));
+    expect(texts().at(-1)?.payload.text).toBe(`${copy.fixAgain} I w… to`);
+    await bot.handle(message({ text: 'I went to the market' }));
+    expect(texts().at(-1)?.payload.text).toBe(`${copy.fixRight}: <b>I went to</b>`);
+
+    await ownFix();
+    await bot.handle(message({ text: 'I go to' }));
+    await bot.handle(message(voice)); // aloud, and wrong again
+    expect(texts().at(-1)?.payload.text).toBe(
+      `Eshitganim: <i>${HEARD}</i>\n\nJavobi: <b>I went to</b>\no‘tgan zamon`,
+    );
+    const [thread] = await store.listChatThreads((await learner()).id);
+    expect(thread.turnsJson.map((turn) => turn.fix?.by)).toEqual(['self', 'shown']);
+    // After that a message is an answer again
+    await bot.handle(message({ text: 'We bought some apples' }));
+    expect((await store.listChatThreads((await learner()).id))[0].turnsJson).toHaveLength(3);
+  });
+
   it('explains a mistake when asked why', async () => {
     const { bot, message, press, texts } = await setup();
     await bot.handle(message(voice));
-    const [why] = buttons(texts().at(-1)!.payload);
+    const [, why] = buttons(texts().at(-1)!.payload);
     await bot.handle(press(why.callback_data ?? ''));
     expect(texts().at(-1)?.payload.text).toBe(
       'Yesterday o‘tgan zamon &lt;went&gt;.\n\n<b>I saw him.</b>\nKo‘rdim.',

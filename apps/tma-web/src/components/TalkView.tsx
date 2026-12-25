@@ -7,6 +7,7 @@ import {
   fetchChatThreadDetail,
   fetchChatThreads,
   fetchPartners,
+  fixMistake,
   openTalk,
   readSavedThreadId,
   saveActiveThreadId,
@@ -28,6 +29,7 @@ import {
   stopActiveAudioPlayback,
 } from '../lib/speechFallback.ts';
 import { readStored, writeStored } from '../lib/storage.ts';
+import { openMistake, wrongWords } from '../lib/ownMistake.ts';
 import { split } from '../lib/split.tsx';
 import { isRunning } from '../lib/talkAge.ts';
 import { useFollowEnd } from '../lib/useFollowEnd.ts';
@@ -49,6 +51,7 @@ import type {
   UserVocabWord,
 } from '../types.ts';
 import { Feedback, SpokenLine } from './Feedback.tsx';
+import { FindMistake, FixingStrip, SettledMistake } from './OwnMistake.tsx';
 import { AskingStrip, GivenPhrases, SimplerLines } from './TalkHelp.tsx';
 import { LiveInvite } from './LiveInvite.tsx';
 import { Icon } from './Icon.tsx';
@@ -93,6 +96,8 @@ const TOPICS = [
   'ielts_dtm',
 ] as const;
 type Topic = (typeof TOPICS)[number];
+/** What the next words are for when they are not an answer: a question, or a mistake put right. */
+type Aside = { kind: 'ask' } | { kind: 'fix'; turnId: string };
 type OpenSheet = 'settings' | 'history' | 'feedback' | 'summary' | null;
 
 const SPEAK_FEEDBACK_KEY = 'tilora_speak_feedback_v1';
@@ -145,8 +150,7 @@ export function TalkView(props: TalkViewProps) {
   const [note, setNote] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  /** The next thing said or typed is a question in the learner's own language. */
-  const [asking, setAsking] = useState(false);
+  const [aside, setAside] = useState<Aside | null>(null);
   const [given, setGiven] = useState<HowToSay | null>(null);
   const [typing, setTyping] = useState(false);
 
@@ -159,10 +163,10 @@ export function TalkView(props: TalkViewProps) {
   const audioUrlsRef = useRef<Set<string>>(new Set());
   const busyRef = useRef(false);
   const activeRef = useRef(false);
-  const askingRef = useRef(false);
-  askingRef.current = asking;
-  /** The microphone was opened for a question only. */
-  const micForQuestionRef = useRef(false);
+  const asideRef = useRef<Aside | null>(null);
+  asideRef.current = aside;
+  /** The microphone was opened for this only, and is closed after it. */
+  const micForAsideRef = useRef(false);
   const mountedRef = useRef(true);
   const latestTurnRef = useRef('');
   const phaseRef = useRef<CoachPhase>('idle');
@@ -219,7 +223,7 @@ export function TalkView(props: TalkViewProps) {
     setSelectedTurnId(null);
     setNote(null);
     setErrorMsg(null);
-    void stopAsking();
+    void endAside();
     setGiven(null);
   };
 
@@ -233,7 +237,7 @@ export function TalkView(props: TalkViewProps) {
     setOwnTopic(detail.customContext || '');
     if (detail.partner) setPartnerId(detail.partner);
     setPendingRepair(detail.pendingRepair || '');
-    void stopAsking();
+    void endAside();
     setGiven(null);
     setHistory(detail.historyJson ?? []);
     setTurns(detail.turnsJson ?? []);
@@ -351,11 +355,13 @@ export function TalkView(props: TalkViewProps) {
     }
     if (userProgress) props.onProgressUpdated(userProgress);
     if (usedLearnedWords.length > 0) props.onVocabUsedInChat();
-    if (userProgress?.leveledUp || a?.turn_status === 'fixed_and_continue') {
+    if (userProgress?.leveledUp || event.practisedRule || a?.turn_status === 'fixed_and_continue') {
       celebrate(document.querySelector('.stage, .composer'));
     }
     if (userProgress?.leveledUp) {
       setNote(t.levelUp(userProgress.previousCefr, userProgress.currentCefr));
+    } else if (event.practisedRule) {
+      setNote(t.practised(event.practisedRule));
     } else if (a?.turn_status === 'fixed_and_continue') {
       setNote(t.fixedNote);
     } else if (usedLearnedWords.length > 0) {
@@ -448,7 +454,9 @@ export function TalkView(props: TalkViewProps) {
           triggerHaptic('success');
           onAnswer();
         } else if (event.type === 'analysis') {
-          feedback = event.analysis?.spoken_feedback_localized ?? '';
+          // The explanation would tell what the learner is about to find
+          feedback =
+            event.analysis?.mistakes?.[0]?.hint ?? event.analysis?.spoken_feedback_localized ?? '';
           applyAnalysis(event);
         }
       },
@@ -617,23 +625,24 @@ export function TalkView(props: TalkViewProps) {
     vadRef.current = null;
   };
 
-  const stopAsking = async () => {
-    setAsking(false);
-    if (!micForQuestionRef.current) return;
-    micForQuestionRef.current = false;
+  const endAside = async () => {
+    setAside(null);
+    if (!micForAsideRef.current) return;
+    micForAsideRef.current = false;
     await closeMic();
     if (!busyRef.current) setPhase('idle');
   };
 
-  /** "How do I say…?": the next words are in the learner's own language. */
-  const askHow = async () => {
+  /** The next words are no answer to the partner. */
+  const beginAside = async (next: Aside) => {
     if (busyRef.current) return;
     setGiven(null);
     setErrorMsg(null);
-    setAsking(true);
+    setNote(null);
+    setAside(next);
     if (typing || activeRef.current) return;
     await toggleSession();
-    micForQuestionRef.current = activeRef.current;
+    micForAsideRef.current = activeRef.current;
     if (!activeRef.current) setTyping(true); // no microphone: it can be written
   };
 
@@ -653,20 +662,51 @@ export function TalkView(props: TalkViewProps) {
       }
     });
     if (!mountedRef.current) return isFound;
-    await stopAsking();
-    if (needsWriting) setAsking(true); // the text field has been opened for it
+    await endAside();
+    if (needsWriting) setAside({ kind: 'ask' }); // the text field has been opened for it
     return isFound;
   };
 
+  /** A try to put the mistake of a turn right, or the wish to see the answer. */
+  const settleMistake = async (
+    turnId: string,
+    attempt: { clip?: SpokenClip; text?: string; giveUp?: boolean },
+  ): Promise<boolean> => {
+    const { token, uiLang } = props;
+    let isOver = false;
+    const isDone = await whileWaiting(async () => {
+      const threadId = activeThreadId ?? '';
+      const result = await fixMistake({ token, ...attempt, threadId, turnId, uiLang });
+      if (!mountedRef.current) return;
+      isOver = result.by !== null;
+      const { by, tries, hint } = result;
+      setTurns((prev) =>
+        prev.map((turn) =>
+          turn.id === turnId ? { ...turn, fix: { by, tries }, nextHint: hint } : turn,
+        ),
+      );
+      triggerHaptic(by === 'self' ? 'success' : 'light');
+      if (by !== 'self') return;
+      celebrate(document.querySelector('.stage, .composer'));
+      // Beside the sentence it stands anyway, but on a low screen that has gone up
+      if (window.matchMedia('(max-height: 700px)').matches) setNote(t.fixSelf);
+    });
+    // A wrong try leaves the microphone open for the next one
+    if (mountedRef.current && (isOver || !isDone)) await endAside();
+    return isDone;
+  };
+
   utteranceHandlerRef.current = async (clip, durationSec) => {
-    if (askingRef.current) await findWords({ clip });
+    const now = asideRef.current;
+    if (now?.kind === 'ask') await findWords({ clip });
+    else if (now?.kind === 'fix') await settleMistake(now.turnId, { clip });
     else await runTurn({ clip, durationSec });
   };
 
   const toggleSession = async () => {
     if (activeRef.current) {
-      micForQuestionRef.current = false;
-      setAsking(false);
+      micForAsideRef.current = false;
+      setAside(null);
       await closeMic();
       setPhase('idle');
       return;
@@ -755,6 +795,29 @@ export function TalkView(props: TalkViewProps) {
     </div>
   );
 
+  /** The mistake of a turn while the learner may still find it, or `null`. */
+  const findFor = (turn: ChatTurnItem) => {
+    const mistake = openMistake(turn);
+    return (
+      mistake && (
+        <FindMistake
+          t={t}
+          turn={turn}
+          mistake={mistake}
+          disabled={busy}
+          isFixing={aside?.kind === 'fix' && aside.turnId === turn.id}
+          onFix={() => {
+            setOpenSheet(null);
+            void beginAside({ kind: 'fix', turnId: turn.id });
+          }}
+          onShow={() => void settleMistake(turn.id, { giveUp: true })}
+        />
+      )
+    );
+  };
+  const fixing = aside?.kind === 'fix' && turns.find((turn) => turn.id === aside.turnId);
+  const wrongPart = fixing ? fixing.mistakes?.[0] : undefined;
+
   const feedbackFor = (turn: ChatTurnItem) => (
     <Feedback
       key={turn.id}
@@ -765,6 +828,7 @@ export function TalkView(props: TalkViewProps) {
       onReplayFeedback={playFeedback}
       onPlayMine={(url) => void playAudioUrl(url)}
       onKept={props.onVocabUsedInChat}
+      find={findFor(turn)}
     />
   );
 
@@ -907,6 +971,7 @@ export function TalkView(props: TalkViewProps) {
                   isShown={selectedTurnId === turn.id}
                   t={t}
                   say={partnerSay}
+                  find={findFor(turn)}
                   help={
                     idx === turns.length - 1 && activeThreadId ? (
                       <SimplerLines
@@ -975,13 +1040,25 @@ export function TalkView(props: TalkViewProps) {
           }
           footnote={t.shortcutHint}
           typing={{ is: typing, set: setTyping }}
-          placeholder={asking ? t.howPlaceholder : undefined}
+          placeholder={aside?.kind === 'ask' ? t.howPlaceholder : undefined}
           onSendText={(text) =>
-            asking ? findWords({ text }) : runTurn({ textInput: text, durationSec: 0 })
+            aside?.kind === 'ask'
+              ? findWords({ text })
+              : aside?.kind === 'fix'
+                ? settleMistake(aside.turnId, { text })
+                : runTurn({ textInput: text, durationSec: 0 })
           }
         >
-          {asking ? (
-            <AskingStrip t={t} typing={typing} onClose={() => void stopAsking()} />
+          {aside?.kind === 'ask' ? (
+            <AskingStrip t={t} typing={typing} onClose={() => void endAside()} />
+          ) : fixing && wrongPart ? (
+            <FixingStrip
+              t={t}
+              typing={typing}
+              said={wrongPart.said}
+              hint={fixing.nextHint || wrongPart.hint || ''}
+              onClose={() => void endAside()}
+            />
           ) : given ? (
             <GivenPhrases
               token={props.token}
@@ -1049,8 +1126,21 @@ export function TalkView(props: TalkViewProps) {
             lastTurn && (
               <div className="ideas">
                 <div className="ideas-head">
+                  {openMistake(lastTurn) && (
+                    <button
+                      type="button"
+                      className="btn plain small low-only"
+                      onClick={() => void beginAside({ kind: 'fix', turnId: lastTurn.id })}
+                    >
+                      {t.fixOne}
+                    </button>
+                  )}
                   <p>{ideas.length > 0 && t.ideasTitle}</p>
-                  <button type="button" className="btn plain small" onClick={() => void askHow()}>
+                  <button
+                    type="button"
+                    className="btn plain small"
+                    onClick={() => void beginAside({ kind: 'ask' })}
+                  >
                     <Icon name="bulb" size={17} />
                     {t.howAsk}
                   </button>
@@ -1221,6 +1311,8 @@ function TurnView(props: {
   isShown: boolean;
   t: TranslationPack;
   say: Say;
+  /** The mistake, while the learner may still find it. */
+  find: ReactNode;
   /** For a line that was not understood. */
   help: ReactNode;
   onOpen: () => void;
@@ -1238,11 +1330,16 @@ function TurnView(props: {
           <SpokenLine
             text={turn.heardText || turn.intendedEnglish}
             words={clarity === null ? [] : turn.words}
+            marked={
+              props.find && mistake
+                ? wrongWords(turn.heardText || turn.intendedEnglish, mistake.said)
+                : undefined
+            }
           />
-          {props.isLast && mistake ? (
-            <p className="learner-fix">
-              <s lang="en">{mistake.said}</s> <b lang="en">{mistake.correct}</b>
-            </p>
+          {props.isLast && props.find ? (
+            <div className="learner-fix">{props.find}</div>
+          ) : props.isLast && mistake ? (
+            <SettledMistake t={t} turn={turn} mistake={mistake} />
           ) : (
             props.isLast &&
             fix && (

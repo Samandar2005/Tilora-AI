@@ -10,6 +10,7 @@ import { createAnonymousSessionUuid, runWithPiiVault } from '../security/piiFilt
 import { ensureDailyWords } from '../services/dailyWords.js';
 import { readInvitation } from '../services/groups.js';
 import { QuotaExceededError, type QuotaGuard } from '../services/quotaGuard.js';
+import { fixMistake } from '../services/mistakeFix.js';
 import { createHelp } from '../services/talkHelp.js';
 import { openTalk } from '../services/talkOpening.js';
 import { createTalk, type TalkEvent, type TurnRequest } from '../services/talkTurn.js';
@@ -208,16 +209,23 @@ const SAME_TALK_MS = 6 * 60 * 60 * 1000;
 const REMINDER_HOURS = [8, 13, 19, 21];
 const QUIZ_CHOICES = 4;
 
-/** The correction that follows an answer: mistakes first, then a sound, then a better way to say it. */
+/**
+ * The correction that follows an answer: a mistake first, then a sound, then a better way to say it.
+ * The answer to a mistake is hidden until it is tapped: who finds it alone remembers it.
+ */
 export function describeAnalysis(
   analysis: LiveVoiceAnalysis,
   said: string,
   copy: BotCopy,
 ): { text: string; hasMistake: boolean } {
   const lines: string[] = [];
-  for (const mistake of analysis.mistakes) {
+  const mistake = analysis.mistakes[0];
+  if (mistake) {
     lines.push(
-      `<s>${escapeHtml(mistake.said)}</s> → <b>${escapeHtml(mistake.correct)}</b>${mistake.why ? `\n${escapeHtml(mistake.why)}` : ''}`,
+      [copy.lookAgain(escapeHtml(mistake.said)), mistake.hint && escapeHtml(mistake.hint)]
+        .filter(Boolean)
+        .join('\n'),
+      `${copy.answer}: <tg-spoiler>${escapeHtml(mistake.correct)}</tg-spoiler>`,
     );
   }
   const heardVoice = analysis.intelligibility_pct !== null;
@@ -228,14 +236,19 @@ export function describeAnalysis(
     );
   }
   const better = analysis.better_native_variant;
-  if (analysis.mistakes.length === 0 && better && better !== said) {
+  if (!mistake && better && better !== said) {
     lines.push(`${copy.better}: <b>${escapeHtml(better)}</b>`);
   }
   if (lines.length === 0) lines.push(copy.allGood);
   if (heardVoice) lines.push(copy.clear(Math.round(analysis.intelligibility_pct ?? 0)));
-  return { text: lines.join('\n\n'), hasMistake: analysis.mistakes.length > 0 };
+  return { text: lines.join('\n\n'), hasMistake: mistake !== undefined };
 }
 
+interface Aside {
+  since: number;
+  /** The turn whose mistake is put right; without one it is "how do I say…?". */
+  fix?: { threadId: string; turnId: string };
+}
 type SpeakOptions = { caption?: string; speed?: number } & Record<string, unknown>;
 
 export interface TiloraBot {
@@ -256,8 +269,8 @@ export function createBot(options: {
   const { store } = kit;
   const talk = createTalk(kit);
   const help = createHelp(kit);
-  /** Chats whose next message is a question in the learner's own language, and since when. */
-  const asking = new Map<number, number>();
+  /** Chats whose next message is no answer: a question, or a mistake put right; and since when. */
+  const aside = new Map<number, Aside>();
   const toVoice = options.toVoice ?? transcodeToOggInRam;
   const random = options.random ?? Math.random;
 
@@ -300,7 +313,7 @@ export function createBot(options: {
   /** Begins a new talk: the partner says the first line. */
   const beginTalk = async (chatId: number, user: UserRecord, partner = '') => {
     await api.call('sendChatAction', { chat_id: chatId, action: 'record_voice' });
-    asking.delete(chatId);
+    aside.delete(chatId);
     const { text, thread, turnId } = await openTalk(kit, user, {
       partner,
       context: '',
@@ -335,15 +348,54 @@ export function createBot(options: {
     });
   };
 
+  const expect = (chatId: number, fix?: Aside['fix']) => {
+    aside.set(chatId, { since: Date.now(), fix });
+    if (aside.size > 5_000) aside.delete(aside.keys().next().value!);
+  };
+  const takeAside = (chatId: number): Aside | null => {
+    const found = aside.get(chatId);
+    aside.delete(chatId);
+    return found && Date.now() - found.since < HELP_MS ? found : null;
+  };
   const askHow = async (chatId: number, user: UserRecord) => {
-    asking.set(chatId, Date.now());
-    if (asking.size > 5_000) asking.delete(asking.keys().next().value!);
+    expect(chatId);
     await send(chatId, BOT_COPY[user.uiLang].howAsk);
   };
-  const isAsking = (chatId: number) => {
-    const since = asking.get(chatId);
-    asking.delete(chatId);
-    return since !== undefined && Date.now() - since < HELP_MS;
+
+  /** The learner's own correction of a mistake, judged. */
+  const answerFix = async (
+    chatId: number,
+    user: UserRecord,
+    fix: NonNullable<Aside['fix']>,
+    attempt: { audio: Buffer | null; mimeType?: string; text: string },
+  ) => {
+    const copy = BOT_COPY[user.uiLang];
+    const thread = await store.getChatThread(user.id, fix.threadId);
+    const mistake = thread?.turnsJson.find((turn) => turn.id === fix.turnId)?.mistakes?.[0];
+    if (!mistake) return; // the talk was deleted
+    const { by, hint, heard } = await fixMistake(kit, user, {
+      ...fix,
+      ...attempt,
+      mimeType: attempt.mimeType ?? 'audio/ogg',
+      giveUp: false,
+      targetAccent: user.targetAccent,
+      uiLang: user.uiLang,
+    });
+    if (!by) expect(chatId, fix); // the next message is another try
+    const right = `<b>${escapeHtml(mistake.correct)}</b>`;
+    await send(
+      chatId,
+      [
+        attempt.audio && `${copy.heard}: <i>${escapeHtml(heard)}</i>`,
+        by === 'self'
+          ? `${copy.fixRight}: ${right}`
+          : by === 'shown'
+            ? `${copy.answer}: ${right}\n${escapeHtml(mistake.why)}`
+            : `${copy.fixAgain} ${escapeHtml(hint)}`,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    );
   };
 
   /** Answers "how do I say…?": two ways, and the learner says one of them. */
@@ -376,7 +428,7 @@ export function createBot(options: {
     } catch (err) {
       const code = (err as { publicCode?: string }).publicCode;
       if (code !== 'WRITE_INSTEAD' && code !== 'NOT_UNDERSTOOD') throw err;
-      asking.set(chatId, Date.now()); // the next message is another try
+      expect(chatId); // the next message is another try
       await send(chatId, code === 'WRITE_INSTEAD' ? copy.howWrite : copy.howAgain);
     }
   };
@@ -433,9 +485,17 @@ export function createBot(options: {
       if (event.type === 'analysis' && event.analysis) {
         const { text, hasMistake } = describeAnalysis(event.analysis, heard, copy);
         const quote = input.audio ? `${copy.heard}: <i>${escapeHtml(heard)}</i>\n\n` : '';
-        const why = [{ text: copy.why, callback_data: `why|${threadId}|${event.turnId}` }];
+        const praise = event.practisedRule ? `${copy.practised(event.practisedRule)}\n\n` : '';
+        const why = [
+          { text: copy.fixMine, callback_data: `fix|${threadId}|${event.turnId}` },
+          { text: copy.why, callback_data: `why|${threadId}|${event.turnId}` },
+        ];
         sending = sending.then(() =>
-          send(chatId, `${quote}${text}`, hasMistake ? { reply_markup: keyboard(why) } : {}),
+          send(
+            chatId,
+            `${quote}${praise}${text}`,
+            hasMistake ? { reply_markup: keyboard(why) } : {},
+          ),
         );
       }
     };
@@ -579,7 +639,11 @@ export function createBot(options: {
         else if (data.startsWith('why|')) await explain(chatId, user, data);
         else if (data === 'talk:new') await beginTalk(chatId, user);
         else if (data === 'how:ask') await askHow(chatId, user);
-        else if (data.startsWith('simple|')) await saySimpler(chatId, user, data);
+        else if (data.startsWith('fix|')) {
+          const [, threadId, turnId] = data.split('|');
+          expect(chatId, { threadId, turnId });
+          await send(chatId, copy.fixAsk);
+        } else if (data.startsWith('simple|')) await saySimpler(chatId, user, data);
         else if (data.startsWith('partner:')) await choosePartner(chatId, user, data.slice(8));
         return;
       }
@@ -588,14 +652,16 @@ export function createBot(options: {
           await send(chatId, copy.tooLong);
           return;
         }
-        const isQuestion = isAsking(chatId);
+        const instead = takeAside(chatId);
         await api.call('sendChatAction', {
           chat_id: chatId,
-          action: isQuestion ? 'typing' : 'record_voice',
+          action: instead ? 'typing' : 'record_voice',
         });
         const audio = await api.download(message.voice.file_id);
-        if (isQuestion) {
-          await answerHow(chatId, user, { audio, mimeType: message.voice.mime_type, text: '' });
+        if (instead) {
+          const spoken = { audio, mimeType: message.voice.mime_type, text: '' };
+          if (instead.fix) await answerFix(chatId, user, instead.fix, spoken);
+          else await answerHow(chatId, user, spoken);
           return;
         }
         await converse(chatId, user, {
@@ -613,15 +679,18 @@ export function createBot(options: {
       else if (command === '/how') {
         // "/how ertaga kela olmayman" asks at once
         const question = text.replace(/^\S+\s*/, '').slice(0, 400);
-        asking.delete(chatId);
+        aside.delete(chatId);
         if (question) await answerHow(chatId, user, { audio: null, text: question });
         else await askHow(chatId, user);
       } else if (command === '/quiz') await askWord(chatId, user);
       else if (command === '/remind') await setReminder(chatId, user, 'ask');
       else if (text && !text.startsWith('/')) {
         await api.call('sendChatAction', { chat_id: chatId, action: 'typing' });
-        if (isAsking(chatId)) {
-          await answerHow(chatId, user, { audio: null, text: text.slice(0, 400) });
+        const instead = takeAside(chatId);
+        if (instead) {
+          const written = { audio: null, text: text.slice(0, 400) };
+          if (instead.fix) await answerFix(chatId, user, instead.fix, written);
+          else await answerHow(chatId, user, written);
           return;
         }
         await converse(chatId, user, {

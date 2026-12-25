@@ -356,8 +356,17 @@ describe.each([
         status: 'learning',
       });
       expect(reviewed).toMatchObject({ intervalDays: 6, lastUsedAt: '2026-12-25T05:00:00.000Z' });
-      const again = await store.noteMistake(user.id, { ...slip, said: 'I go, yesterday!' });
+      const again = await store.noteMistake(user.id, {
+        ...slip,
+        said: 'I go, yesterday!',
+        rule: 'past_simple',
+        hint: 'only for the talk',
+      });
       expect(again).toMatchObject({ id: first.id, seenCount: 2, intervalDays: 1, easeFactor: 2.6 });
+      expect(again.rule).toBe('past_simple');
+      expect(again).not.toHaveProperty('hint');
+      // One that comes without a rule keeps the one there is
+      expect((await store.noteMistake(user.id, slip)).rule).toBe('past_simple');
       await store.noteMistake(user.id, { ...slip, said: 'she go', correct: 'she goes' });
       expect((await opened.reopen().listMistakes(user.id)).map((m) => m.said)).toEqual([
         'she go',

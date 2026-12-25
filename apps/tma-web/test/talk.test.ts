@@ -1,13 +1,15 @@
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KeepPhrase, MistakeCard, Why } from '../src/components/Correction.tsx';
-import { Feedback } from '../src/components/Feedback.tsx';
+import { Feedback, SpokenLine } from '../src/components/Feedback.tsx';
+import { FindMistake, FixingStrip, SettledMistake } from '../src/components/OwnMistake.tsx';
 import { AskingStrip, GivenPhrases, SimplerLines } from '../src/components/TalkHelp.tsx';
 import { TalkStart } from '../src/components/TalkStart.tsx';
 import { loadLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
 import { ApiError, readLines, sendTalkTurn } from '../src/lib/apiClient.ts';
 import { errorText } from '../src/lib/errorText.ts';
+import { openMistake, wrongWords } from '../src/lib/ownMistake.ts';
 import { isRunning } from '../src/lib/talkAge.ts';
 import type { Say } from '../src/lib/useSay.ts';
 import type { ChatThreadSummary, ChatTurnItem, Partner, TalkEvent, UiLang } from '../src/types.ts';
@@ -110,7 +112,7 @@ describe('Feedback on a turn', () => {
     intelligibilityPct: 82,
     cefr: 'B1',
   };
-  const show = (over: Partial<ChatTurnItem>, uiLang: UiLang = 'uz_latn') =>
+  const show = (over: Partial<ChatTurnItem>, uiLang: UiLang = 'uz_latn', find: ReactNode = null) =>
     renderToStaticMarkup(
       createElement(Feedback, {
         token: 't',
@@ -120,8 +122,23 @@ describe('Feedback on a turn', () => {
         onReplayFeedback: async () => undefined,
         onPlayMine: () => undefined,
         onKept: () => undefined,
+        find,
       }),
     );
+
+  it('does not tell the answer while the learner may still find it', () => {
+    const open = {
+      spokenFeedbackLocalized: '“went” kerak edi',
+      pinpointFixes: [{ word: 'work', wrong_part: 'w', how_to_fix_uz: 'Lab' }],
+      userAudioUrl: 'blob:x',
+    };
+    const html = show(open, 'uz_latn', 'HINT');
+    expect(html).toContain('HINT');
+    expect(html).not.toContain('went');
+    expect(html).not.toContain('I was at work');
+    expect(html).toContain('Lab'); // the sounds are another matter
+    expect(show(open)).toContain('“went” kerak edi');
+  });
 
   it('shows each mistake with its reason, a question and a way to keep phrases', () => {
     for (const uiLang of LANGS) {
@@ -333,6 +350,87 @@ describe('Help in the middle of a talk', () => {
       const t = TRANSLATIONS[uiLang];
       expect(errorText(new ApiError(503, 'WRITE_INSTEAD', 'x'), t)).toBe(t.errWriteInstead);
       expect(errorText(new ApiError(422, 'NOT_UNDERSTOOD', 'x'), t)).toBe(t.errNotUnderstood);
+    }
+  });
+});
+
+describe('A mistake the learner finds', () => {
+  const nothing = () => undefined;
+  const mistake = {
+    said: 'I go to',
+    correct: 'I went to',
+    why: 'O‘tgan zamon kerak',
+    kind: 'grammar' as const,
+    hint: 'Bu qachon bo‘lgan?',
+  };
+  const turn = {
+    id: 't1',
+    heardText: 'Yesterday, I go to work',
+    mistakes: [mistake],
+  } as ChatTurnItem;
+
+  it('is open until it is settled, and in old talks never', () => {
+    expect(openMistake(turn)).toBe(mistake);
+    expect(openMistake({ ...turn, fix: { by: null, tries: 1 } })).toBe(mistake);
+    expect(openMistake({ ...turn, fix: { by: 'self', tries: 1 } })).toBeNull();
+    expect(openMistake({ ...turn, mistakes: [{ ...mistake, hint: undefined }] })).toBeNull();
+    expect(openMistake({ ...turn, mistakes: [] })).toBeNull();
+  });
+
+  it('is marked where it stands', () => {
+    expect([...wrongWords('Yesterday, I go to work', 'I go to')]).toEqual([1, 2, 3]);
+    expect([...wrongWords('He don’t like it.', "don't like")]).toEqual([1, 2]);
+    expect(wrongWords('Something else', 'I go to').size).toBe(0);
+    expect(wrongWords('Something else', '').size).toBe(0);
+    expect(
+      renderToStaticMarkup(
+        createElement(SpokenLine, { text: turn.heardText, marked: new Set([2]) }),
+      ).split('marked'),
+    ).toHaveLength(2);
+  });
+
+  it('comes with a hint and a choice, and the answer only at the end', () => {
+    for (const uiLang of LANGS) {
+      const t = TRANSLATIONS[uiLang];
+      const find = (over: Partial<ChatTurnItem>, isFixing = false) =>
+        renderToStaticMarkup(
+          createElement(FindMistake, {
+            t,
+            turn: { ...turn, ...over },
+            mistake,
+            disabled: false,
+            isFixing,
+            onFix: nothing,
+            onShow: nothing,
+          }),
+        );
+      expect(find({})).toContain(mistake.hint);
+      expect(find({})).toContain(t.fixMine);
+      expect(find({})).toContain(t.fixShow);
+      expect(find({})).not.toContain('went');
+      expect(find({ nextHint: 'I w… to' }, true)).toContain('I w… to');
+      expect(find({}, true)).not.toContain('<button');
+
+      const settled = (by: 'self' | 'shown') =>
+        renderToStaticMarkup(
+          createElement(SettledMistake, { t, turn: { ...turn, fix: { by, tries: 1 } }, mistake }),
+        );
+      expect(settled('self')).toContain(t.fixSelf);
+      expect(settled('self')).not.toContain(mistake.why);
+      expect(settled('shown')).toContain(mistake.why);
+      expect(settled('shown')).toContain('I went to');
+      const strip = renderToStaticMarkup(
+        createElement(FixingStrip, {
+          t,
+          typing: true,
+          said: mistake.said,
+          hint: mistake.hint,
+          onClose: nothing,
+        }),
+      );
+      expect(strip).toContain(t.fixType);
+      expect(strip).not.toContain('went');
+      expect(t.practised('X')).toContain('X');
     }
   });
 });

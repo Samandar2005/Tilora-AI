@@ -1,10 +1,13 @@
 import { env } from '../config/env.js';
 import type { UserProgressSnapshot } from '../domain/cefrProgress.js';
+import { ruleOf } from '../domain/grammarRules.js';
 import { isOwnLanguageSample } from '../domain/learnerText.js';
 import { levelBelow } from '../domain/levelGuide.js';
 import { realMistakes } from '../domain/mistakes.js';
 import { partnerOf, withoutIntroduction } from '../domain/partners.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
+import { ruleToPractise } from '../domain/rulePractice.js';
+import { chooseMistake, hintFor } from '../domain/selfCorrection.js';
 import { recallTalk, RECENT_TALK_LINES } from '../domain/talkMemory.js';
 import type { LiveCoachTurnMessage } from '../domain/uzbekAccentCalibration.js';
 import type { DualVoiceTurnResult, LiveVoiceAnalysis } from '../integrations/liveVoiceCoach.js';
@@ -15,7 +18,7 @@ import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import type { ChatThreadRecord, UserRecord } from '../store/tiloraStore.js';
 import { saveOptInTrainingSample } from '../training/datasetCollector.js';
 import { applyUserTurnProgression } from './accountService.js';
-import { noteMistakes } from './mistakeNotebook.js';
+import { creditRule, noteMistakes, readNotebook } from './mistakeNotebook.js';
 import type { DailyQuotaState } from './quotaGuard.js';
 import { choosePartner, memoryForTalk } from './talkOpening.js';
 import { completeTurn, openTurn, splitContext } from './talkThread.js';
@@ -70,6 +73,8 @@ export type TalkEvent =
       analysis: LiveVoiceAnalysis | null;
       userProgress: UserProgressSnapshot | null;
       usedLearnedWords: Array<{ id: string; word: string; usageCountInChat: number }>;
+      /** A rule that used to go wrong and was right this time, in the learner's language. */
+      practisedRule: string | null;
     };
 
 export const threadInfo = (thread: ChatThreadRecord): ThreadInfo => ({
@@ -159,6 +164,7 @@ export function createTalk(kit: RouteKit) {
       })),
       targetAccent: p.turn.targetAccent,
       uiLang: p.turn.uiLang,
+      practised: ruleOf(p.thread?.turnsJson.at(-1)?.practises)?.en,
       skipTts: p.turn.skipTts,
       sessionUuid: p.sessionUuid,
       llmFallbackFn: kit.generate,
@@ -220,8 +226,23 @@ export function createTalk(kit: RouteKit) {
         ...(last?.givenPhrases ?? []),
       ]);
     // Only what the learner really said is a mistake, and only in their own sentences
-    analysis.mistakes = isOwnLanguage ? realMistakes(analysis.mistakes, said, 2) : [];
-    await noteMistakes(store, userId, analysis.mistakes, 'talk');
+    const found = isOwnLanguage ? realMistakes(analysis.mistakes, said, 2) : [];
+    // One is enough to think about; the other one waits in the notebook
+    const notebook = found.length > 0 || last?.practises ? await readNotebook(store, userId) : [];
+    const chosen = chooseMistake(found, notebook);
+    analysis.mistakes = chosen ? [{ ...chosen, hint: hintFor(chosen, p.turn.uiLang) }] : [];
+    await noteMistakes(store, userId, found, 'talk');
+    if (chosen && analysis.turn_status === 'needs_repair') {
+      // The phrase to repeat would be the answer the learner is about to find
+      Object.assign(analysis, { turn_status: 'continue_chat', retry_target: '' });
+    }
+    const practised = ruleOf(last?.practises);
+    const isRight =
+      practised !== undefined &&
+      isOwnLanguage &&
+      analysis.practised === 'right' &&
+      !found.some((mistake) => mistake.rule === practised.id);
+    if (isRight) await creditRule(store, userId, practised.id);
 
     await store.createConversationSession({
       userId,
@@ -248,6 +269,7 @@ export function createTalk(kit: RouteKit) {
     });
     return {
       userProgress,
+      practisedRule: isRight ? practised.name[p.turn.uiLang] : null,
       usedLearnedWords: usedWords.map((w) => ({
         id: w.id,
         word: w.word,
@@ -264,6 +286,8 @@ export function createTalk(kit: RouteKit) {
     try {
       const start = performance.now();
       const { audio } = p.turn;
+      const notebook = readNotebook(store, p.user.id).catch(() => []);
+      let practises: string | undefined;
       const spoken = audio
         ? kit
             .transcribe({
@@ -298,6 +322,7 @@ export function createTalk(kit: RouteKit) {
         tell({ type: 'heard', text: words });
         const turns = p.thread?.turnsJson ?? [];
         // Somebody who keeps asking what was meant is spoken to more simply
+        const practice = ruleToPractise({ turns, notebook: await notebook });
         const isLost = turns.slice(-LATELY).filter((turn) => turn.simpler).length >= LOST_AFTER;
         const answered = await replyAsPartner({
           partner: p.partner,
@@ -307,6 +332,7 @@ export function createTalk(kit: RouteKit) {
           earlier: p.earlier,
           cefrLevel: isLost ? levelBelow(p.user.cefrLevel) : p.user.cefrLevel,
           saidSimpler: turns.at(-1)?.simpler?.text,
+          practice,
           targetAccent: p.turn.targetAccent,
           uiLang: p.turn.uiLang,
           memory: p.memoryForPrompt,
@@ -314,21 +340,27 @@ export function createTalk(kit: RouteKit) {
           repairTarget: p.turn.repairTarget,
           sessionUuid: p.sessionUuid,
           generate: kit.generate,
-        }).catch(async () => {
-          // The slower way gives both at once
-          const { preset, own } = splitContext(p.context);
-          const { name, manner } = p.partner;
-          const { analysis: full, providers } = await analyse(p, {
-            skipTts: true,
-            conversationContext: `${preset}: ${own ? `${own}. ` : ''}In the talk you are ${name}, ${manner}`,
-          });
-          if (!full.ai_partner_reply) throw httpError(503, 'Suhbatdosh hozir javob bera olmadi.');
-          return {
-            reply: full.ai_partner_reply,
-            ideas: full.next_reply_ideas,
-            provider: providers.analyzer,
-          };
-        });
+        }).then(
+          (reply) => {
+            practises = practice?.rule.id;
+            return reply;
+          },
+          async () => {
+            // The slower way gives both at once
+            const { preset, own } = splitContext(p.context);
+            const { name, manner } = p.partner;
+            const { analysis: full, providers } = await analyse(p, {
+              skipTts: true,
+              conversationContext: `${preset}: ${own ? `${own}. ` : ''}In the talk you are ${name}, ${manner}`,
+            });
+            if (!full.ai_partner_reply) throw httpError(503, 'Suhbatdosh hozir javob bera olmadi.');
+            return {
+              reply: full.ai_partner_reply,
+              ideas: full.next_reply_ideas,
+              provider: providers.analyzer,
+            };
+          },
+        );
         return { heard: words, answer: answered };
       });
 
@@ -340,6 +372,7 @@ export function createTalk(kit: RouteKit) {
         targetAccent: p.turn.targetAccent,
         heard,
         answer,
+        practises,
         typed: !audio,
       });
       tell({
@@ -362,7 +395,14 @@ export function createTalk(kit: RouteKit) {
         const userProgress = await applyUserTurnProgression(store, p.user.id, {
           activeSpeechSec: p.seconds,
         });
-        tell({ type: 'analysis', turnId, analysis: null, userProgress, usedLearnedWords: [] });
+        tell({
+          type: 'analysis',
+          turnId,
+          analysis: null,
+          userProgress,
+          usedLearnedWords: [],
+          practisedRule: null,
+        });
         return;
       }
       await keepForTraining(p, done.result);

@@ -24,6 +24,22 @@ export function inThreadOrder<T>(threadId: string, work: () => Promise<T>): Prom
   return now;
 }
 
+/** Changes one turn of a talk, whatever else is being saved to it at the moment. */
+export const changeTurn = (
+  store: TiloraStore,
+  userId: string,
+  threadId: string,
+  turnId: string,
+  change: (turn: ChatTurnRecord) => void,
+): Promise<void> =>
+  inThreadOrder(threadId, async () => {
+    const thread = await store.getChatThread(userId, threadId);
+    const turn = thread?.turnsJson.find((item) => item.id === turnId);
+    if (!thread || !turn) return; // deleted meanwhile
+    change(turn);
+    await store.upsertChatThread({ id: thread.id, userId, turnsJson: thread.turnsJson });
+  });
+
 const TOPIC_NAMES: Record<string, string> = {
   daily_life: 'Kundalik hayot',
   introduction: 'Tanishish',
@@ -171,11 +187,14 @@ export async function openTurn(
     targetAccent: AccentTarget;
     heard: string;
     answer: PartnerReply;
+    /** The rule the answer leads back to. */
+    practises?: string;
     typed: boolean;
   },
 ): Promise<{ thread: ChatThreadRecord; turnId: string }> {
   const turn = newTurn(params.heard, params.answer.reply, {
     nextReplyIdeas: params.answer.ideas,
+    ...(params.practises ? { practises: params.practises } : {}),
     ...(params.typed ? { typed: true } : {}),
   });
   const save = async () => {
