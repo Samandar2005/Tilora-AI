@@ -90,6 +90,18 @@ class SessionViewModel extends ChangeNotifier {
     ),
   );
 
+  /// Begins a sign-in with Telegram, or gives the signed-in account its Telegram.
+  Future<TelegramDoor> openTelegramDoor() =>
+      _api.openTelegramDoor(forAccount: _status == SessionStatus.signedIn);
+
+  /// Whether somebody has agreed in Telegram. The learner is signed in then.
+  Future<bool> passTelegramDoor(String secret) async {
+    final session = await _api.passTelegramDoor(secret);
+    if (session == null) return false;
+    await _start(session);
+    return true;
+  }
+
   Future<void> signInDemo(UiLang uiLang) async => _start(await _api.signInDemo(uiLang));
 
   Future<void> requestPasswordReset(String email) => _api.requestPasswordReset(email);

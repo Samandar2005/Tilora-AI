@@ -27,5 +27,8 @@ extension ApiErrorText on ApiError {
     ApiError.groupFull => Tr.errorGroupFull,
     ApiError.noAttemptsLeft => Tr.errorNoAttempts,
     ApiError.homeworkClosed => Tr.errorHomeworkClosed,
+    ApiError.telegramOff => Tr.errorTelegramOff,
+    ApiError.telegramTaken => Tr.errorTelegramTaken,
+    ApiError.doorGone => Tr.errorDoorGone,
   };
 }

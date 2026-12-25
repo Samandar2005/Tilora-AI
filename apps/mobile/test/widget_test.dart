@@ -6,6 +6,7 @@ import 'package:tilora_mobile/l10n/app_strings.dart';
 import 'package:tilora_mobile/main.dart';
 import 'package:tilora_mobile/ui/core/abr_icon.dart';
 import 'package:tilora_mobile/ui/core/pieces.dart';
+import 'package:tilora_mobile/ui/features/auth/views/telegram_door.dart';
 import 'package:tilora_mobile/ui/features/coach/views/talk_summary_page.dart';
 import 'package:tilora_mobile/ui/features/home/view_models/app_view_model.dart';
 import 'package:tilora_mobile/ui/features/home/views/abr_tab_bar.dart';
@@ -417,6 +418,57 @@ void main() {
       expect(find.textContaining('raw message'), findsNothing);
     });
 
+    testWidgets('needs no password with Telegram: a number is picked there', (tester) async {
+      await open(tester);
+      await tap(tester, text(Tr.tgSignIn));
+      expect(find.text('47'), findsOneWidget);
+      expect(field(Tr.password), findsNothing); // one thing at a time
+      await tap(tester, text(Tr.tgOpen));
+      expect(app.openedLinks.single.toString(), telegramDoor['url']);
+
+      List<SentRequest> looks() => app.server.to('POST /api/v1/auth/telegram/door/wait');
+      await tester.pump(TelegramDoorPanel.lookEvery);
+      await pumps(tester);
+      expect(looks().last.json, {'secret': telegramDoor['secret']});
+      expect(find.text('47'), findsOneWidget); // nobody has answered yet
+
+      // The way back from Telegram does not wait for the timer
+      app.server.answers['POST /api/v1/auth/telegram/door/wait'] = (_) =>
+          jsonAnswer({'status': 'open', ...app.server.session('telegram-token')});
+      final before = looks().length;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await pumps(tester);
+      expect(looks(), hasLength(before + 1));
+      expect(text(Tr.hello, {'name': 'Dilnoza'}), findsOneWidget);
+      expect(await savedToken(), 'telegram-token');
+    });
+
+    testWidgets('with Telegram can be refused there, given up here, or be out of order', (
+      tester,
+    ) async {
+      await open(tester);
+      await tap(tester, text(Tr.tgSignIn));
+      app.server.answers['POST /api/v1/auth/telegram/door/wait'] = (_) => offline();
+      await tester.pump(TelegramDoorPanel.lookEvery);
+      await pumps(tester);
+      expect(find.text('47'), findsOneWidget); // a lost connection comes back
+      app.server.answers['POST /api/v1/auth/telegram/door/wait'] = (_) =>
+          jsonAnswer({'error': 'DOOR_GONE', 'message': 'x'}, 410);
+      await tester.pump(TelegramDoorPanel.lookEvery);
+      await pumps(tester);
+      expect(text(Tr.errorDoorGone), findsOneWidget);
+      expect(field(Tr.password), findsOneWidget);
+
+      await tap(tester, text(Tr.tgSignIn));
+      await tap(tester, text(Tr.cancel));
+      expect(find.text('47'), findsNothing);
+      app.server.answers['POST /api/v1/auth/telegram/door'] = (_) =>
+          jsonAnswer({'error': 'TELEGRAM_OFF', 'message': 'x'}, 503);
+      await tap(tester, text(Tr.tgSignIn));
+      expect(text(Tr.errorTelegramOff), findsOneWidget);
+    });
+
     testWidgets('an account can be created', (tester) async {
       await open(tester);
       await tapSubmit(tester, Tr.createAccount);
@@ -816,6 +868,28 @@ void main() {
           .to('POST /api/v1/tts/speak')
           .where((request) => request.json['text'] == 'think');
       expect(words.map((request) => request.json.containsKey('speaker')), [false, false]);
+    });
+
+    testWidgets('an account gets its Telegram, and with it what was done in the bot', (
+      tester,
+    ) async {
+      await openProfile(tester);
+      await tapIn(tester, text(Tr.tgLink));
+      expect(
+        app.server.to('POST /api/v1/account/telegram/door').single.authorization,
+        'Bearer saved',
+      );
+      app.server.requests.clear();
+      final joined = {...app.server.user, 'hasTelegram': true};
+      app.server.answers['POST /api/v1/auth/telegram/door/wait'] = (_) =>
+          jsonAnswer({'status': 'open', ...app.server.session('saved'), 'user': joined});
+      app.server.answers['GET /api/v1/account/me'] = (_) => jsonAnswer({'user': joined});
+      await tester.pump(TelegramDoorPanel.lookEvery);
+      await pumps(tester);
+      expect(find.text('47'), findsNothing);
+      expect(text(Tr.tgLinked), findsOneWidget);
+      expect(text(Tr.tgLink), findsNothing);
+      expect(app.server.to('GET /api/v1/vocab/daily'), isNotEmpty); // the words are asked for again
     });
 
     testWidgets('dark can be chosen, whatever the phone is set to', (tester) async {

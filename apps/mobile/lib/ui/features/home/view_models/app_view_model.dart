@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 
 import '../../../../config/api_address.dart';
@@ -38,6 +39,7 @@ class AppViewModel extends ChangeNotifier {
     required TokenStore tokens,
     required this._recorder,
     required this._player,
+    this.openLink = _openOutside,
   }) : settings = AppSettings(store),
        _practice = OfflineCacheRepository(store: store),
        session = SessionViewModel(api: api, tokens: tokens),
@@ -50,6 +52,12 @@ class AppViewModel extends ChangeNotifier {
   }
 
   final TiloraApiService api;
+
+  /// Opens a link in the app it belongs to, or in the browser.
+  final Future<bool> Function(Uri link) openLink;
+  static Future<bool> _openOutside(Uri link) =>
+      launchUrl(link, mode: LaunchMode.externalApplication);
+
   final VoiceRecorder _recorder;
   final VoicePlayer _player;
   final OfflineCacheRepository _practice;
@@ -118,6 +126,18 @@ class AppViewModel extends ChangeNotifier {
     if (!isSignedIn) return;
     await words.send(); // the plan and the homework count what was reviewed
     await Future.wait([hub.refreshToday(), words.refresh(), session.refresh()]);
+  }
+
+  /// Whether somebody has agreed in Telegram to what was begun here.
+  Future<bool> passTelegramDoor(String secret) async {
+    final wasSignedIn = isSignedIn;
+    if (!await session.passTelegramDoor(secret)) return false;
+    if (wasSignedIn) {
+      // The words and talks of the bot have come with it
+      unawaited(refreshToday());
+      unawaited(coach.open(partnerId: session.user?.partnerId ?? ''));
+    }
+    return true;
   }
 
   /// Whether the learner may play a scene. One that a teacher has given is open without Pro.

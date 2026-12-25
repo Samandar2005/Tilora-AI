@@ -193,6 +193,9 @@ class FakeServer {
     }),
     'POST /api/v1/auth/login': (_) => jsonAnswer(session('login-token')),
     'POST /api/v1/auth/register': (_) => jsonAnswer(session('new-token')),
+    'POST /api/v1/auth/telegram/door': (_) => jsonAnswer(telegramDoor),
+    'POST /api/v1/account/telegram/door': (_) => jsonAnswer(telegramDoor),
+    'POST /api/v1/auth/telegram/door/wait': (_) => jsonAnswer({'status': 'waiting'}),
     'POST /api/v1/coach/turn': (_) => lines(talkEvents()),
     'GET /api/v1/partners': (_) => jsonAnswer({'partners': partners}),
     'POST /api/v1/coach/open': (request) =>
@@ -517,9 +520,25 @@ Map<String, Object?> scene(String slug, {bool isFree = false}) {
   };
 }
 
+/// What is begun in the app and agreed to in Telegram.
+const Map<String, Object> telegramDoor = {
+  'url': 'https://t.me/tilora_test_bot?start=login_abc',
+  'number': 47,
+  'secret': 'known to this phone only',
+  'expiresInSec': 300,
+};
+
 /// The whole app on top of fakes. [restart] opens it again with what the phone has kept.
 class TestApp {
-  TestApp._(this.server, this.log, this.recorder, this.player, this.api, this.viewModel);
+  TestApp._(
+    this.server,
+    this.log,
+    this.recorder,
+    this.player,
+    this.api,
+    this.viewModel,
+    this.openedLinks,
+  );
 
   final FakeServer server;
 
@@ -529,6 +548,9 @@ class TestApp {
   final FakePlayer player;
   final TiloraApiService api;
   final AppViewModel viewModel;
+
+  /// Links that were handed to other apps.
+  final List<Uri> openedLinks;
 
   static Future<TestApp> start({
     String? token,
@@ -557,16 +579,21 @@ class TestApp {
     final recorder = FakeRecorder(log);
     final player = FakePlayer(log);
     final api = TiloraApiService(baseUrl: baseUrl, client: server.client);
+    final openedLinks = <Uri>[];
     final viewModel = AppViewModel(
       store: await LocalStore.open(),
       api: api,
       tokens: const TokenStore(),
       recorder: recorder,
       player: player,
+      openLink: (link) async {
+        openedLinks.add(link);
+        return true;
+      },
     );
     addTearDown(viewModel.dispose);
     await viewModel.session.restore();
-    return TestApp._(server, log, recorder, player, api, viewModel);
+    return TestApp._(server, log, recorder, player, api, viewModel, openedLinks);
   }
 }
 

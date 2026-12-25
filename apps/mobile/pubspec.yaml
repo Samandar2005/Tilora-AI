@@ -46,6 +46,7 @@ dependencies:
   # Session token in the Keychain / Keystore; settings and review progress in preferences.
   flutter_secure_storage: ^11.2.0
   shared_preferences: ^2.5.6
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

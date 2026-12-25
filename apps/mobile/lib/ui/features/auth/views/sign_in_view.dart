@@ -8,6 +8,7 @@ import '../../../core/pieces.dart';
 import '../../../core/silk.dart';
 import '../../../core/submit_form.dart';
 import '../../home/view_models/app_view_model.dart';
+import 'telegram_door.dart';
 
 enum _Mode { signIn, register, forgotPassword }
 
@@ -30,6 +31,9 @@ class _SignInViewState extends State<SignInView> {
 
   _Mode _mode = _Mode.signIn;
   bool _resetSent = false;
+
+  /// A number is on the screen and waits to be picked in Telegram.
+  bool _atDoor = false;
 
   @override
   void dispose() {
@@ -77,27 +81,35 @@ class _SignInViewState extends State<SignInView> {
                 ],
               ),
               const SizedBox(height: 26),
-              Semantics(
-                header: true,
-                child: Text(
-                  s(switch (_mode) {
-                    _Mode.signIn => Tr.signInTitle,
-                    _Mode.register => Tr.createAccount,
-                    _Mode.forgotPassword => Tr.forgotPassword,
-                  }),
-                  style: AbrText.title.copyWith(fontSize: 21),
+              if (_mode != _Mode.forgotPassword)
+                TelegramDoorPanel(
+                  viewModel: vm,
+                  onWaiting: (isWaiting) => setState(() => _atDoor = isWaiting),
                 ),
-              ),
-              const SizedBox(height: 14),
-              if (vm.session.endedByServer && _mode == _Mode.signIn) ...[
-                ProblemNote(s(Tr.errorSessionEnded)),
+              if (!_atDoor) ...[
+                if (_mode != _Mode.forgotPassword) _Or(s(Tr.or)),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    s(switch (_mode) {
+                      _Mode.signIn => Tr.signInTitle,
+                      _Mode.register => Tr.createAccount,
+                      _Mode.forgotPassword => Tr.forgotPassword,
+                    }),
+                    style: AbrText.title.copyWith(fontSize: 21),
+                  ),
+                ),
                 const SizedBox(height: 14),
+                if (vm.session.endedByServer && _mode == _Mode.signIn) ...[
+                  ProblemNote(s(Tr.errorSessionEnded)),
+                  const SizedBox(height: 14),
+                ],
+                ...switch (_mode) {
+                  _Mode.signIn => _signIn(s),
+                  _Mode.register => _register(s),
+                  _Mode.forgotPassword => _forgotPassword(s),
+                },
               ],
-              ...switch (_mode) {
-                _Mode.signIn => _signIn(s),
-                _Mode.register => _register(s),
-                _Mode.forgotPassword => _forgotPassword(s),
-              },
               const SizedBox(height: 22),
               Text(
                 s(Tr.offlineHint),
@@ -213,4 +225,30 @@ class _SignInViewState extends State<SignInView> {
       (value) => (value ?? '').trim().isEmpty ? s(Tr.needValue) : null;
 
   InputDecoration _decoration(String label) => InputDecoration(labelText: label, counterText: '');
+}
+
+/// Between two ways to sign in.
+class _Or extends StatelessWidget {
+  const _Or(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final abr = Abr.of(context);
+    final line = Expanded(child: Divider(color: abr.line, height: 1));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 18),
+      child: Row(
+        children: [
+          line,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(text, style: AbrText.small.copyWith(color: abr.muted)),
+          ),
+          line,
+        ],
+      ),
+    );
+  }
 }

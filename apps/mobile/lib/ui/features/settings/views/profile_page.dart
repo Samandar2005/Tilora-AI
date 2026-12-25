@@ -7,6 +7,7 @@ import '../../../../l10n/app_strings.dart';
 import '../../../core/abr.dart';
 import '../../../core/pieces.dart';
 import '../../auth/view_models/session_view_model.dart';
+import '../../auth/views/telegram_door.dart';
 import '../../home/view_models/app_view_model.dart';
 import 'account_dialogs.dart';
 import 'groups_card.dart';
@@ -82,6 +83,19 @@ class ProfilePage extends StatelessWidget {
             ],
           ),
           if (user != null) ...[
+            _Section(
+              title: 'Telegram',
+              children: [
+                Text(
+                  s(user.hasTelegram ? Tr.tgLinked : Tr.tgLinkAbout),
+                  style: AbrText.small.copyWith(color: Abr.of(context).muted),
+                ),
+                if (!user.hasTelegram) ...[
+                  const SizedBox(height: 12),
+                  TelegramDoorPanel(viewModel: vm),
+                ],
+              ],
+            ),
             _voiceConsent(s),
             _account(context, s, user),
           ] else

@@ -43,6 +43,7 @@ class UserProfile {
     required this.clearPercent,
     this.partnerId = '',
     this.voices = const {},
+    this.hasTelegram = false,
   });
 
   factory UserProfile.fromJson(Map<String, Object?> json) => UserProfile(
@@ -67,6 +68,7 @@ class UserProfile {
       for (final MapEntry(key: who, value: voice) in json.object('voices').entries)
         if (voice is String) who: voice,
     },
+    hasTelegram: json.flag('hasTelegram'),
   );
 
   final String id;
@@ -98,6 +100,20 @@ class UserProfile {
 
   /// The voices the learner has chosen, by the id of a partner or [VoiceChoice.reader].
   final Map<String, String> voices;
+
+  /// Whether the Telegram bot knows this account too.
+  final bool hasTelegram;
+}
+
+/// Something begun here and agreed to in the Telegram bot, by picking [number] there.
+class TelegramDoor {
+  const TelegramDoor({required this.url, required this.number, required this.secret});
+
+  final Uri url;
+  final int number;
+
+  /// Known only to this phone: the link alone opens nothing.
+  final String secret;
 }
 
 class AuthSession {

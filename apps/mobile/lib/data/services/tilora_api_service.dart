@@ -49,6 +49,15 @@ enum ApiError {
   groupFull,
   noAttemptsLeft,
   homeworkClosed,
+
+  /// The server has no bot, so nobody can sign in with Telegram.
+  telegramOff,
+
+  /// The account has its Telegram already.
+  telegramTaken,
+
+  /// Nobody agreed in Telegram in time, or somebody refused.
+  doorGone,
 }
 
 class ApiException implements Exception {
@@ -167,6 +176,32 @@ class TiloraApiService {
         body: {'uiLang': uiLang.code, 'demoUserNumber': 2001},
       ),
     );
+  }
+
+  /// Begins a sign-in with Telegram or, for a signed-in account, gives it its Telegram.
+  Future<TelegramDoor> openTelegramDoor({required bool forAccount}) async {
+    final json = await _json(
+      'POST',
+      forAccount ? '/api/v1/account/telegram/door' : '/api/v1/auth/telegram/door',
+      signedIn: forAccount,
+      body: const {},
+    );
+    return TelegramDoor(
+      url: Uri.parse(json.text('url')),
+      number: json.count('number'),
+      secret: json.text('secret'),
+    );
+  }
+
+  /// The session behind the door once somebody has agreed in Telegram, and `null` until then.
+  Future<AuthSession?> passTelegramDoor(String secret) async {
+    final json = await _json(
+      'POST',
+      '/api/v1/auth/telegram/door/wait',
+      signedIn: false,
+      body: {'secret': secret},
+    );
+    return json.text('status') == 'open' ? _session(json) : null;
   }
 
   Future<void> requestPasswordReset(String email) =>
@@ -912,6 +947,9 @@ class TiloraApiService {
     (_, 'ANSWER_TOO_SHORT' || 'TALK_TOO_SHORT') => ApiError.tooShort,
     (_, 'WRITE_INSTEAD') => ApiError.writeInstead,
     (_, 'NOT_UNDERSTOOD') => ApiError.notUnderstood,
+    (_, 'TELEGRAM_OFF') => ApiError.telegramOff,
+    (_, 'TELEGRAM_TAKEN') => ApiError.telegramTaken,
+    (_, 'DOOR_GONE') => ApiError.doorGone,
     (401, _) => ApiError.sessionEnded,
     (403, _) => ApiError.needsPro,
     (404, _) => ApiError.gone,
