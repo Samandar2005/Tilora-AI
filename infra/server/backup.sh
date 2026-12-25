@@ -17,8 +17,13 @@ main() {
     | gzip > "$file.part"
   mv "$file.part" "$file"
   # Two weeks of nights, and the last ten versions
-  ls -1t "$ROOT"/backups/daily-* 2> /dev/null | tail -n +15 | xargs -r rm -f
-  ls -1t "$ROOT"/backups/before-update-* 2> /dev/null | tail -n +11 | xargs -r rm -f
+  keep daily 14
+  keep before-update 10
+}
+
+# The newest copies of a kind; there may be none of it yet
+keep() {
+  { ls -1t "$ROOT/backups/$1"-* 2> /dev/null || true; } | tail -n "+$(($2 + 1))" | xargs -r rm -f
 }
 
 main; exit

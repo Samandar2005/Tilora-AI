@@ -71,6 +71,13 @@ update
 is 'a commit about something else goes live' "$(cat "$TILORA_ROOT/live")" "$(newest)"
 is 'and nothing is built for it' "$(built)" 0
 is 'the database was copied before' "$(ls "$TILORA_ROOT"/backups/before-update-* | wc -l | tr -d ' ')" 1
+is 'without a complaint' "$(grep -c 'could not' "$WORK/said" || true)" 0
+
+for i in $(seq 10 29); do touch -d "2026-12-01 00:$i" "$TILORA_ROOT/backups/daily-old-$i.sql.gz"; done
+bash "$TILORA_ROOT/app/infra/server/backup.sh" && status=0 || status=$?
+is 'a copy at night' "$status" 0
+is 'two weeks of them stay' "$(ls "$TILORA_ROOT"/backups/daily-* | wc -l | tr -d ' ')" 14
+is 'the newest is there, whole' "$(gunzip -c "$(ls -1t "$TILORA_ROOT"/backups/daily-2* | head -1)")" '-- the database'
 
 : > "$LOG"
 echo 2 > "$WORK/github/apps/tma-web/a"
