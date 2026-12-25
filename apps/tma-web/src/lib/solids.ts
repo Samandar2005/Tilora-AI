@@ -12,6 +12,7 @@ import {
   photograph,
   type Program,
 } from './gpu.ts';
+import type { SolidName } from './solidNames.ts';
 
 export type Triple = [number, number, number];
 export interface Part {
@@ -359,9 +360,72 @@ export const SOLIDS = {
     tube(-0.4, -0.52, 0.32, 0.026, 0.16, STEEL, { turn: [1.57, 1.1, 0], gloss: 1 }),
     ball(-0.22, -0.52, 0.41, 0.085, POMEGRANATE, { size: [0.11, 0.075, 0.075], gloss: 0.8 }),
   ],
-} satisfies Record<string, Part[]>;
-
-export type SolidName = keyof typeof SOLIDS;
+  key: [
+    disc(-0.36, 0.36, 0, 0.36, 0.09, SAFFRON, { gloss: 1 }),
+    disc(-0.36, 0.36, 0.05, 0.19, 0.06, NIGHT),
+    box(0.27, -0.2, 0, 0.5, 0.075, 0.07, SAFFRON, { turn: [0, 0, -0.72], gloss: 1 }),
+    box(0.36, -0.5, 0, 0.06, 0.15, 0.06, SAFFRON, { turn: [0, 0, -0.72], gloss: 1 }),
+    box(0.55, -0.65, 0, 0.06, 0.12, 0.06, SAFFRON, { turn: [0, 0, -0.72], gloss: 1 }),
+    disc(-0.62, 0.02, 0.06, 0.09, 0.03, STEEL, { gloss: 1 }),
+    box(-0.6, -0.42, 0.06, 0.25, 0.37, 0.05, POMEGRANATE, { turn: [0, 0, 0.14], gloss: 0.7 }),
+    box(-0.56, -0.7, 0.115, 0.23, 0.055, 0.012, IVORY, { turn: [0, 0, 0.14], dye: 3 }),
+    disc(-0.61, -0.36, 0.115, 0.13, 0.012, IVORY, { turn: [Math.PI / 2, 0, 0] }),
+  ],
+  medicine: [
+    box(0, -0.12, 0, 0.74, 0.5, 0.26, IVORY, { gloss: 0.7 }),
+    box(0, -0.55, 0, 0.75, 0.07, 0.27, LAPIS, { dye: 6 }),
+    box(0, 0.35, 0, 0.75, 0.035, 0.27, SKY),
+    box(-0.24, 0.45, 0, 0.045, 0.09, 0.06, POMEGRANATE),
+    box(0.24, 0.45, 0, 0.045, 0.09, 0.06, POMEGRANATE),
+    box(0, 0.55, 0, 0.29, 0.05, 0.075, POMEGRANATE, { gloss: 0.8 }),
+    box(0, -0.06, 0.27, 0.3, 0.1, 0.03, POMEGRANATE, { gloss: 0.8 }),
+    box(0, -0.06, 0.27, 0.1, 0.3, 0.03, POMEGRANATE, { gloss: 0.8 }),
+    ball(0.56, -0.52, 0.42, 0.1, SAFFRON, { size: [0.13, 0.1, 0.1], gloss: 1 }),
+    ball(0.72, -0.5, 0.42, 0.1, TURQUOISE, { size: [0.13, 0.1, 0.1], gloss: 1 }),
+  ],
+  bag: [
+    box(0, -0.22, 0, 0.52, 0.52, 0.25, LAPIS, { gloss: 0.5 }),
+    box(0, -0.24, 0.255, 0.5, 0.17, 0.012, IVORY, { dye: 4 }),
+    box(0, 0.29, 0, 0.53, 0.035, 0.26, SKY),
+    ...each([0.14, -0.14], (z) => [
+      box(-0.2, 0.46, z, 0.03, 0.17, 0.03, SAFFRON),
+      box(0.2, 0.46, z, 0.03, 0.17, 0.03, SAFFRON),
+      box(0, 0.64, z, 0.23, 0.032, 0.032, SAFFRON),
+    ]),
+    ball(-0.24, 0.4, 0, 0.17, POMEGRANATE, { gloss: 0.9 }),
+    tube(-0.24, 0.58, 0, 0.05, 0.05, POMEGRANATE, { form: [0.3, 1, 1.5] }),
+    tube(0.12, 0.5, 0, 0.1, 0.3, SAND, { form: [0.7, 1, 1], turn: [0, 0, -0.24] }),
+    tube(0.32, 0.42, -0.02, 0.09, 0.24, WOOD, { form: [0.7, 1, 1], turn: [0, 0, -0.42] }),
+  ],
+  phone: [
+    box(0, 0, -0.03, 0.43, 0.8, 0.05, IVORY, {
+      form: [0.16, 0.3, 1],
+      dye: 7,
+      turn: [0, 0.2, 0.08],
+    }),
+    box(0, 0, 0.03, 0.42, 0.79, 0.04, INK, {
+      form: [0.16, 0.3, 1],
+      turn: [0, 0.2, 0.08],
+      gloss: 1,
+    }),
+    box(0.01, 0.01, 0.075, 0.37, 0.71, 0.012, LAPIS, { turn: [0, 0.2, 0.08], gloss: 0.9 }),
+    ball(-0.01, 0.31, 0.12, 0.16, SAND, { size: [0.16, 0.16, 0.05] }),
+    ball(-0.01, 0.38, 0.17, 0.07, WOOD, { size: [0.075, 0.075, 0.04] }),
+    ...each([-0.2, -0.1, 0, 0.1, 0.2], (x) =>
+      box(
+        x + 0.02,
+        -0.08,
+        0.12,
+        0.024,
+        [0.06, 0.13, 0.18, 0.11, 0.05][Math.round(x * 10) + 2],
+        0.016,
+        SAFFRON,
+      ),
+    ),
+    disc(-0.13, -0.47, 0.13, 0.11, 0.03, POMEGRANATE, { gloss: 1 }),
+    disc(0.19, -0.44, 0.07, 0.11, 0.03, TURQUOISE, { gloss: 1 }),
+  ],
+} satisfies Record<SolidName, Part[]>;
 
 /** The GPU gets all parts of a thing at once: five numbers of four for each of them. */
 export const MAX_PARTS = 26;

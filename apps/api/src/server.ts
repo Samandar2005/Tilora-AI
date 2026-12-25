@@ -1,6 +1,5 @@
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
-import type { SessionMode } from '@prisma/client';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { normalizeEmail, parseLoginIdentifier, verifyPassword } from './auth/passwordAuth.js';
@@ -20,11 +19,9 @@ import { chooseReminderHour } from './bot/reminders.js';
 import { createTelegramApi, type TelegramApi } from './bot/telegramApi.js';
 import { createBot, type TelegramUpdate, type TiloraBot } from './bot/telegramBot.js';
 import { env, getActiveGeminiKey } from './config/env.js';
-import { parseCefrEstimate, type CefrLevel } from './domain/cefrProgress.js';
 import { isExamDate } from './domain/dailyPlan.js';
 import { passedSteps } from './domain/soundCourse.js';
 import { SPEAKERS } from './domain/voices.js';
-import { estimateSpeechSecFromText, isOwnLanguageSample } from './domain/learnerText.js';
 import {
   pickTestSentences,
   UZBEK_L1_RULES,
@@ -39,7 +36,6 @@ import {
   type AccentAnalysisResult,
 } from './integrations/accentAnalyzer.js';
 import { isAzureF0Configured } from './integrations/azureF0.js';
-import { parseJsonClean } from './integrations/jsonExtractor.js';
 import {
   computeSm2ReviewUpdate,
   detectLearnedWordsUsedInText,
@@ -53,7 +49,6 @@ import {
   triggerBackgroundMemoryAnalysis,
 } from './integrations/learnerMemoryAi.js';
 import { runDualVoiceCoachTurn, synthesizeLocalizedCoachVoice } from './integrations/liveVoiceCoach.js';
-import { selectLlmBufferPolicy, selectProAudioTier } from './integrations/smartCostRouter.js';
 import { NoSpeechError, transcribeWithFallback } from './integrations/sttRouter.js';
 import { synthesizeWithFallback } from './integrations/ttsRouter.js';
 import {
@@ -61,16 +56,11 @@ import {
   getLlmProvidersStatusSnapshot,
 } from './integrations/zeroBudgetRouter.js';
 import { audioProviderCooldown, llmProviderCooldown } from './integrations/providerCooldown.js';
-import { buildExamExaminerPrompt, buildRoleplayPrompt } from './prompts/tiloraPrompts.js';
 import { registerCoachRoutes } from './routes/coachRoutes.js';
 import { registerExamRoutes } from './routes/examRoutes.js';
 import { registerSoundRoutes } from './routes/soundRoutes.js';
-import {
-  HistorySchema,
-  parseHistoryField,
-  type Charge,
-  type RouteKit,
-} from './routes/routeKit.js';
+import type { Charge, RouteKit } from './routes/routeKit.js';
+import { registerSceneRoutes } from './routes/sceneRoutes.js';
 import { registerTalkRoutes } from './routes/talkRoutes.js';
 import { registerWordRoutes } from './routes/wordRoutes.js';
 import {
@@ -134,15 +124,6 @@ declare module 'fastify' {
 
 const AuthTelegramBody = z.object({
   initData: z.string().min(10),
-});
-
-const ChatTurnBody = z.object({
-  scenarioSlug: z.string().min(1),
-  userUtterance: z.string().min(1).max(2000),
-  activeSpeechSec: z.coerce.number().int().min(0).max(600).default(15),
-  targetAccent: z.enum(['US', 'UK']).optional(),
-  uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
-  history: HistorySchema.optional().default([]),
 });
 
 const TtsSpeakBody = z.object({
@@ -245,37 +226,6 @@ const UpsertThreadBody = z.object({
     .max(30)
     .default([]),
 });
-
-/** Whether a roleplay/exam answer can be shown; otherwise the next provider is asked. */
-function isUsableRoleplayJson(raw: string): boolean {
-  try {
-    const { reply } = parseJsonClean(raw) as { reply?: unknown };
-    return typeof reply === 'string' && reply.trim().length > 0;
-  } catch {
-    return false;
-  }
-}
-
-/** Removes code fences and `<think>` blocks some models add, so clients can `JSON.parse` it. */
-function normalizeLlmJson(raw: string): string {
-  try {
-    return JSON.stringify(parseJsonClean(raw));
-  } catch {
-    return raw;
-  }
-}
-
-/** CEFR rating the AI gave a roleplay/exam message, if the message is enough to rate at all. */
-function readRoleplayCefr(llmJson: string, learnerText: string): CefrLevel | undefined {
-  if (!isOwnLanguageSample(learnerText)) return undefined;
-  try {
-    return parseCefrEstimate(
-      (parseJsonClean(llmJson) as { estimated_cefr?: unknown } | null)?.estimated_cefr,
-    );
-  } catch {
-    return undefined;
-  }
-}
 
 function extractBearer(req: FastifyRequest): string | null {
   const header = req.headers.authorization;
@@ -977,20 +927,6 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     };
   });
 
-  // 4) Localized Scenarios Catalog
-  app.get('/api/v1/scenarios', async (req) => {
-    const query = z
-      .object({
-        mode: z
-          .enum(['FREE_TALK', 'ROLEPLAY', 'DTM_CEFR', 'IELTS', 'DISPATCH', 'VISA'])
-          .optional(),
-      })
-      .parse(req.query);
-
-    const scenarios = await deps.store.listScenarios(query.mode as SessionMode | undefined);
-    return { scenarios };
-  });
-
   // 5) RAM-Only 60s Accent X-Ray Endpoint (Never writes audio to disk)
   app.post('/api/v1/accent/analyze', async (req) => {
     const claims = await requireAuth(req);
@@ -1100,266 +1036,6 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     return { result, quota, userProgress };
   });
 
-  // 6) Roleplay / Exam Turn Endpoint (Prompt #1 & #2)
-  app.post('/api/v1/chat/turn', async (req) => {
-    const claims = await requireAuth(req);
-    const body = ChatTurnBody.parse(req.body);
-    const user = await loadUser(claims.sub);
-    const isPro = user?.isPro ?? claims.isPro;
-
-    const scenario = await deps.store.getScenarioBySlug(body.scenarioSlug);
-    if (!scenario) {
-      const err = new Error(`Ssenariy topilmadi: ${body.scenarioSlug}`) as Error & {
-        statusCode?: number;
-      };
-      err.statusCode = 404;
-      throw err;
-    }
-
-    if (!isPro && !scenario.isFreeTier) {
-      const err = new Error("Bu ssenariy Pro obunasida ochiladi.") as Error & {
-        statusCode?: number;
-      };
-      err.statusCode = 403;
-      throw err;
-    }
-
-    const speechSec = Math.max(body.activeSpeechSec, estimateSpeechSecFromText(body.userUtterance));
-    const quota = await deps.quotaGuard.consumeVoiceSeconds(claims.sub, isPro, speechSec);
-
-    const targetAccent = body.targetAccent ?? user?.targetAccent ?? 'US';
-    const uiLang = body.uiLang ?? user?.uiLang ?? claims.uiLang;
-    const sessionUuid = createAnonymousSessionUuid();
-    const { memory, allWords, targetVocab } = await loadChatPersonalization(claims.sub);
-
-    const isExam = scenario.mode === 'IELTS' || scenario.mode === 'DTM_CEFR';
-    const promptPair = isExam
-      ? buildExamExaminerPrompt({
-          examType: scenario.mode === 'IELTS' ? 'IELTS' : 'DTM_CEFR',
-          title: scenario.titleJson.en ?? scenario.slug,
-          description: scenario.descriptionJson.en,
-          tasks: scenario.missionTasks,
-          uiLang,
-          personaPrompt: scenario.personaPrompt,
-          history: body.history,
-          transcript: body.userUtterance,
-        })
-      : buildRoleplayPrompt({
-          targetAccent,
-          cefrLevel: user?.cefrLevel ?? scenario.cefrTarget,
-          scenarioTitle: scenario.titleJson.en ?? scenario.slug,
-          scenarioTasks: scenario.missionTasks,
-          personaPrompt: scenario.personaPrompt,
-          history: body.history,
-          userUtterance: body.userUtterance,
-          learnerMemorySummary: memory?.personaSummary,
-          targetVocabWords: targetVocab.map((w) => w.word),
-        });
-
-    const routingDecision = selectProAudioTier({
-      monthlyStandardSecUsed: 0,
-      monthlyUltraLiveSecUsed: 0,
-      mode: scenario.mode,
-      isPro,
-    });
-
-    const llmRes = await refundOnFailure(
-      claims.sub,
-      { quota, metric: 'voiceSecUsed', amount: speechSec },
-      () =>
-        llmFn(promptPair.userPrompt, 'en_roleplay', {
-          systemInstruction: promptPair.systemInstruction,
-          jsonMode: true,
-          sessionUuid,
-          allowUntrustedRelays: !memory,
-          validateOutput: isUsableRoleplayJson,
-          preferTier: selectLlmBufferPolicy({ isPro, workload: isExam ? 'exam' : 'roleplay' }),
-        }),
-    );
-
-    await deps.store.createConversationSession({
-      userId: claims.sub,
-      mode: scenario.mode,
-      scenarioSlug: scenario.slug,
-      llmProvider: llmRes.provider,
-      accentProvider: routingDecision.tier,
-      activeSpeechSec: speechSec,
-      feedbackJson: llmRes.data,
-    });
-
-    const usedWords = await recordChatVocabUsage(claims.sub, body.userUtterance, allWords);
-    const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
-      estimatedCefr: readRoleplayCefr(llmRes.data, body.userUtterance),
-      activeSpeechSec: speechSec,
-      turnStatus: 'continue_chat',
-      vocabBonusCount: usedWords.length,
-    });
-
-    return {
-      provider: llmRes.provider,
-      routingTier: routingDecision.tier,
-      latencyMs: llmRes.latencyMs,
-      responseRaw: normalizeLlmJson(llmRes.data),
-      quota,
-      userProgress,
-      usedLearnedWords: usedWords.map((w) => ({
-        id: w.id,
-        word: w.word,
-        usageCountInChat: w.usageCountInChat,
-      })),
-    };
-  });
-
-  // 6b) Voice Roleplay / Exam Turn Endpoint (RAM-Only Audio STT -> Prompt #1/#2)
-  app.post('/api/v1/chat/voice-turn', async (req) => {
-    const claims = await requireAuth(req);
-    const user = await loadUser(claims.sub);
-    const isPro = user?.isPro ?? claims.isPro;
-
-    let audioBuffer: Buffer | null = null;
-    let mimeType = 'audio/wav';
-    let scenarioSlug = 'dispatch-rate-negotiation';
-    let activeSpeechSec = 10;
-    let targetAccent: AccentTarget = user?.targetAccent ?? 'US';
-    let uiLang: UiLang = user?.uiLang ?? claims.uiLang;
-    let history: z.infer<typeof HistorySchema> = [];
-
-    if (req.isMultipart()) {
-      for await (const part of req.parts()) {
-        if (part.type === 'file' && part.fieldname === 'audio') {
-          audioBuffer = await part.toBuffer();
-          mimeType = part.mimetype || 'audio/wav';
-        } else if (part.type === 'field') {
-          if (part.fieldname === 'scenarioSlug') scenarioSlug = String(part.value);
-          if (part.fieldname === 'activeSpeechSec') {
-            activeSpeechSec = Math.max(1, Math.min(300, Number(part.value) || 10));
-          }
-          if (part.fieldname === 'targetAccent' && (part.value === 'US' || part.value === 'UK')) {
-            targetAccent = part.value;
-          }
-          if (
-            part.fieldname === 'uiLang' &&
-            ['uz_latn', 'uz_cyrl', 'ru', 'en'].includes(String(part.value))
-          ) {
-            uiLang = part.value as UiLang;
-          }
-          if (part.fieldname === 'historyJson') history = parseHistoryField(part.value);
-        }
-      }
-    }
-
-    if (!audioBuffer || audioBuffer.byteLength === 0) {
-      const err = new Error('Audio fayl topilmadi') as Error & { statusCode?: number };
-      err.statusCode = 400;
-      throw err;
-    }
-
-    const scenario = await deps.store.getScenarioBySlug(scenarioSlug);
-    if (!scenario) {
-      audioBuffer.fill(0);
-      const err = new Error(`Ssenariy topilmadi: ${scenarioSlug}`) as Error & { statusCode?: number };
-      err.statusCode = 404;
-      throw err;
-    }
-
-    if (!isPro && !scenario.isFreeTier) {
-      audioBuffer.fill(0);
-      const err = new Error('Bu ssenariy Pro obunasida ochiladi.') as Error & {
-        statusCode?: number;
-      };
-      err.statusCode = 403;
-      throw err;
-    }
-
-    const audio = audioBuffer;
-    const { quota, transcript, sttProvider, llmRes, allWords } = await (async () => {
-      activeSpeechSec = await measureTurnAudio(audio, mimeType, activeSpeechSec);
-      const charged = await deps.quotaGuard.consumeVoiceSeconds(claims.sub, isPro, activeSpeechSec);
-      const charge = { quota: charged, metric: 'voiceSecUsed', amount: activeSpeechSec } as const;
-
-      return refundOnFailure(claims.sub, charge, async () => {
-        const sessionUuid = createAnonymousSessionUuid();
-        const stt = await sttFn({ audioBuffer: audio, mimeType, sessionUuid });
-        audio.fill(0);
-        if (!stt.transcript.trim()) throw new NoSpeechError();
-
-        const personalization = await loadChatPersonalization(claims.sub);
-        const isExam = scenario.mode === 'IELTS' || scenario.mode === 'DTM_CEFR';
-        const promptPair = isExam
-          ? buildExamExaminerPrompt({
-              examType: scenario.mode === 'IELTS' ? 'IELTS' : 'DTM_CEFR',
-              title: scenario.titleJson.en ?? scenario.slug,
-              description: scenario.descriptionJson.en,
-              tasks: scenario.missionTasks,
-              uiLang,
-              personaPrompt: scenario.personaPrompt,
-              history,
-              transcript: stt.transcript,
-            })
-          : buildRoleplayPrompt({
-              targetAccent,
-              cefrLevel: user?.cefrLevel ?? scenario.cefrTarget,
-              scenarioTitle: scenario.titleJson.en ?? scenario.slug,
-              scenarioTasks: scenario.missionTasks,
-              personaPrompt: scenario.personaPrompt,
-              history,
-              userUtterance: stt.transcript,
-              learnerMemorySummary: personalization.memory?.personaSummary,
-              targetVocabWords: personalization.targetVocab.map((w) => w.word),
-            });
-
-        const llm = await llmFn(promptPair.userPrompt, 'en_roleplay', {
-          systemInstruction: promptPair.systemInstruction,
-          jsonMode: true,
-          sessionUuid,
-          allowUntrustedRelays: !personalization.memory,
-          validateOutput: isUsableRoleplayJson,
-          preferTier: selectLlmBufferPolicy({ isPro, workload: isExam ? 'exam' : 'roleplay' }),
-        });
-        return {
-          quota: charged,
-          transcript: stt.transcript,
-          sttProvider: stt.provider,
-          llmRes: llm,
-          allWords: personalization.allWords,
-        };
-      });
-    })().finally(() => audio.fill(0));
-
-    await deps.store.createConversationSession({
-      userId: claims.sub,
-      mode: scenario.mode,
-      scenarioSlug: scenario.slug,
-      llmProvider: llmRes.provider,
-      accentProvider: sttProvider,
-      activeSpeechSec,
-      feedbackJson: { transcript, reply: llmRes.data },
-    });
-
-    const usedWords = await recordChatVocabUsage(claims.sub, transcript, allWords);
-    const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
-      estimatedCefr: readRoleplayCefr(llmRes.data, transcript),
-      activeSpeechSec,
-      turnStatus: 'continue_chat',
-      vocabBonusCount: usedWords.length,
-    });
-
-    return {
-      transcript,
-      sttProvider,
-      provider: llmRes.provider,
-      latencyMs: llmRes.latencyMs,
-      responseRaw: normalizeLlmJson(llmRes.data),
-      quota,
-      userProgress,
-      usedLearnedWords: usedWords.map((w) => ({
-        id: w.id,
-        word: w.word,
-        usageCountInChat: w.usageCountInChat,
-      })),
-    };
-  });
-
   // 6d) Progressive Uzbek Coaching Voice Endpoint (non-fatal on 429 so fast two-phase UX never stalls)
   app.post('/api/v1/coach/speak-uz', async (req) => {
     const claims = await requireAuth(req);
@@ -1388,117 +1064,6 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         provider: 'text-fallback',
       };
     }
-  });
-
-  // 7) Internal Voice Gateway Pipeline (called by Go WS Gateway over private Docker network)
-  app.post('/api/v1/internal/voice-turn', async (req, reply) => {
-    if (!matchesSharedSecret(req.headers['x-internal-gateway-secret'], env.INTERNAL_GATEWAY_SECRET)) {
-      return reply.status(403).send({ error: 'FORBIDDEN_GATEWAY' });
-    }
-
-    const body = z
-      .object({
-        userId: z.string(),
-        /** From the token the gateway checked: only its signature, not whether it was revoked. */
-        sessionVersion: z.number().int().min(0).default(0),
-        scenarioSlug: z.string().default('free-talk-daily'),
-        audioBase64: z.string().min(10),
-        mimeType: z.string().default('audio/wav'),
-        activeSpeechSec: z.coerce.number().int().min(1).max(180).default(10),
-        targetAccent: z.enum(['US', 'UK']).default('US'),
-        history: HistorySchema.optional().default([]),
-      })
-      .parse(req.body);
-
-    const user = await loadUser(body.userId);
-    if (!user || user.sessionVersion !== body.sessionVersion) {
-      return reply
-        .status(401)
-        .send({ error: 'SESSION_ENDED', message: 'Sessiya tugagan, iltimos qayta kiring.' });
-    }
-
-    const sessionUuid = createAnonymousSessionUuid();
-    const audioBuf = Buffer.from(body.audioBase64, 'base64');
-    let transcript = '';
-    let sttProvider = 'none';
-    let speechSec = 0;
-
-    try {
-      // The gateway only pre-checks a cached copy of the quota; the charge is made here
-      speechSec = await measureTurnAudio(audioBuf, body.mimeType, body.activeSpeechSec);
-      const quota = await deps.quotaGuard.consumeVoiceSeconds(user.id, user.isPro, speechSec);
-      const stt = await refundOnFailure(
-        user.id,
-        { quota, metric: 'voiceSecUsed', amount: speechSec },
-        async () => {
-          const res = await sttFn({ audioBuffer: audioBuf, mimeType: body.mimeType, sessionUuid });
-          if (!res.transcript.trim()) throw new NoSpeechError();
-          return res;
-        },
-      );
-      transcript = stt.transcript;
-      sttProvider = stt.provider;
-    } finally {
-      audioBuf.fill(0);
-    }
-
-    const scenario =
-      (await deps.store.getScenarioBySlug(body.scenarioSlug)) ??
-      (await deps.store.getScenarioBySlug('free-talk-daily'));
-
-    const promptPair = buildRoleplayPrompt({
-      targetAccent: body.targetAccent,
-      cefrLevel: user.cefrLevel,
-      scenarioTitle: scenario?.titleJson.en ?? 'Everyday Conversation',
-      scenarioTasks: scenario?.missionTasks ?? 'Keep the conversation flowing naturally.',
-      personaPrompt: scenario?.personaPrompt,
-      history: body.history,
-      userUtterance: transcript,
-    });
-
-    const llmRes = await llmFn(promptPair.userPrompt, 'en_roleplay', {
-      systemInstruction: promptPair.systemInstruction,
-      jsonMode: true,
-      sessionUuid,
-      allowUntrustedRelays: true, // this prompt carries no learner memory
-      preferTier: selectLlmBufferPolicy({ isPro: user.isPro, workload: 'live_voice' }),
-    });
-
-    let replyText = llmRes.data;
-    let hints: unknown = null;
-    try {
-      const parsed = parseJsonClean(llmRes.data) as { reply?: string; hints?: unknown };
-      if (parsed.reply) replyText = parsed.reply;
-      if (parsed.hints) hints = parsed.hints;
-    } catch {
-      // Keep plain text fallback
-    }
-
-    const tts = await ttsFn({
-      text: replyText,
-      targetAccent: body.targetAccent,
-    });
-
-    await deps.store.createConversationSession({
-      userId: body.userId,
-      mode: scenario?.mode ?? 'FREE_TALK',
-      scenarioSlug: scenario?.slug ?? 'free-talk-daily',
-      llmProvider: llmRes.provider,
-      accentProvider: sttProvider,
-      activeSpeechSec: speechSec,
-      feedbackJson: { transcript, replyText, hints },
-    });
-
-    return {
-      transcript,
-      sttProvider,
-      llmProvider: llmRes.provider,
-      ttsProvider: tts.provider,
-      replyText,
-      hints,
-      audioBase64: tts.audioBuffer.toString('base64'),
-      audioMimeType: tts.mimeType,
-    };
   });
 
   // 8) TTS Synthesis Endpoint (with R2 cache support)
@@ -1767,6 +1332,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   registerTalkRoutes(app, kit);
   registerExamRoutes(app, kit);
   registerCoachRoutes(app, kit);
+  registerSceneRoutes(app, kit);
   registerSoundRoutes(app, kit);
   registerWordRoutes(app, kit);
 

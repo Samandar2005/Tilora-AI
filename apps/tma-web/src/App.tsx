@@ -104,6 +104,7 @@ export function App() {
   const [courses, setCourses] = useState<Array<{ ruleId: number; passed: CourseStep[] }>>([]);
   const [sentences, setSentences] = useState<DiagnosticSentence[]>([]);
   const [scenarios, setScenarios] = useState<ScenarioItem[]>([]);
+  const [ownScenes, setOwnScenes] = useState<ScenarioItem[]>([]);
   const [vocab, setVocab] = useState<DailyVocabPayload | null>(null);
   const [memory, setMemory] = useState<LearnerMemoryProfile | null>(null);
 
@@ -190,7 +191,8 @@ export function App() {
       setSentences(phonetics.diagnosticSentences);
       setStats(phonetics.stats);
       setCourses(phonetics.courses ?? []);
-      setScenarios(scenes);
+      setScenarios(scenes.scenarios);
+      setOwnScenes(scenes.own);
     },
     [changeLanguage],
   );
@@ -523,6 +525,8 @@ export function App() {
               uiLang={uiLang}
               targetAccent={targetAccent}
               scenarios={scenarios}
+              ownScenes={ownScenes}
+              onOwnScenes={setOwnScenes}
               quota={quota}
               startExam={startExam}
               onExamOpened={() => setStartExam(null)}

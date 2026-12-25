@@ -72,6 +72,7 @@ model User {
   memoryProfile   UserMemoryProfile?
   phonemeStats    PhonemeStat[]
   soundCourses    SoundCourse[]
+  ownScenes       OwnScene[]
   subscriptions   Subscription[]
   dailyQuotas     DailyQuota[]
   waitlistEntries WaitlistEntry[]
@@ -211,6 +212,18 @@ model PhonemeStat {
   updatedAt DateTime @updatedAt
 
   @@unique([userId, ruleId])
+}
+
+/// O'quvchi o'zi yozgan vaziyat: AI tuzgan rol, maqsadlar va iboralar
+model OwnScene {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  request   String
+  sceneJson Json
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 /// Bitta tovush kursi: har bosqichning eng yaxshi natijasi (0-100)

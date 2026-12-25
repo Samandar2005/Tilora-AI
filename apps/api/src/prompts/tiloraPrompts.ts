@@ -37,6 +37,9 @@ export function buildRoleplayPrompt(params: {
   scenarioTasks: string;
   /** Who the AI plays, from the scenario catalog. */
   personaPrompt?: string;
+  /** What the learner should get done, and what they have done already. */
+  goals?: ReadonlyArray<{ id: string; en: string }>;
+  goalsDone?: readonly string[];
   /** Earlier lines of this conversation, oldest first, without `userUtterance`. */
   history?: DialogueLine[];
   userUtterance: string;
@@ -51,6 +54,16 @@ export function buildRoleplayPrompt(params: {
       ? `\nTarget New Vocabulary (encourage in reply/hints): ${params.targetVocabWords.join(', ')}`
       : '';
 
+  const goals = params.goals ?? [];
+  const done = params.goalsDone ?? [];
+  const goalRules =
+    goals.length > 0
+      ? `
+5. The learner is here to get these things done: ${goals.map((goal) => `${goal.id} = ${goal.en}`).join('; ')}.${done.length > 0 ? ` Done already: ${done.join(', ')}.` : ''} Leave room for each of them, but never name them and never do them for the learner.
+6. "goals_done": the ids of those the learner has done by now in their own words, earlier ones included. Be strict: your words do not count.
+7. When all of them are done, bring the talk to a natural end; the last line needs no question.`
+      : '';
+
   const systemInstruction = `# PROMPT #1 — TILORA ROLEPLAY / US DISPATCH / VISA SUHBATDOSHI
 You are Tilora, a natural, realistic native English speaking partner.${params.personaPrompt ? `\nYour character in this scene: ${params.personaPrompt}` : ''}
 Target Accent: ${params.targetAccent} (US or UK).
@@ -60,10 +73,10 @@ RULES:
 1. Speak ONLY in natural English matching the scenario persona (direct US freight broker, formal Embassy visa officer, or friendly daily partner).
 2. Keep every reply short (1-3 spoken sentences) and ALWAYS end with a realistic follow-up question.
 3. Stay in character and build on everything said earlier: keep names, numbers and agreements consistent, and never ask again what the learner already answered.
-4. Do NOT interrupt with grammar lectures mid-conversation. Return 3 short contextual hints (easy, medium, native) as structured JSON metadata.
+4. Do NOT interrupt with grammar lectures mid-conversation. Return 3 short contextual hints (easy, medium, native) as structured JSON metadata.${goalRules}
 Output ONLY valid JSON:
 {
-  "reply": "...",
+  "reply": "...",${goals.length > 0 ? '\n  "goals_done": ["g1"],' : ''}
   "hints": {
     "easy": "...",
     "medium": "...",

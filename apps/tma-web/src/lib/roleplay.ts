@@ -1,4 +1,4 @@
-import type { ChatTurnItem as SavedTurn } from '../types.ts';
+import type { ScenarioItem, ChatTurnItem as SavedTurn } from '../types.ts';
 
 export interface ExamEvaluation {
   estimated_score: string;
@@ -30,6 +30,7 @@ export function toDialogueHistory(turns: RoleplayTurn[]): DialogueLine[] {
 export function toSavedRoleplay(
   turns: RoleplayTurn[],
   cefr: string,
+  goalsDone: string[] = [],
 ): { turnsJson: SavedTurn[]; historyJson: DialogueLine[] } {
   const historyJson = toDialogueHistory(turns);
   return {
@@ -45,9 +46,30 @@ export function toSavedRoleplay(
       retryTarget: '',
       intelligibilityPct: null,
       cefr,
+      ...(idx === historyJson.length - 1 && goalsDone.length > 0 ? { goalsDone } : {}),
     })),
   };
 }
+
+/** The goals a saved role-play had reached; only those the scene still has. */
+export function savedGoals(turnsJson: SavedTurn[], scene: Pick<ScenarioItem, 'goals'>): string[] {
+  const saved = turnsJson.at(-1)?.goalsDone ?? [];
+  return scene.goals.map((goal) => goal.id).filter((id) => saved.includes(id));
+}
+
+/** The other person speaks first. */
+export const openingOf = (scene: Pick<ScenarioItem, 'opening'>): RoleplayTurn[] =>
+  scene.opening ? [{ role: 'ai', text: scene.opening }] : [];
+
+const lettersOf = (text: string) =>
+  ` ${text
+    .toLowerCase()
+    .replace(/[^a-z']+/g, ' ')
+    .trim()} `;
+
+/** Whether the learner has said a phrase, whatever the punctuation. */
+export const isPhraseUsed = (phrase: string, said: readonly string[]): boolean =>
+  said.some((text) => lettersOf(text).includes(lettersOf(phrase)));
 
 /** Turns the AI answer into a chat turn: a partner reply, or an exam question with a score. */
 export function parseRoleplayAnswer(raw: string): RoleplayTurn {

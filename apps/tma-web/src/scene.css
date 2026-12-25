@@ -1,0 +1,186 @@
+/* ==========================================================================
+   A scene: goals, helpful phrases, and making a scene of one's own
+   ========================================================================== */
+
+.scene-task > * + h3,
+.scene-task > .scene-phrases {
+  margin-top: 14px;
+}
+
+.scene-task > .btn {
+  margin: 8px 0 -6px -10px;
+}
+
+.scene-task > .btn.danger {
+  margin-left: 0;
+}
+
+.goals {
+  display: grid;
+  gap: 9px;
+  margin-top: 8px;
+}
+
+.goals li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.4;
+}
+
+.goals i {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border: 2px solid var(--line);
+  border-radius: 7px;
+}
+
+.goals .done i {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+  animation: tick 0.4s var(--spring);
+}
+
+.goals .done > span {
+  color: var(--muted);
+}
+
+@keyframes tick {
+  from {
+    transform: scale(0.4);
+  }
+}
+
+.scene-phrases summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.scene-phrases summary::-webkit-details-marker {
+  display: none;
+}
+
+.scene-phrases summary svg {
+  color: var(--muted);
+  transition: transform 0.2s;
+}
+
+.scene-phrases[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.scene-phrases .read {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 18px;
+}
+
+.scene-phrases .used .read {
+  color: var(--brand-text);
+}
+
+.goal-strip p {
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.talk-head .stitches i {
+  width: 14px;
+  height: 5px;
+  border-radius: 3px;
+}
+
+.summary-goals .goals {
+  margin-top: 0;
+}
+
+/* ---------- a scene of one's own ---------- */
+
+.own-scene {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 26px;
+  background: var(--surface);
+  box-shadow: var(--lift);
+}
+
+.own-scene p {
+  color: var(--muted);
+}
+
+.own-scene textarea {
+  width: 100%;
+  min-height: 84px;
+  padding: 11px 13px;
+  border-radius: var(--r-s);
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.own-scene textarea:focus {
+  outline: none;
+  border-color: var(--brand-text);
+}
+
+.own-scene textarea::placeholder {
+  color: var(--muted);
+}
+
+.own-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.own-ideas button {
+  min-height: 42px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: var(--sunk);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.own-scenes {
+  margin-top: 18px;
+}
+
+/* What the other person says first must fit under the goals */
+@media (max-width: 999px) {
+  .scene-task .scene-window.opened {
+    height: 108px;
+  }
+}
+
+@media (min-width: 1000px) {
+  .own-scene {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    column-gap: 28px;
+    padding: 24px;
+  }
+
+  .own-scene > * {
+    grid-column: 2;
+  }
+
+  .own-scene > .own-scene-text {
+    grid-column: 1;
+    grid-row: 1 / span 4;
+  }
+}

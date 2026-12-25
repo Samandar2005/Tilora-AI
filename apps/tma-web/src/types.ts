@@ -116,6 +116,16 @@ export interface ScenarioItem {
   descriptionJson: Record<UiLang, string>;
   personaPrompt: string;
   missionTasks: string;
+  /** Whose voice the other person has. */
+  speaker: Speaker;
+  /** The first thing the other person says. */
+  opening: string;
+  /** What to get done in the talk; exam parts have none. */
+  goals: Array<{ id: string; text: Record<UiLang, string> }>;
+  phrases: Array<{ english: string; meaning: Record<UiLang, string> }>;
+  /** The 3D thing on the card of a scene the learner made. */
+  thing: string | null;
+  isOwn: boolean;
 }
 
 export interface AccentAnalyzeResponse {
@@ -125,6 +135,8 @@ export interface AccentAnalyzeResponse {
 }
 
 export interface ChatTurnResponse {
+  /** Goals of the scene reached so far. */
+  goalsDone?: string[];
   provider: string;
   latencyMs: number;
   responseRaw: string;
@@ -152,6 +164,8 @@ export interface Explanation {
 }
 
 export interface ChatTurnItem {
+  /** Role-plays: goals reached by the end of the saved lines. */
+  goalsDone?: string[];
   id: string;
   createdAt?: string;
   heardText: string;

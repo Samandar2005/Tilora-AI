@@ -15,6 +15,7 @@ export function errorText(err: unknown, t: TranslationPack): string {
     PRONUNCIATION_UNAVAILABLE: t.errNotRated,
     TALK_TOO_SHORT: t.summaryShort,
     ANSWER_TOO_SHORT: t.errTooShort,
+    SCENE_REFUSED: t.errScene,
     ANSWER_TOO_LONG: t.errTooLong,
   };
   if (known[err.code]) return known[err.code];

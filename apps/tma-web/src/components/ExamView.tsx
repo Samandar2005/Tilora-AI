@@ -36,6 +36,9 @@ interface ExamViewProps {
   onBack: () => void;
 }
 
+/** Each exam has an examiner with a voice of their own. */
+const EXAMINERS = { MULTILEVEL: 'woman2', IELTS: 'man', LEVEL: 'woman' } as const;
+
 /** A whole exam: rules and microphone, the questions against the clock, then the report. */
 export function ExamView(props: ExamViewProps) {
   const [exam, setExam] = useState<ExamAttempt | null>(null);
@@ -192,7 +195,9 @@ function ExamRoom(
   const [leaving, setLeaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [, redraw] = useState(0);
-  const examiner = useRef(new Examiner(props.token, props.targetAccent)).current;
+  const examiner = useRef(
+    new Examiner(props.token, props.targetAccent, EXAMINERS[props.exam.kind]),
+  ).current;
   const post = useRef(AnswerPost.to(props.token, exam.id, () => redraw((n) => n + 1))).current;
   const signal = useSilkSignal(
     stage === 'answer' ? 'live' : ['ask', 'sending', 'marking'].includes(stage) ? 'busy' : 'idle',

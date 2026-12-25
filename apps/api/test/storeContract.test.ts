@@ -448,6 +448,27 @@ describe.each([
       expect((await after.getUserById(stays.id))?.id).toBe(stays.id);
     });
 
+    it('keeps scenes for their owner only, newest first', async () => {
+      const [mine, other] = [await createAccount(), await createAccount()];
+      const scene = {
+        title: 'Shifokor', situation: 'Qabulda', role: 'You are a doctor.', speaker: 'man' as const,
+        thing: 'medicine' as const, cefr: 'A2', opening: 'What brings you in?',
+        goals: [{ id: 'g1', en: 'says what hurts', text: 'Nima og‘riyotganini ayting' }],
+        phrases: [{ english: 'sore throat', meaning: 'tomoq og‘rig‘i' }],
+      }; // prettier-ignore
+      const first = await store.createOwnScene(mine.id, { request: 'shifokorga boraman', scene });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const second = await store.createOwnScene(mine.id, { request: 'mehmonxona', scene });
+      const later = opened.reopen();
+      expect((await later.listOwnScenes(mine.id)).map((own) => own.id)).toEqual([second.id, first.id]);
+      expect(await later.getOwnScene(mine.id, first.id)).toMatchObject({ request: 'shifokorga boraman', scene });
+      expect(await store.getOwnScene(other.id, first.id)).toBeNull();
+      expect(await store.deleteOwnScene(other.id, first.id)).toBe(false);
+      expect(await store.deleteOwnScene(mine.id, first.id)).toBe(true);
+      await store.deleteUser(mine.id);
+      expect(await store.listOwnScenes(mine.id)).toEqual([]);
+    });
+
     it('keeps the courses of sounds and the learner’s own sentences', async () => {
       const user = await createAccount();
       expect(await store.listSoundCourses(user.id)).toEqual([]);

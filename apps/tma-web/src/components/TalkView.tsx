@@ -12,7 +12,7 @@ import {
   synthesizeUzbekCoachSpeech,
   triggerHaptic,
 } from '../lib/apiClient.ts';
-import { clarityOf } from '../lib/clarity.ts';
+import { averageClarity, clarityOf } from '../lib/clarity.ts';
 import { errorText } from '../lib/errorText.ts';
 import { startHandsFreeVadCapture, type HandsFreeVadController } from '../lib/audioRecorder.ts';
 import { celebrate } from '../lib/motion.ts';
@@ -23,7 +23,7 @@ import {
   speakBrowserText,
   stopActiveAudioPlayback,
 } from '../lib/speechFallback.ts';
-import type { SolidName } from '../lib/solids.ts';
+import type { SolidName } from '../lib/solidNames.ts';
 import { readStored, writeStored } from '../lib/storage.ts';
 import { useFollowEnd } from '../lib/useFollowEnd.ts';
 import { useSay } from '../lib/useSay.ts';
@@ -796,7 +796,9 @@ export function TalkView(props: TalkViewProps) {
           t={t}
           say={say}
           threadId={activeThreadId}
-          turns={turns}
+          turnsCount={turns.length}
+          clarity={averageClarity(turns)}
+          againLabel={t.talkNew}
           onKept={props.onVocabUsedInChat}
           onNewTalk={() => {
             setOpenSheet(null);

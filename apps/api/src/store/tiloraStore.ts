@@ -16,6 +16,7 @@ import { mistakeKey, type MistakeSource, type SpottedMistake } from '../domain/m
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { SCENARIO_SEEDS } from '../domain/scenarios.js';
 import { addSoundScore } from '../domain/sounds.js';
+import type { OwnSceneRecord, ScenarioRecord } from '../domain/scenes.js';
 import type { CourseBest, SoundCourseRecord } from '../domain/soundCourse.js';
 import type { Activity } from '../domain/weekReport.js';
 import type { ExamAnswer, ExamReport } from '../integrations/examGrader.js';
@@ -179,17 +180,6 @@ export interface PhonemeStatRecord {
   lastScore: number | null;
 }
 
-export interface ScenarioRecord {
-  slug: string;
-  mode: SessionMode;
-  cefrTarget: string;
-  isFreeTier: boolean;
-  sortOrder: number;
-  titleJson: Record<string, string>;
-  descriptionJson: Record<string, string>;
-  personaPrompt: string;
-  missionTasks: string;
-}
 
 export interface VocabExampleSentence {
   english: string;
@@ -407,6 +397,14 @@ export interface TiloraStore extends QuotaPersistenceAdapter {
   ): Promise<UserRecord[]>;
   /** Marks today's reminder as sent. Only the first caller of a day gets `true`. */
   claimReminder(userId: string, todayKey: string): Promise<boolean>;
+  /** Scenes the learner made, newest first. */
+  listOwnScenes(userId: string): Promise<OwnSceneRecord[]>;
+  getOwnScene(userId: string, id: string): Promise<OwnSceneRecord | null>;
+  createOwnScene(
+    userId: string,
+    input: Pick<OwnSceneRecord, 'request' | 'scene'>,
+  ): Promise<OwnSceneRecord>;
+  deleteOwnScene(userId: string, id: string): Promise<boolean>;
   /** Courses of single sounds the learner has begun. */
   listSoundCourses(userId: string): Promise<SoundCourseRecord[]>;
   saveSoundCourse(userId: string, ruleId: number, best: CourseBest): Promise<void>;
@@ -1099,6 +1097,51 @@ export class PrismaTiloraStore implements TiloraStore {
     return (await this.getDailyPlan(userId, dateKey)) ?? steps;
   }
 
+  public async listOwnScenes(userId: string): Promise<OwnSceneRecord[]> {
+    const rows = await this.prisma.ownScene.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map((row) => this.mapOwnScene(row));
+  }
+
+  public async getOwnScene(userId: string, id: string): Promise<OwnSceneRecord | null> {
+    const row = await this.prisma.ownScene.findFirst({ where: { id, userId } });
+    return row && this.mapOwnScene(row);
+  }
+
+  public async createOwnScene(
+    userId: string,
+    input: Pick<OwnSceneRecord, 'request' | 'scene'>,
+  ): Promise<OwnSceneRecord> {
+    const row = await this.prisma.ownScene.create({
+      data: {
+        userId,
+        request: input.request,
+        sceneJson: input.scene as unknown as Prisma.InputJsonValue,
+      },
+    });
+    return this.mapOwnScene(row);
+  }
+
+  public async deleteOwnScene(userId: string, id: string): Promise<boolean> {
+    return (await this.prisma.ownScene.deleteMany({ where: { id, userId } })).count > 0;
+  }
+
+  private mapOwnScene(row: {
+    id: string;
+    request: string;
+    sceneJson: Prisma.JsonValue;
+    createdAt: Date;
+  }): OwnSceneRecord {
+    return {
+      id: row.id,
+      request: row.request,
+      scene: row.sceneJson as unknown as OwnSceneRecord['scene'],
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
   public async listSoundCourses(userId: string): Promise<SoundCourseRecord[]> {
     const rows = await this.prisma.soundCourse.findMany({
       where: { userId },
@@ -1471,6 +1514,7 @@ export class InMemoryTiloraStore implements TiloraStore {
   protected readonly plans = new Map<string, PlanStep[]>();
   protected readonly remindedOn = new Map<string, string>();
   protected readonly courses = new Map<string, SoundCourseRecord[]>();
+  protected ownScenes: Array<OwnSceneRecord & { userId: string }> = [];
   protected readonly waitlist = new Map<
     string,
     { id: string; desiredPlan: string; note?: string }
@@ -1730,6 +1774,7 @@ export class InMemoryTiloraStore implements TiloraStore {
     this.passwordHashes.delete(userId);
     this.phonemeStats.delete(userId);
     this.courses.delete(userId);
+    this.ownScenes = this.ownScenes.filter((own) => own.userId !== userId);
     this.memoryProfiles.delete(userId);
     this.waitlist.delete(userId);
     for (const [id, thread] of this.chatThreads) {
@@ -2151,6 +2196,38 @@ export class InMemoryTiloraStore implements TiloraStore {
     return this.plans.get(key) ?? steps;
   }
 
+  public async listOwnScenes(userId: string): Promise<OwnSceneRecord[]> {
+    return structuredClone(this.ownScenes.filter((own) => own.userId === userId)).reverse();
+  }
+
+  public async getOwnScene(userId: string, id: string): Promise<OwnSceneRecord | null> {
+    const own = this.ownScenes.find((item) => item.id === id && item.userId === userId);
+    return own ? structuredClone(own) : null;
+  }
+
+  public async createOwnScene(
+    userId: string,
+    input: Pick<OwnSceneRecord, 'request' | 'scene'>,
+  ): Promise<OwnSceneRecord> {
+    const own = {
+      ...structuredClone(input),
+      id: `scn_${randomUUID().slice(0, 12)}`,
+      userId,
+      createdAt: new Date().toISOString(),
+    };
+    this.ownScenes.push(own);
+    this.onMutated();
+    return structuredClone(own);
+  }
+
+  public async deleteOwnScene(userId: string, id: string): Promise<boolean> {
+    const at = this.ownScenes.findIndex((own) => own.id === id && own.userId === userId);
+    if (at < 0) return false;
+    this.ownScenes.splice(at, 1);
+    this.onMutated();
+    return true;
+  }
+
   public async listSoundCourses(userId: string): Promise<SoundCourseRecord[]> {
     return structuredClone(this.courses.get(userId) ?? []);
   }
@@ -2271,6 +2348,7 @@ interface PersistedSnapshot {
   mistakes?: Array<LearnerMistakeRecord & { userId: string }>;
   plans?: Array<[string, PlanStep[]]>;
   courses?: Array<[string, SoundCourseRecord[]]>;
+  ownScenes?: Array<OwnSceneRecord & { userId: string }>;
   /** Without what was said: only when, how long and how clear. */
   sessions?: Array<ConversationSessionInput & { id: string; createdAt: string }>;
   waitlist: Array<[string, { id: string; desiredPlan: string; note?: string }]>;
@@ -2354,6 +2432,7 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
       for (const [uid, courses] of data.courses ?? []) {
         this.courses.set(uid, courses);
       }
+      this.ownScenes = data.ownScenes ?? [];
       this.sessions.push(...(data.sessions ?? []));
       for (const [uid, wl] of data.waitlist ?? []) {
         this.waitlist.set(uid, wl);
@@ -2381,6 +2460,7 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
       mistakes: Array.from(this.mistakes.values()),
       plans: Array.from(this.plans.entries()),
       courses: Array.from(this.courses.entries()),
+      ownScenes: this.ownScenes,
       sessions: this.sessions.map(({ feedbackJson: _feedback, ...session }) => session),
       waitlist: Array.from(this.waitlist.entries()),
     };

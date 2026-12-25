@@ -1,5 +1,12 @@
 import type { TranslationPack } from '../i18n/translations.ts';
-import type { AccentTarget, ExamAttempt, ExamKind, ExamTask, ExamReport } from '../types.ts';
+import type {
+  AccentTarget,
+  ExamAttempt,
+  ExamKind,
+  ExamReport,
+  ExamTask,
+  Speaker,
+} from '../types.ts';
 import { ApiError, sendExamAnswer, synthesizeSpeechWithMeta } from './apiClient.ts';
 import { playAudioBlob, speakBrowserText } from './speechFallback.ts';
 
@@ -80,6 +87,7 @@ export class Examiner {
   constructor(
     private readonly token: string,
     private readonly accent: AccentTarget,
+    private readonly speaker: Speaker,
   ) {}
 
   /** What is read aloud: the statement of the last certificate part comes with its instruction. */
@@ -96,6 +104,7 @@ export class Examiner {
       token: this.token,
       text,
       targetAccent: this.accent,
+      speaker: this.speaker,
     }).then(({ blob }) => blob);
     clip.catch(() => undefined); // the browser's own voice reads it then
     this.clips.set(text, clip);
@@ -110,7 +119,8 @@ export class Examiner {
     try {
       await playAudioBlob(await Promise.race([this.clips.get(text)!, tooLate]));
     } catch {
-      await speakBrowserText(text, this.accent === 'UK' ? 'en-GB' : 'en-US');
+      const lang = this.accent === 'UK' ? 'en-GB' : 'en-US';
+      await speakBrowserText(text, lang, undefined, this.speaker);
     }
   }
 }

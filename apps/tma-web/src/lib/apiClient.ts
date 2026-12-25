@@ -391,13 +391,26 @@ export async function fetchPhoneticsAndRules(token?: string | null): Promise<{
   return apiRequest('/api/v1/phonetics/rules', { method: 'GET' }, token);
 }
 
-export async function fetchScenarios(token?: string | null): Promise<ScenarioItem[]> {
-  const data = await apiRequest<{ scenarios: ScenarioItem[] }>(
-    '/api/v1/scenarios',
-    { method: 'GET' },
+export async function fetchScenarios(
+  token?: string | null,
+): Promise<{ scenarios: ScenarioItem[]; own: ScenarioItem[] }> {
+  return apiRequest('/api/v1/scenarios', { method: 'GET' }, token);
+}
+
+/** Makes a role-play out of a conversation the learner is going to have. */
+export async function createScene(token: string, request: string): Promise<ScenarioItem> {
+  const { scene } = await apiRequest<{ scene: ScenarioItem }>(
+    '/api/v1/scenes',
+    { method: 'POST', body: JSON.stringify({ request }) },
     token,
   );
-  return data.scenarios;
+  return scene;
+}
+
+/** Deletes a scene the learner made, and its conversation. */
+export async function deleteScene(token: string, slug: string): Promise<void> {
+  const id = encodeURIComponent(slug.replace(/^own:/, ''));
+  await apiRequest(`/api/v1/scenes/${id}`, { method: 'DELETE' }, token);
 }
 
 export async function analyzeAccentAudio(params: {
@@ -420,6 +433,7 @@ export async function sendRoleplayTurn(params: {
   token: string;
   scenarioSlug: string;
   history: Array<{ role: 'user' | 'ai'; text: string }>;
+  goalsDone: string[];
   userUtterance: string;
   activeSpeechSec: number;
   targetAccent: AccentTarget;
@@ -432,6 +446,7 @@ export async function sendRoleplayTurn(params: {
       body: JSON.stringify({
         scenarioSlug: params.scenarioSlug,
         history: params.history,
+        goalsDone: params.goalsDone,
         userUtterance: params.userUtterance,
         activeSpeechSec: params.activeSpeechSec,
         targetAccent: params.targetAccent,
@@ -446,6 +461,7 @@ export async function sendRoleplayVoiceTurn(params: {
   token: string;
   scenarioSlug: string;
   history: Array<{ role: 'user' | 'ai'; text: string }>;
+  goalsDone: string[];
   audioBlob: Blob;
   activeSpeechSec: number;
   targetAccent: AccentTarget;
@@ -455,6 +471,7 @@ export async function sendRoleplayVoiceTurn(params: {
   form.append('audio', params.audioBlob, 'roleplay.wav');
   form.append('scenarioSlug', params.scenarioSlug);
   form.append('historyJson', JSON.stringify(params.history));
+  form.append('goalsDone', params.goalsDone.join(','));
   form.append('activeSpeechSec', String(params.activeSpeechSec));
   form.append('targetAccent', params.targetAccent);
   form.append('uiLang', params.uiLang);

@@ -111,6 +111,8 @@ export interface TalkSummary {
   nextStep: string;
   /** How many turns it was written for: more turns make it out of date. */
   turnsCount: number;
+  /** The last line it knows. A long role-play is saved with its latest lines, so counting is not enough. */
+  lastLine?: string;
 }
 
 const SummarySchema = z.object({
@@ -122,17 +124,18 @@ const SummarySchema = z.object({
 
 /** Looks back on a finished talk: three mistakes, phrases worth keeping, one next step. */
 export async function summarizeTalk(params: {
-  context: string;
+  /** What it was about, described for the AI. */
+  topic: string;
   lines: readonly LiveCoachTurnMessage[];
   cefrLevel: string;
   uiLang: UiLang;
   sessionUuid: string;
   generate: Generate;
-}): Promise<Omit<TalkSummary, 'turnsCount'>> {
+}): Promise<Omit<TalkSummary, 'turnsCount' | 'lastLine'>> {
   const language = UI_LANG_LABELS[params.uiLang];
   const system = `# TALK SUMMARY
 You are an English mentor for Uzbek speakers. You look back on a talk that has just ended. The learner is at CEFR ${params.cefrLevel}.
-Topic: ${describeContext(params.context)}
+Topic: ${params.topic}
 RULES:
 1. "mistakes": the 3 most useful grammar or word-choice mistakes of the learner, repeated ones first. "said" is copied word for word from a learner line (2-8 words), "correct" is the same piece put right, "why" is one short sentence. Fewer if there are fewer; never invent one.
 2. "phrases": 3-4 English phrases of 2-6 words that would have made this very talk better, at or just above the learner's level, with their meaning.

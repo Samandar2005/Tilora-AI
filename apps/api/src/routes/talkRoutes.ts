@@ -3,10 +3,11 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { LiveCoachTurnMessage } from '../domain/uzbekAccentCalibration.js';
 import type { DualVoiceTurnResult } from '../integrations/liveVoiceCoach.js';
-import { explainCorrection, summarizeTalk } from '../integrations/talkPartner.js';
+import { describeContext, explainCorrection, summarizeTalk } from '../integrations/talkPartner.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import { appendLiveCoachTurnToThread } from '../services/accountService.js';
 import { noteMistakes } from '../services/mistakeNotebook.js';
+import { describeScene, findScene } from '../services/sceneBook.js';
 import { createTalk, threadInfo, type TurnRequest } from '../services/talkTurn.js';
 import type { UserRecord } from '../store/tiloraStore.js';
 import { HistorySchema, httpError, parseHistoryField, type RouteKit } from './routeKit.js';
@@ -187,8 +188,11 @@ export function registerTalkRoutes(app: FastifyInstance, kit: RouteKit): void {
     const thread = await store.getChatThread(user.id, id);
     if (!thread) throw httpError(404, 'Suhbat topilmadi.', 'THREAD_NOT_FOUND');
     const turnsCount = thread.turnsJson.length;
-    if (thread.summary && thread.summary.turnsCount === turnsCount) {
-      return { summary: thread.summary };
+    const last = thread.turnsJson.at(-1);
+    const lastLine = (last?.aiReply || last?.heardText || '').slice(0, 120);
+    const { summary: known } = thread;
+    if (known?.turnsCount === turnsCount && (known.lastLine ?? lastLine) === lastLine) {
+      return { summary: known };
     }
     const lines = thread.turnsJson.flatMap((turn): LiveCoachTurnMessage[] => [
       ...(turn.heardText ? [{ role: 'user' as const, text: turn.heardText }] : []),
@@ -197,15 +201,21 @@ export function registerTalkRoutes(app: FastifyInstance, kit: RouteKit): void {
     if (lines.filter((line) => line.role === 'user').length < 2) {
       throw httpError(422, 'Xulosa uchun suhbat juda qisqa.', 'TALK_TOO_SHORT');
     }
+    const scene =
+      thread.kind === 'roleplay' ? await findScene(store, user.id, thread.contextPreset) : null;
     const quota = await kit.quotaGuard.consume(user.id, user.isPro, 'textTurnsUsed');
     const written = await kit.refundOnFailure(
       user.id,
       { quota, metric: 'textTurnsUsed', amount: 1 },
       () =>
         summarizeTalk({
-          context: thread.customContext
-            ? `${thread.contextPreset}: ${thread.customContext}`
-            : thread.contextPreset,
+          topic: scene
+            ? describeScene(scene)
+            : describeContext(
+                thread.customContext
+                  ? `${thread.contextPreset}: ${thread.customContext}`
+                  : thread.contextPreset,
+              ),
           lines,
           cefrLevel: user.cefrLevel,
           uiLang: user.uiLang,
@@ -213,8 +223,8 @@ export function registerTalkRoutes(app: FastifyInstance, kit: RouteKit): void {
           generate: kit.generate,
         }),
     );
-    const summary = { ...written, turnsCount };
-    await noteMistakes(store, user.id, summary.mistakes, 'talk');
+    const summary = { ...written, turnsCount, lastLine };
+    await noteMistakes(store, user.id, summary.mistakes, scene ? 'scene' : 'talk');
     await store.upsertChatThread({ id, userId: user.id, summary });
     return { summary };
   });

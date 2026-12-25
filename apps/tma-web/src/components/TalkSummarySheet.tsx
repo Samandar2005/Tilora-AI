@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TranslationPack } from '../i18n/translations.ts';
 import { ApiError, fetchTalkSummary } from '../lib/apiClient.ts';
-import { clarityOf } from '../lib/clarity.ts';
 import { errorText } from '../lib/errorText.ts';
 import { celebrate } from '../lib/motion.ts';
 import type { Say } from '../lib/useSay.ts';
-import type { ChatTurnItem, TalkSummary } from '../types.ts';
+import type { TalkSummary } from '../types.ts';
 import { KeepPhrase, MistakeCard } from './Correction.tsx';
+import { Icon } from './Icon.tsx';
 import { ListenButton, Sheet } from './ui.tsx';
 
 /** Looks back on the talk: how it went, three mistakes, phrases to keep and one next step. */
@@ -15,12 +15,17 @@ export function TalkSummarySheet(props: {
   t: TranslationPack;
   say: Say;
   threadId: string;
-  turns: ChatTurnItem[];
+  /** How many times the learner spoke, and how clear it was if that was measured. */
+  turnsCount: number;
+  clarity: number | null;
+  /** What the learner wanted to get done in a scene. */
+  goals?: Array<{ text: string; isDone: boolean }>;
+  againLabel: string;
   onKept: () => void;
   onNewTalk: () => void;
   onClose: () => void;
 }) {
-  const { t, say, turns } = props;
+  const { t, say, clarity, goals = [] } = props;
   const [summary, setSummary] = useState<TalkSummary | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const topRef = useRef<HTMLDivElement | null>(null);
@@ -38,15 +43,11 @@ export function TalkSummarySheet(props: {
     if (summary) celebrate(topRef.current);
   }, [summary]);
 
-  const heard = turns.flatMap((turn) => clarityOf(turn) ?? []);
-  const clarity =
-    heard.length > 0 ? Math.round(heard.reduce((sum, pct) => sum + pct, 0) / heard.length) : null;
-
   return (
     <Sheet title={t.summaryTitle} closeLabel={t.close} onClose={props.onClose}>
       <div ref={topRef} className="summary-top">
         <p>
-          <strong className="num">{turns.length}</strong>
+          <strong className="num">{props.turnsCount}</strong>
           <span>{t.statTurns}</span>
         </p>
         {clarity !== null && (
@@ -55,7 +56,27 @@ export function TalkSummarySheet(props: {
             <span>{t.statClarity}</span>
           </p>
         )}
+        {goals.length > 0 && (
+          <p>
+            <strong className="num">
+              {goals.filter((goal) => goal.isDone).length}/{goals.length}
+            </strong>
+            <span>{t.sceneGoals}</span>
+          </p>
+        )}
       </div>
+      {goals.length > 0 && (
+        <section className="summary-goals">
+          <ul className="goals">
+            {goals.map((goal) => (
+              <li key={goal.text} className={goal.isDone ? 'done' : undefined}>
+                <i>{goal.isDone && <Icon name="check" size={15} />}</i>
+                <span>{goal.text}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {errorMsg ? (
         <div className="stack">
@@ -121,7 +142,7 @@ export function TalkSummarySheet(props: {
             <p>{summary.nextStep}</p>
           </section>
           <button type="button" className="btn primary block" onClick={props.onNewTalk}>
-            {t.talkNew}
+            {props.againLabel}
           </button>
         </>
       )}

@@ -1,0 +1,27 @@
+/** The 3D things there are. Their drawings are in `solids.ts`, which is loaded later. */
+export const SOLID_NAMES = [
+  'truck',
+  'warehouse',
+  'cone',
+  'mic',
+  'cue',
+  'cap',
+  'frames',
+  'scales',
+  'passport',
+  'plane',
+  'laptop',
+  'coins',
+  'registan',
+  'piyola',
+  'bubbles',
+  'deck',
+  'diploma',
+  'notebook',
+  'headset',
+  'key',
+  'medicine',
+  'bag',
+  'phone',
+] as const;
+export type SolidName = (typeof SOLID_NAMES)[number];

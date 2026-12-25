@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { prefersFlat, reducesMotion } from '../lib/motion.ts';
 import type { PictureName } from '../lib/pictures.ts';
-import type { SolidName } from '../lib/solids.ts';
+import type { SolidName } from '../lib/solidNames.ts';
 
 export type Subject =
   | { solid: SolidName }

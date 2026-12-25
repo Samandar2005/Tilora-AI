@@ -301,6 +301,8 @@ describe('Practice screens', () => {
       titleJson: everywhere(slug),
       descriptionJson: everywhere('...'),
       missionTasks: '',
+      goals: [],
+      phrases: [],
     }) as unknown as ScenarioItem;
 
   it('offers the review when words are due, and only then', () => {
@@ -383,6 +385,8 @@ describe('Practice screens', () => {
           startExam: null,
           onExamOpened: nothing,
           scenarios: [scene('free', true), scene('paid', false)],
+          ownScenes: [],
+          onOwnScenes: nothing,
           onQuotaUpdated: nothing,
           onProgressUpdated: nothing,
           onOpenWaitlist: nothing,
