@@ -64,7 +64,8 @@ describe('LLM chain continues after any provider failure', () => {
       },
     });
     expect(res.provider).toBe('cerebras-llama');
-    expect(res.attempts[0]).toMatchObject({ status: 'fallback_error' });
+    const failed = res.attempts.find((attempt) => attempt.provider === 'groq-llama-3.3');
+    expect(failed).toMatchObject({ status: 'fallback_error' });
   });
 
   it('stops waiting for a provider that ignores its timeout', async () => {

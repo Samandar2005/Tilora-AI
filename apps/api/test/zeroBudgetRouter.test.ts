@@ -68,24 +68,24 @@ describe('ZeroBudgetRouter & Key Isolation', () => {
     ]);
   });
 
-  it('uses Groq first for en_roleplay and skips unconfigured providers cleanly', async () => {
+  it('asks Gemini first, and Groq when Gemini cannot answer', async () => {
     const order: string[] = [];
 
     const res = await generateWithFallback('Let us negotiate freight rate.', 'en_roleplay', {
       adapters: {
         'groq-llama-3.3': async () => {
           order.push('groq');
-          throw new ProviderNotConfiguredError('groq-llama-3.3');
+          return 'What rate do you have in mind?';
         },
         'gemini-flash-free': async () => {
           order.push('gemini');
-          return 'What rate do you have in mind?';
+          throw new ProviderNotConfiguredError('gemini-flash-free');
         },
       },
     });
 
-    expect(order).toEqual(['groq', 'gemini']);
-    expect(res.provider).toBe('gemini-flash-free');
+    expect(order).toEqual(['gemini', 'groq']);
+    expect(res.provider).toBe('groq-llama-3.3');
   });
 
   it('also falls back cleanly on HTTP 401 (bad key) or 404 (deprecated model)', async () => {

@@ -268,10 +268,10 @@ export async function runDualVoiceCoachTurn(params: {
   ): Promise<{ analysis: LiveVoiceAnalysis; provider: string }> => {
     const llmFn = params.llmFallbackFn ?? generateWithFallback;
     const textPrompt = `${buildCalibratedLiveVoiceCoachPrompt({ ...promptParams, textOnly: true })}\n\nLEARNER MESSAGE: "${clean(utteranceText)}"\nAnalyze this exact message according to all rules above and return ONLY the valid compact JSON object.`;
-    const llm = await llmFn(textPrompt, 'speaking_realtime', {
+    const llm = await llmFn(textPrompt, 'talk_analysis', {
       jsonMode: true,
       sessionUuid,
-      timeoutMs: 12_000,
+      timeoutMs: 8_000,
       allowUntrustedRelays: !params.learnerMemory,
       validateOutput: (raw) => {
         try {

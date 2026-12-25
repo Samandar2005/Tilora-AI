@@ -379,7 +379,7 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
       uiLang: 'uz_latn',
       skipTts: true,
       llmFallbackFn: async (prompt, task) => {
-        expect(task).toBe('speaking_realtime');
+        expect(task).toBe('talk_analysis');
         expect(prompt).toContain('I work like a backend developer');
         return {
           provider: 'groq-llama-3.3',

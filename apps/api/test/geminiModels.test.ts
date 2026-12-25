@@ -31,7 +31,7 @@ const HANGS = 'hangs';
 
 type Answer = string | readonly [status: number, message: string];
 
-/** Google as the router meets it: every model goes through its own answers and stays with the last one. */
+/** The services as the router meets them: every model goes through its own answers and stays with the last one. */
 function google(answers: Record<string, Answer[]>) {
   const asked: string[] = [];
   const bodies: Array<Record<string, unknown>> = [];
@@ -47,6 +47,9 @@ function google(answers: Record<string, Answer[]>) {
     if (typeof answer !== 'string') {
       return Response.json({ error: { message: answer[1] } }, { status: answer[0] });
     }
+    if (request.url.includes('chat/completions')) {
+      return Response.json({ choices: [{ message: { content: answer } }] });
+    }
     return Response.json(
       request.url.includes('interactions')
         ? { steps: [{ type: 'model_output', content: [{ type: 'text', text: answer }] }] }
@@ -57,15 +60,18 @@ function google(answers: Record<string, Answer[]>) {
 }
 
 let savedKey: string;
+let savedGroqKey: string;
 let rests: ProviderCooldownMap;
 beforeEach(() => {
   savedKey = env.GEMINI_API_KEY_DEV;
   env.GEMINI_API_KEY_DEV = 'test';
+  savedGroqKey = env.GROQ_API_KEY;
   rests = new ProviderCooldownMap('gemini-models');
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 afterEach(() => {
   env.GEMINI_API_KEY_DEV = savedKey;
+  env.GROQ_API_KEY = savedGroqKey;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -155,6 +161,70 @@ describe('One key is all there is', () => {
     const start = performance.now();
     await expect(ask({ totalBudgetMs: 4_000 })).rejects.toThrow(/provayderlar/);
     expect(performance.now() - start).toBeLessThan(4_500);
+  });
+});
+
+describe('Groq behind Gemini', () => {
+  const [BIG, QUICK, SMALL] = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+  const NEXT_MINUTE = [
+    429,
+    'Rate limit reached on tokens per minute (TPM). Please try again in 20.5s. Upgrade at https://console.groq.com/settings/billing',
+  ] as const;
+  const CLOSED = [404, 'The model does not exist or you do not have access to it.'] as const;
+  beforeEach(() => {
+    env.GROQ_API_KEY = 'test';
+  });
+
+  it('answers while Gemini is at its limit, and Gemini is not asked in vain meanwhile', async () => {
+    const { asked } = google({ [MAIN]: [MINUTE_LIMIT], [SPARE]: [MINUTE_LIMIT], [BIG]: ['fine'] });
+    expect(await ask()).toMatchObject({ provider: 'groq-llama-3.3', data: 'fine' });
+    await ask();
+    expect(asked).toEqual([MAIN, SPARE, BIG, BIG]);
+    const untilMs = rests.getEntry('gemini-flash-free')!.untilMs;
+    expect((untilMs - Date.now()) / 1000).toBeCloseTo(36.9, 0);
+  });
+
+  it('is not switched off by a model that was closed', async () => {
+    const models = { [MAIN]: [BUSY], [SPARE]: [BUSY] };
+    const { asked } = google({
+      ...models,
+      [BIG]: [NEXT_MINUTE],
+      [QUICK]: [CLOSED],
+      [SMALL]: ['fine'],
+    });
+    expect((await ask()).data).toBe('fine');
+    await ask();
+    // The second time only the one that can answer is asked
+    expect(asked.slice(2)).toEqual([BIG, QUICK, SMALL, SMALL]);
+  });
+
+  it('is back as soon as its first model is', async () => {
+    google({
+      [MAIN]: [BUSY],
+      [SPARE]: [BUSY],
+      [BIG]: [NEXT_MINUTE],
+      [QUICK]: [CLOSED],
+      [SMALL]: [CLOSED],
+    });
+    await expect(ask({ totalBudgetMs: 2_500 })).rejects.toThrow(/provayderlar/);
+    const { untilMs, category } = rests.getEntry('groq-llama-3.3')!;
+    expect((untilMs - Date.now()) / 1000).toBeLessThan(21);
+    expect(category).toBe('rpm_burst');
+  });
+
+  it('explains mistakes only with the model that knows Uzbek well enough', async () => {
+    const { asked } = google({
+      [MAIN]: [MINUTE_LIMIT],
+      [SPARE]: [MINUTE_LIMIT],
+      [BIG]: [NEXT_MINUTE],
+      [QUICK]: ['fine'],
+      [SMALL]: ['fine'],
+    });
+    await expect(
+      generateWithFallback('hi', 'talk_analysis', { cooldownTracker: rests, totalBudgetMs: 2_500 }),
+    ).rejects.toThrow(/provayderlar/);
+    expect(asked).not.toContain(QUICK);
+    expect(asked).not.toContain(SMALL);
   });
 });
 

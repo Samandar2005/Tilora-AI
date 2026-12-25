@@ -105,7 +105,7 @@ const EnvSchema = z.object({
   // --- Row 1 & Row 3: Daily / Weekly Recurring Free Providers ---
   GROQ_API_KEY: z.string().optional().default(''),
   GROQ_LLM_MODEL: z.string().default('openai/gpt-oss-120b'),
-  GROQ_FALLBACK_LLM_MODEL: z.string().default('llama-3.3-70b-versatile'),
+  GROQ_FALLBACK_LLM_MODEL: z.string().default('qwen/qwen3.8-27b,openai/gpt-oss-20b'),
   GROQ_STT_MODEL: z.string().default('whisper-large-v3-turbo'),
 
   CEREBRAS_API_KEY: z.string().optional().default(''),

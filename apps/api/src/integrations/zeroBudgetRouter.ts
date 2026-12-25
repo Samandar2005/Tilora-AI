@@ -17,6 +17,8 @@ export type CoachTask =
   | 'en_roleplay'
   | 'hints_fast'
   | 'speaking_realtime'
+  /** The corrections of one turn: wanted soon, but written in the learner's language. */
+  | 'talk_analysis'
   | 'long_context_analysis'
   | 'batch_vocab_uz';
 
@@ -166,6 +168,21 @@ export function askedToWaitMs(err: unknown): number | null {
 /** How long to leave a service alone: as long as it asks for, or what is usual for such a failure. */
 const restMs = (err: unknown, category: CooldownCategory): number =>
   Math.min(24 * UNIT_MS.h, askedToWaitMs(err) ?? computeCooldownDurationMs(category));
+
+/** When every model of a service rests, the service is back as soon as the first of them is. */
+function everyModelRests(
+  tracker: ProviderCooldownMap,
+  service: string,
+  restKeys: string[],
+): ProviderUnavailableError | null {
+  const now = Date.now();
+  const waits = restKeys.map((key) => (tracker.getEntry(key, now)?.untilMs ?? now) - now);
+  const soonest = Math.min(...waits);
+  if (restKeys.length === 0 || soonest <= 0) return null;
+  return new ProviderUnavailableError(`${service} is at its limit, retry in ${soonest}ms`, {
+    status: 429,
+  });
+}
 
 /** A limit that is over within minutes counts by the minute. */
 const SHORT_WAIT_MS = 5 * UNIT_MS.m;
@@ -450,7 +467,7 @@ async function callGeminiMultiModel(ctx: GeminiCall): Promise<string> {
       }
     }
   }
-  throw lastErr;
+  throw everyModelRests(ctx.cooldownTracker, 'Gemini', models.map(restKey)) ?? lastErr;
 }
 
 async function callSingleOpenAiCompletion(opts: {
@@ -605,11 +622,17 @@ async function callOpenAiWithModelFallback(opts: {
     throw new ProviderNotConfiguredError(opts.providerName);
   }
 
+  const { cooldownTracker: rests, isLast, isUsable } = opts.ctx;
+  const restKey = (model: string) => `llm:${opts.providerName}-model:${model}`;
+  const awake = models.filter((model) => !rests.isCoolingDown(restKey(model)));
   let lastErr: unknown;
-  for (let i = 0; i < models.length; i += 1) {
-    const model = models[i];
+  for (const model of awake.length === 0 && isLast ? models : awake) {
     try {
-      return await callSingleOpenAiCompletion({ ...opts, model });
+      const text = await callSingleOpenAiCompletion({ ...opts, model });
+      if (isUsable && !isUsable(text)) {
+        throw new ProviderUnavailableError(`${model} answered in another shape`, { status: 422 });
+      }
+      return text;
     } catch (err) {
       lastErr = err;
       const { code, category } = isFallbackEligibleError(err);
@@ -617,12 +640,19 @@ async function callOpenAiWithModelFallback(opts: {
       if (category === 'credit_exhausted' || code === 401 || code === 403 || code === 402) {
         throw err;
       }
-      if (i === models.length - 1) {
-        throw err;
+      // Every model has limits of its own, and a model that was closed says nothing about the others
+      if (category && models.length > 1) {
+        rests.markCooldown(
+          restKey(model),
+          restMs(err, category),
+          `HTTP ${code}`,
+          Date.now(),
+          category,
+        );
       }
     }
   }
-  throw lastErr;
+  throw everyModelRests(rests, opts.providerName, models.map(restKey)) ?? lastErr;
 }
 
 export interface LlmProviderDescriptor {
@@ -646,6 +676,13 @@ function isAlibabaExpired(): boolean {
   return Number.isFinite(ts) && Date.now() >= ts;
 }
 
+/** Answered in English only. All the others contain explanations in the learner's language. */
+const ENGLISH_TASKS: ReadonlySet<CoachTask> = new Set([
+  'speaking_realtime',
+  'en_roleplay',
+  'hints_fast',
+]);
+
 export const LLM_PROVIDER_REGISTRY: Record<LlmProviderName, LlmProviderDescriptor> = {
   'groq-llama-3.3': {
     name: 'groq-llama-3.3',
@@ -662,7 +699,11 @@ export const LLM_PROVIDER_REGISTRY: Record<LlmProviderName, LlmProviderDescripto
         providerName: 'groq-llama-3.3',
         endpoint: 'https://api.groq.com/openai/v1/chat/completions',
         apiKey: env.GROQ_API_KEY.trim(),
-        models: [env.GROQ_LLM_MODEL, env.GROQ_FALLBACK_LLM_MODEL],
+        models: [
+          env.GROQ_LLM_MODEL,
+          // The smaller ones talk well, but explain mistakes badly in Uzbek
+          ...(ENGLISH_TASKS.has(ctx.task) ? parseCsvList(env.GROQ_FALLBACK_LLM_MODEL) : []),
+        ],
         ctx,
       }),
   },
@@ -1005,61 +1046,45 @@ const ROW_4_BUFFER: LlmProviderName[] = [
   'opencode-zen',
 ];
 
+/**
+ * Gemini comes first wherever somebody waits for an answer: Groq is as quick, but its free models take
+ * 100 requests a day each, so they are kept for the moments when Gemini is busy or at its limit.
+ */
+const REALTIME_CHAIN: LlmProviderName[] = [
+  'gemini-flash-free',
+  'groq-llama-3.3',
+  'cerebras-llama',
+  'sambanova',
+  'openrouter-free',
+  'zai-flash',
+  'cloudflare-workers-ai',
+  'github-models',
+  'token-harbor',
+  'nvidia-nim',
+  ...ROW_4_BUFFER,
+];
+
+/** Explanations in the learner's language. */
+const FEEDBACK_CHAIN: LlmProviderName[] = [
+  'gemini-flash-free',
+  'groq-llama-3.3',
+  'cerebras-llama',
+  'openrouter-free',
+  'zai-flash',
+  'nvidia-nim',
+  'github-models',
+  'cloudflare-workers-ai',
+  'token-harbor',
+  'sambanova',
+  ...ROW_4_BUFFER,
+];
+
 const DEFAULT_TASK_CHAINS: Record<CoachTask, LlmProviderName[]> = {
-  // Real-time speaking (Row 1 -> Row 2 -> Row 3 -> Row 4)
-  speaking_realtime: [
-    'groq-llama-3.3',
-    'cerebras-llama',
-    'sambanova',
-    'gemini-flash-free',
-    'openrouter-free',
-    'zai-flash',
-    'cloudflare-workers-ai',
-    'github-models',
-    'token-harbor',
-    'nvidia-nim',
-    ...ROW_4_BUFFER,
-  ],
-  en_roleplay: [
-    'groq-llama-3.3',
-    'cerebras-llama',
-    'sambanova',
-    'gemini-flash-free',
-    'openrouter-free',
-    'zai-flash',
-    'cloudflare-workers-ai',
-    'github-models',
-    'token-harbor',
-    'nvidia-nim',
-    ...ROW_4_BUFFER,
-  ],
-  hints_fast: [
-    'groq-llama-3.3',
-    'cerebras-llama',
-    'sambanova',
-    'gemini-flash-free',
-    'zai-flash',
-    'openrouter-free',
-    'cloudflare-workers-ai',
-    'github-models',
-    'token-harbor',
-    'nvidia-nim',
-    ...ROW_4_BUFFER,
-  ],
-  // Preserves original 4-provider order at front for existing callers/tests, plus Row 3/4 backups
-  uz_feedback: [
-    'gemini-flash-free',
-    'groq-llama-3.3',
-    'cerebras-llama',
-    'openrouter-free',
-    'zai-flash',
-    'nvidia-nim',
-    'github-models',
-    'cloudflare-workers-ai',
-    'token-harbor',
-    'sambanova',
-    ...ROW_4_BUFFER,
-  ],
+  speaking_realtime: REALTIME_CHAIN,
+  en_roleplay: REALTIME_CHAIN,
+  hints_fast: REALTIME_CHAIN,
+  uz_feedback: FEEDBACK_CHAIN,
+  talk_analysis: FEEDBACK_CHAIN,
   // Deep context & cross-chat memory analysis (Row 2 -> Row 3 high-context -> Row 1 -> Row 4)
   long_context_analysis: [
     'gemini-flash-free',
@@ -1109,7 +1134,11 @@ export function resolveChainOrder(task: CoachTask, options: GenerateOptions = {}
   let envOverride = '';
   if (task === 'speaking_realtime' || task === 'en_roleplay' || task === 'hints_fast') {
     envOverride = env.LLM_CHAIN_SPEAKING.trim();
-  } else if (task === 'long_context_analysis' || task === 'uz_feedback') {
+  } else if (
+    task === 'long_context_analysis' ||
+    task === 'uz_feedback' ||
+    task === 'talk_analysis'
+  ) {
     envOverride = env.LLM_CHAIN_ANALYSIS.trim();
   } else if (task === 'batch_vocab_uz') {
     envOverride = env.LLM_CHAIN_BATCH.trim();
@@ -1224,8 +1253,7 @@ export async function generateWithFallback(
   const attempts: RouterAttempt[] = [];
   let lastError: unknown;
   const totalStart = performance.now();
-  const isRealtimeTask =
-    task === 'speaking_realtime' || task === 'en_roleplay' || task === 'hints_fast';
+  const isRealtimeTask = ENGLISH_TASKS.has(task) || task === 'talk_analysis';
   const totalBudgetMs = options.totalBudgetMs ?? (isRealtimeTask ? 22_000 : 32_000);
 
   /** Why a provider is not to be asked, or `null`. */
