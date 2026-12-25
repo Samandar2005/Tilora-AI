@@ -394,6 +394,8 @@ export async function analyzeAccent(params: {
   audioBuffer: Buffer;
   mimeType: string;
   expectedTextOrPrompt: string;
+  /** The text is what was heard, not something to read: no word can be missing from it. */
+  isTranscript?: boolean;
   targetAccent: AccentTarget;
   uiLang: UiLang;
   sessionUuid?: string;
@@ -574,6 +576,7 @@ async function measureWithAzure(
     return await assessPronunciationWithAzureF0({
       wavBuffer,
       referenceText: params.expectedTextOrPrompt,
+      isTranscript: params.isTranscript,
       targetAccent: params.targetAccent,
     });
   } finally {

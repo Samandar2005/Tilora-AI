@@ -410,6 +410,8 @@ describe('Practice screens', () => {
           onOwnScenes: nothing,
           onQuotaUpdated: nothing,
           onProgressUpdated: nothing,
+          onCallCounted: nothing,
+          onPractiseSound: nothing,
           onOpenWaitlist: nothing,
         }),
       );

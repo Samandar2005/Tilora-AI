@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
@@ -84,6 +85,7 @@ import {
 } from './services/accountService.js';
 import { AttemptLimiter } from './services/attemptLimiter.js';
 import { ensureDailyWords } from './services/dailyWords.js';
+import { whenRated } from './services/liveRating.js';
 import { buildPasswordResetMail, createMailer, type SendMail } from './services/mailer.js';
 import {
   getTashkentDateKey,
@@ -193,6 +195,9 @@ const FORGOT_PASSWORD_LIMITS = {
 const RESET_PASSWORD_LIMIT = { maxPerIp: 30, windowSec: 15 * 60 };
 /** Wrong passwords typed inside an open session, e.g. on a phone somebody left unlocked. */
 const CONFIRM_PASSWORD_LIMIT = { max: 5, windowSec: 15 * 60 };
+
+/** For so long a request waits for the voice of a call to be rated. */
+const LONGEST_RATING_MS = 40_000;
 
 const LoginBody = z.object({
   identifier: z.string().min(2).max(120),
@@ -459,6 +464,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     transcribe: sttFn,
     synthesize: ttsFn,
     generate: llmFn,
+    analyzeAccent: analyzeFn,
     rateVoice: deps.rateVoiceFn ?? rateVoice,
     measureSounds: deps.measureSoundsFn ?? measureSounds,
     coach: dualCoachFn,
@@ -900,7 +906,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   app.get('/api/v1/coach/conversations/:id', async (req, reply) => {
     const claims = await requireAuth(req);
     const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
-    const thread = await deps.store.getChatThread(claims.sub, id);
+    const { rated } = z.object({ rated: z.literal('1').optional() }).parse(req.query);
+    let thread = await deps.store.getChatThread(claims.sub, id);
+    if (thread && rated) {
+      // The voice of a call that has just ended is still being listened to
+      await Promise.race([whenRated(id), sleep(LONGEST_RATING_MS, null, { ref: false })]);
+      thread = await deps.store.getChatThread(claims.sub, id);
+    }
     if (!thread) {
       return reply.status(404).send({ error: 'THREAD_NOT_FOUND', message: 'Suhbat topilmadi.' });
     }

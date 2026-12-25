@@ -100,6 +100,8 @@ export interface Microphone {
 
 export async function openMicrophone(
   onLevel: ((level: number) => void) | null = null,
+  /** Samples at a time. Fewer of them reach the other end of a call sooner. */
+  pieceSize = 2048,
 ): Promise<Microphone> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
@@ -110,7 +112,7 @@ export async function openMicrophone(
   });
   const { audioCtx, source } = connectMicrophone(stream);
   const rate = Math.min(SPEECH_RATE, audioCtx.sampleRate);
-  const processor = audioCtx.createScriptProcessor(2048, 1, 1);
+  const processor = audioCtx.createScriptProcessor(pieceSize, 1, 1);
   let chunks: Float32Array[] | null = null;
   let closed = false;
 

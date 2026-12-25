@@ -48,7 +48,8 @@ function loudness(wav: Buffer, sampleRate: number, from: number): number[] {
 /** Stretches of speech as [first frame, frame after the last]. */
 function voicedStretches(frames: number[]): Array<[number, number]> {
   const sorted = [...frames].sort((a, b) => a - b);
-  const at = (share: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))];
+  const at = (share: number) =>
+    sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))];
   // Between the room and the voice, nearer to the room: quiet word endings still count as speech
   const room = at(0.1);
   const threshold = Math.max(FAINTEST_SPEECH_DB, room + (at(0.95) - room) * 0.35);
@@ -89,6 +90,33 @@ export function measureRhythm(wav: Buffer, transcript: string): SpeechRhythm | n
   };
 }
 
+/** Silence that is left before and after every stretch of speech: 0.16 s. */
+const EDGE_FRAMES = 8;
+const SPEECH_RATE = 16_000;
+
+/**
+ * The speech of a clip with the pauses cut short, from the first one or, with `from` 1, from after
+ * the first pause. Works on plain 16 kHz samples without a header. The result is a copy: whoever
+ * asks for it wipes it.
+ */
+export function withoutPauses(pcm: Buffer, from: 0 | 1 = 0): { pcm: Buffer; voicedSec: number } {
+  const frames = loudness(pcm, SPEECH_RATE, 0);
+  const voiced = frames.length > 0 ? voicedStretches(frames).slice(from) : [];
+  const bytes = Math.round(SPEECH_RATE * FRAME_SEC) * 2;
+  const parts = voiced.map(([start, to], i) => {
+    const before = i === 0 ? 0 : Math.ceil((voiced[i - 1][1] + start) / 2);
+    const after = i === voiced.length - 1 ? frames.length : Math.floor((to + voiced[i + 1][0]) / 2);
+    return pcm.subarray(
+      Math.max(before, start - EDGE_FRAMES) * bytes,
+      Math.min(after, to + EDGE_FRAMES) * bytes,
+    );
+  });
+  return {
+    pcm: Buffer.concat(parts),
+    voicedSec: voiced.reduce((sum, [start, to]) => sum + (to - start) * FRAME_SEC, 0),
+  };
+}
+
 /**
  * The beginning of an answer, cut in a pause so that no word is torn. The result is a copy: whoever
  * asks for it wipes it.
@@ -103,7 +131,10 @@ export function firstSeconds(wav: Buffer, maxSec: number): Buffer {
   const limit = Math.floor(maxSec / FRAME_SEC);
   const inTime = voicedStretches(frames).filter(([start]) => start < limit);
   // The last pause before the limit, unless it would throw away more than a third of the time
-  const pause = inTime.slice(1).filter(([start]) => start > limit * 0.66).at(-1)?.[0];
+  const pause = inTime
+    .slice(1)
+    .filter(([start]) => start > limit * 0.66)
+    .at(-1)?.[0];
   const samples = Math.round((pause ?? limit) * FRAME_SEC * meta.sampleRate);
   const cut = Buffer.concat([wav.subarray(0, from), wav.subarray(from, from + samples * 2)]);
   cut.writeUInt32LE(cut.byteLength - 8, 4);

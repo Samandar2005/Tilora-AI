@@ -161,7 +161,20 @@ export const uz_latn = {
   liveUnavailable: 'Jonli suhbat hozir ishlamayapti. Oddiy suhbatdan foydalanib turing.',
   liveLost: 'Aloqa uzildi. Aytganlaringiz saqlanadi.',
   liveNoDetail:
-    'Jonli suhbatda har bir gap alohida tahlil qilinmaydi. Asosiy xatolar xulosada chiqadi.',
+    'Jonli suhbatda har bir gap alohida tahlil qilinmaydi. Xatolar va talaffuz xulosada chiqadi.',
+  liveAway: 'Aloqa uzildi, qayta ulanyapmiz. Vaqt to‘xtab turibdi.',
+  liveTry: (sec: number) =>
+    sec < 60
+      ? `Bepul sinov: ${sec} soniya qoldi`
+      : `${Math.round(sec / 60)} daqiqa bepul sinab ko‘ring`,
+  liveTryOver: 'Bepul sinov tugadi. Pro tarifda har kuni qo‘ng‘iroq qilasiz.',
+  voiceChecking: 'Ovozingiz qayta tinglanmoqda',
+  voiceFrom: 'Eng uzun gaplaringizdan o‘lchandi.',
+  voiceTap: 'So‘zni bosing va to‘g‘ri aytilishini eshiting.',
+  voiceClear: 'Hamma so‘zlar aniq chiqdi.',
+  voiceUnclear: 'Noaniq chiqqan so‘zlar',
+  voiceNotRated: 'Bu safar talaffuzni o‘lchab bo‘lmadi.',
+  practiseSound: 'Shu tovushni mashq qilish',
   summaryTitle: 'Suhbat xulosasi',
   summaryLoading: 'Suhbatingiz ko‘rib chiqilmoqda',
   summaryMistakes: 'Asosiy xatolar',

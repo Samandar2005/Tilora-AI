@@ -5,7 +5,7 @@
 .call {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 45; /* above the page and below a sheet */
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(180px, 38dvh) minmax(0, 1fr) auto auto;

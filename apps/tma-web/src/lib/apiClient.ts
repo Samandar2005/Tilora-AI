@@ -559,16 +559,28 @@ export async function fetchChatThreads(
   return data.threads;
 }
 
+/** `whenRated` waits until the voice of a call that has just ended has been listened to. */
 export async function fetchChatThreadDetail(
   token: string,
   threadId: string,
+  whenRated = false,
 ): Promise<ChatThreadDetail> {
   const data = await apiRequest<{ thread: ChatThreadDetail }>(
-    `/api/v1/coach/conversations/${encodeURIComponent(threadId)}`,
+    `/api/v1/coach/conversations/${encodeURIComponent(threadId)}${whenRated ? '?rated=1' : ''}`,
     { method: 'GET' },
     token,
   );
   return data.thread;
+}
+
+/** Puts what was measured of the voice into the turns that are on the screen. */
+export function withRatings(turns: ChatTurnItem[], rated: ChatTurnItem[]): ChatTurnItem[] {
+  return turns.map((turn) => {
+    const found = rated.find((item) => item.id === turn.id);
+    if (!found || found.intelligibilityPct === null) return turn;
+    const { intelligibilityPct, words, pinpointFixes } = found;
+    return { ...turn, intelligibilityPct, words, pinpointFixes };
+  });
 }
 
 export async function saveChatThread(

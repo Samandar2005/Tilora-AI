@@ -196,8 +196,8 @@ class CoachTurn {
       ideas: [for (final idea in json.objects('nextReplyIdeas')) idea.text('english')],
       simpler: json['simpler'] == null ? null : SimplerLine.fromJson(json.object('simpler')),
       mistakeEnd: MistakeEnd.fromCode(json.object('fix')['by']),
-      // Said in a live talk, where single sentences are not looked at
-      review: json.flag('live')
+      // Of a live talk only the longest sentences are listened to again
+      review: json.flag('live') && json['intelligibilityPct'] == null
           ? null
           : TurnReview.fromJson(
               {

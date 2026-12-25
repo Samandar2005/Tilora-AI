@@ -5,7 +5,11 @@ export interface MarkedWord {
   assessment: WordAssessment | null;
 }
 
-const normalize = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
+const normalize = (word: string) =>
+  word
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/[^\p{L}\p{N}']/gu, '');
 
 /**
  * Puts pronunciation scores back onto the sentence as it was said. The AI may skip or merge words,

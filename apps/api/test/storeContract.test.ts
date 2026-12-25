@@ -179,6 +179,17 @@ describe.each([
       expect((await store.getDailyQuota(user.id, '2026-12-26')).voiceSecUsed).toBe(0);
     });
 
+    it('adds up what somebody has used on all days', async () => {
+      const [user, other] = [await createAccount(), await createAccount()];
+      expect(await store.getTotalUsage(user.id, 'liveSecUsed')).toBe(0);
+      await store.incrementDailyUsage(user.id, DAY, 'liveSecUsed', 25);
+      await store.incrementDailyUsage(user.id, DAY, 'voiceSecUsed', 90);
+      await store.incrementDailyUsage(user.id, '2026-12-26', 'liveSecUsed', 10);
+      await store.incrementDailyUsage(other.id, DAY, 'liveSecUsed', 500);
+      expect(await store.getTotalUsage(user.id, 'liveSecUsed')).toBe(35);
+      expect(await opened.reopen().getTotalUsage(user.id, 'liveSecUsed')).toBe(35);
+    });
+
     it('saves conversations, words, sounds and memory', async () => {
       const user = await createAccount();
       const other = await createAccount();

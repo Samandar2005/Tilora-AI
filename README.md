@@ -8,7 +8,7 @@
 * **To'liq Sinov Imtihoni:** Milliy sertifikat (multilevel) va IELTS Speaking rasmiy tuzilishda: taymer, rasmlar, kartochka, yakuniy taxminiy ball, xatolar, gapirish tezligi va pauzalar hisoboti.
 * **Jonli Suhbat:** Suhbatdosh darhol javob beradi, tahlil oqim bilan keyinroq keladi; har bir tuzatishga "Nega?" deb so'rash, suhbat xulosasi va iboralarni lug'atga saqlash.
 * **Shaxsiy Ustoz:** Xatolar daftari (takrorlash jadvali bilan), har kimga alohida kunlik reja, 3 daqiqalik daraja testi, haftalik hisobot va AI eslab qolgan ma'lumotlarni tuzatish yoki o'chirish.
-* **Jonli Suhbat (Pro):** Telefondagidek uzluksiz ovozli suhbat: AI gapini istalgan payt bo'lish mumkin, aytilganlar matnda ko'rinadi, oxirida xulosa chiqadi (Gemini Live, WebSocket).
+* **Jonli Qo'ng'iroq (Pro, har akkauntga bir daqiqa sinov):** Telefondagidek uzluksiz ovozli suhbat: AI gapini istalgan payt bo'lish mumkin, aytilganlar matnda ko'rinadi, oxirida xulosa va talaffuz tahlili chiqadi. Aloqa uzilsa, suhbat o'zi qayta ulanadi va o'rnidan davom etadi (Gemini Live, WebSocket).
 * **O'qituvchi Paneli:** Guruh kodi bilan qo'shilish, uy vazifasi (ovozli javob, vaziyat, so'zlar, tovush, sinov imtihoni), avtomatik baho va Excel hisobot.
 * **Vaziyatlar va O'z Vaziyati:** Broker, konsul, mijoz yoki shifokor bilan rolli suhbat: har bir rolning o'z ovozi, belgilanib boradigan maqsadlar, foydali iboralar va yakuniy xulosa. O'quvchi oldida turgan suhbatni yozsa, AI undan yangi vaziyat tuzadi.
 * **Tovush Kursi va Ohang:** 12 ta qiyin tovushning har biriga 5 bosqichli kurs (eshitish, farqlash, so'z, gap, suhbat), diktor ortidan takrorlab ikki ohangni chiziqda solishtirish hamda o'z so'zi bilan tuzilgan gapni tekshirish.

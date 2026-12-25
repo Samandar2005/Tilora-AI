@@ -16,6 +16,7 @@ import {
   sendTalkTurn,
   synthesizeUzbekCoachSpeech,
   triggerHaptic,
+  withRatings,
 } from '../lib/apiClient.ts';
 import { averageClarity, clarityOf } from '../lib/clarity.ts';
 import type { SpokenClip } from '../lib/clipUpload.ts';
@@ -43,6 +44,7 @@ import type {
   DailyQuota,
   DiagnosticSentence,
   HowToSay,
+  LiveCallEnd,
   Partner,
   TalkEvent,
   UiLang,
@@ -82,6 +84,9 @@ interface TalkViewProps {
   onProgressUpdated: (p: UserProgressSnapshot) => void;
   /** The learner talks to somebody else from now on. */
   onPartnerChosen: (partnerId: string) => void;
+  /** A call has been counted: the streak, the points and the sounds are other ones now. */
+  onCallCounted: () => void;
+  onPractiseSound: (ruleId: number) => void;
   onOpenWaitlist: () => void;
 }
 
@@ -157,6 +162,10 @@ export function TalkView(props: TalkViewProps) {
   const [openSheet, setOpenSheet] = useState<OpenSheet>(null);
   /** A live talk fills the screen. */
   const [calling, setCalling] = useState(false);
+  /** The voice of the last call, which is rated after it. */
+  const [rating, setRating] = useState<{ threadId: string; state: 'coming' | 'failed' } | null>(
+    null,
+  );
   const [selectedTurnId, setSelectedTurnId] = useState<string | null>(null);
 
   const vadRef = useRef<HandsFreeVadController | null>(null);
@@ -195,6 +204,7 @@ export function TalkView(props: TalkViewProps) {
   const answers = turns.filter((turn) => turn.heardText || turn.intendedEnglish);
   const shownTurn = turns.find((turn) => turn.id === selectedTurnId) ?? answers.at(-1);
   const context = ownTopic.trim() ? `${topic}: ${ownTopic.trim()}` : topic;
+  const canCall = props.user.isPro || (props.quota?.liveSecRemaining ?? 0) > 0;
   const isPlaying = phase === 'playing_uz' || phase === 'playing_en';
   const busy = phase === 'thinking' || isPlaying;
   const signal = useSilkSignal(
@@ -282,7 +292,7 @@ export function TalkView(props: TalkViewProps) {
   }, [props.token, props.user.id]);
 
   useEffect(() => {
-    if (props.user.isPro) void LiveCallView.preload().catch(() => undefined);
+    if (canCall) void LiveCallView.preload().catch(() => undefined);
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -832,7 +842,32 @@ export function TalkView(props: TalkViewProps) {
     />
   );
 
-  const canCall = Boolean(props.user.isPro || (props.quota?.liveSecRemaining ?? 0) > 0);
+  /** After a call its words become the open conversation; how they sounded follows a little later. */
+  const lookBack = (end: LiveCallEnd | null) => {
+    setCalling(false);
+    void fetchChatThreads(props.token, 'live_coach').then(setThreads, () => undefined);
+    if (!end?.threadId) return;
+    const { threadId } = end;
+    const isOpen = handleSelectThread(threadId).then(() => {
+      if (end.turnsCount > 1) setOpenSheet('summary');
+    });
+    if (!end.isRating) {
+      props.onCallCounted();
+      return;
+    }
+    setRating({ threadId, state: 'coming' });
+    void Promise.all([fetchChatThreadDetail(props.token, threadId, true), isOpen])
+      .then(
+        ([{ turnsJson }]) => {
+          setTurns((prev) => withRatings(prev, turnsJson));
+          const isRated = averageClarity(turnsJson) !== null;
+          setRating(isRated ? null : { threadId, state: 'failed' });
+        },
+        () => setRating({ threadId, state: 'failed' }),
+      )
+      .then(props.onCallCounted);
+  };
+
   const call = async () => {
     if (!canCall) {
       props.onOpenWaitlist();
@@ -856,19 +891,13 @@ export function TalkView(props: TalkViewProps) {
           token={props.token}
           t={t}
           targetAccent={props.targetAccent}
+          isPro={props.user.isPro}
           who={[partner?.name ?? 'Tilora', ownTopic.trim() || topicLabels[topic]].join(' · ')}
           context={context}
           partner={partnerId}
           onQuotaUpdated={props.onQuotaUpdated}
-          onLeave={(end) => {
-            setCalling(false);
-            void fetchChatThreads(props.token, 'live_coach').then(setThreads, () => undefined);
-            if (!end?.threadId) return;
-            // What was said becomes the open conversation, and can be looked back on
-            void handleSelectThread(end.threadId).then(() => {
-              if (end.turnsCount > 1) setOpenSheet('summary');
-            });
-          }}
+          onOpenWaitlist={props.onOpenWaitlist}
+          onLeave={lookBack}
         />
       </Suspense>
     );
@@ -954,7 +983,7 @@ export function TalkView(props: TalkViewProps) {
               >
                 <LiveInvite
                   t={t}
-                  isPro={canCall}
+                  isPro={props.user.isPro}
                   secondsLeft={props.quota?.liveSecRemaining ?? null}
                   onCall={() => void call()}
                 />
@@ -1197,8 +1226,10 @@ export function TalkView(props: TalkViewProps) {
           say={say}
           threadId={activeThreadId}
           turnsCount={answers.length}
-          clarity={averageClarity(turns)}
+          turns={turns}
+          rating={rating?.threadId === activeThreadId ? rating.state : null}
           againLabel={t.talkNew}
+          onPractise={props.onPractiseSound}
           onKept={props.onVocabUsedInChat}
           onNewTalk={() => {
             setOpenSheet(null);
@@ -1357,7 +1388,7 @@ function TurnView(props: {
                 {t.betterTitle}: <b lang="en">{turn.betterVariant}</b>
               </p>
             )}
-          {!turn.live && (
+          {(!turn.live || clarity !== null) && (
             <div className="learner-foot">
               {turn.pending ? (
                 <span className="learner-wait" role="status">

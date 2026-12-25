@@ -92,11 +92,21 @@ export class VoicePlayer {
 export interface LiveCallEvents {
   onReady: (secondsLeft: number) => void;
   onTime: (secondsLeft: number) => void;
-  /** Pieces of what is said, to be put together by the screen. */
-  onSpoken: (who: 'user' | 'ai', text: string) => void;
+  /** Pieces of what is said, to be put together by the screen; `isNew` begins another line. */
+  onSpoken: (who: 'user' | 'ai', text: string, isNew: boolean) => void;
   /** Whose voice is heard, and how loud: twenty times a second. */
   onLevel: (level: number, partnerSpeaks: boolean) => void;
+  /** The connection is lost, or back. Meanwhile the time stands still. */
+  onLine: (isUp: boolean) => void;
   onEnd: (end: LiveCallEnd) => void;
+}
+
+interface CallStart {
+  token: string;
+  context?: string;
+  scenarioSlug?: string;
+  partner?: string;
+  targetAccent: AccentTarget;
 }
 
 const LOST: LiveCallEnd = {
@@ -105,111 +115,264 @@ const LOST: LiveCallEnd = {
   threadId: null,
   turnsCount: 0,
   goalsDone: [],
+  isRating: false,
   quota: null,
 };
+
+/** 64 ms of sound: short enough to be answered at once. */
+const PIECE_SIZE = 1024;
 /** Louder than this, somebody speaks into the microphone and not the loudspeaker next to it. */
 const SPEAKS_OVER = 0.3;
+const SPEAKS_OVER_MS = 120;
 const LOWERED_MS = 700;
 
-/** A phone call with the AI: the microphone and the voice at the same time, and both may interrupt. */
+/** The server says something every two seconds. After so long without a word the line is dead. */
+const DEAD_AFTER_MS = 6_000;
+/** The server keeps a call for half a minute. */
+const GIVE_UP_AFTER_MS = 30_000;
+const TRY_FOR_MS = 5_000;
+const TRY_AGAIN_MS = 1_000;
+/** So much of what the learner says waits for the connection. */
+const WAITING_MS = 15_000;
+const SLOW_LINE_BYTES = 48_000;
+/** When the time is up, the goodbye may still be on its way to the ear. */
+const LAST_WORDS_MS = 8_000;
+
+const lengthOf = (piece: ArrayBuffer) => piece.byteLength / 32; // ms of 16-bit sound at 16 kHz
+
+/**
+ * A phone call with the AI: the microphone and the voice at the same time, and both may interrupt.
+ * A lost connection is opened again; what was said on either side meanwhile is sent then.
+ */
 export class LiveCall {
-  private readonly socket: WebSocket;
+  private socket: WebSocket | null = null;
   private readonly player = new VoicePlayer();
   private readonly pulse: ReturnType<typeof setInterval>;
   private micLevel = 0;
-  private loudFor = 0;
+  private loudSince: number | null = null;
   private loweredAt: number | null = null;
   private isMuted = false;
+  private isReady = false;
+  /** The partner has begun to speak, and none of the words have come yet. */
+  private isNewAnswer = false;
+  private isHangingUp = false;
   private isOver = false;
   private isReleased = false;
+  /** How the call ended, while the last words are still being played. */
+  private end: LiveCallEnd | null = null;
+  private endBy = 0;
+
+  /** What the server calls it. Without one it cannot be taken up again. */
+  private callId: string | null = null;
+  /** Messages of the call that have arrived. */
+  private got = 0;
+  private lastNewsAt = performance.now();
+  /** Sound that may not have arrived, and how many pieces before it have. */
+  private unsure: ArrayBuffer[] = [];
+  private unsureMs = 0;
+  private settled = 0;
+  private lostAt: number | null = null;
+  private tryAt = 0;
 
   private constructor(
     private readonly mic: Microphone,
-    start: {
-      token: string;
-      context?: string;
-      scenarioSlug?: string;
-      partner?: string;
-      targetAccent: AccentTarget;
-    },
+    private readonly start: CallStart,
     private readonly events: LiveCallEvents,
   ) {
-    this.socket = new WebSocket(liveAddress());
-    this.socket.binaryType = 'arraybuffer';
-    this.socket.onopen = () => this.socket.send(JSON.stringify({ type: 'start', ...start }));
-    this.socket.onclose = () => this.finish(LOST);
-    this.socket.onmessage = ({ data }: MessageEvent<ArrayBuffer | string>) => {
-      if (typeof data === 'string') this.understand(JSON.parse(data));
-      else this.player.play(data);
-    };
+    this.connect();
     mic.onLevel = (level) => {
       this.micLevel = this.isMuted ? 0 : level;
       this.listenForInterruption();
     };
-    mic.onSamples = (samples) => {
-      // A slow connection must not build up minutes of old sound
-      if (this.isMuted || this.socket.readyState !== WebSocket.OPEN) return;
-      if (this.socket.bufferedAmount < 48_000) this.socket.send(toPcm(samples));
-    };
-    this.pulse = setInterval(() => {
-      const { isSpeaking } = this.player;
-      events.onLevel(isSpeaking ? this.player.level : this.micLevel, isSpeaking);
-      if (this.loweredAt !== null && performance.now() - this.loweredAt > LOWERED_MS) {
-        this.loweredAt = null; // it was only a cough
-        this.player.speakUp();
-      }
-    }, 50);
+    mic.onSamples = (samples) => this.speak(samples);
+    this.pulse = setInterval(() => this.look(), 50);
+    window.addEventListener('online', this.tryNow);
   }
 
   /** Must be called from a tap: browsers open no microphone and play no sound without one. */
-  static async start(
-    start: {
-      token: string;
-      context?: string;
-      scenarioSlug?: string;
-      partner?: string;
-      targetAccent: AccentTarget;
-    },
-    events: LiveCallEvents,
-  ): Promise<LiveCall> {
-    return new LiveCall(await openMicrophone(), start, events);
+  static async start(start: CallStart, events: LiveCallEvents): Promise<LiveCall> {
+    return new LiveCall(await openMicrophone(null, PIECE_SIZE), start, events);
+  }
+
+  // ---------- the connection ----------
+
+  private connect(): void {
+    this.leaveSocket();
+    const socket = new WebSocket(liveAddress());
+    this.socket = socket;
+    socket.binaryType = 'arraybuffer';
+    socket.onopen = () => {
+      const { token } = this.start;
+      this.tell(
+        this.callId
+          ? { type: 'back', token, call: this.callId, got: this.got }
+          : { type: 'start', ...this.start, canComeBack: true },
+      );
+    };
+    socket.onclose = () => this.lose();
+    socket.onmessage = ({ data }: MessageEvent<ArrayBuffer | string>) => {
+      this.lastNewsAt = performance.now();
+      if (typeof data === 'string') this.understand(JSON.parse(data));
+      else {
+        this.got += 1;
+        this.player.play(data);
+      }
+    };
+  }
+
+  /** What an earlier connection still says means nothing any more. */
+  private leaveSocket(): void {
+    const { socket } = this;
+    if (!socket) return;
+    socket.onopen = null;
+    socket.onclose = null;
+    socket.onmessage = null;
+    socket.close();
+    this.socket = null;
+  }
+
+  private get isUp(): boolean {
+    return this.lostAt === null && this.socket?.readyState === WebSocket.OPEN;
+  }
+
+  private tell(message: object): void {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  /** The connection is gone, or as good as gone. */
+  private lose(): void {
+    if (this.isOver || this.end) return;
+    if (!this.callId) {
+      this.finish(LOST);
+      return;
+    }
+    const now = performance.now();
+    if (this.lostAt === null) {
+      this.lostAt = now;
+      this.tryAt = now;
+      this.events.onLine(false);
+    } else this.tryAt = now + TRY_AGAIN_MS;
+  }
+
+  /** The phone has found a network. */
+  private readonly tryNow = (): void => {
+    this.tryAt = 0;
+  };
+
+  /** The learner's sound, piece by piece. */
+  private speak(samples: Float32Array): void {
+    if (!this.isReady || this.isHangingUp || this.end) return;
+    const { isUp, socket } = this;
+    // A slow connection must not build up minutes of old sound
+    if (isUp && socket && socket.bufferedAmount >= SLOW_LINE_BYTES) return;
+    // Muted means silence and not nothing: only then the partner knows that a sentence is over
+    const piece = toPcm(this.isMuted ? new Float32Array(samples.length) : samples);
+    if (this.callId) {
+      if (this.unsureMs >= WAITING_MS) return;
+      this.unsure.push(piece);
+      this.unsureMs += lengthOf(piece);
+    }
+    if (isUp) socket?.send(piece);
+  }
+
+  /** The server has the first `got` pieces. */
+  private settle(got: number): void {
+    while (this.unsure.length > 0 && this.settled < got) {
+      this.unsureMs -= lengthOf(this.unsure.shift()!);
+      this.settled += 1;
+    }
+  }
+
+  /** Looks around twenty times a second: who speaks, and whether the line is alive. */
+  private look(): void {
+    const now = performance.now();
+    const { isSpeaking } = this.player;
+    this.events.onLevel(isSpeaking ? this.player.level : this.micLevel, isSpeaking);
+    if (this.loweredAt !== null && now - this.loweredAt > LOWERED_MS) {
+      this.loweredAt = null; // it was only a cough
+      this.player.speakUp();
+    }
+    if (this.end) {
+      if (!isSpeaking || now > this.endBy) this.finish(this.end);
+    } else if (this.lostAt === null) {
+      if (this.callId && now - this.lastNewsAt > DEAD_AFTER_MS) this.lose();
+    } else if (now - this.lostAt > GIVE_UP_AFTER_MS) {
+      this.finish(LOST);
+    } else if (now >= this.tryAt) {
+      this.tryAt = now + TRY_FOR_MS;
+      this.connect();
+    }
   }
 
   private listenForInterruption(): void {
     if (!this.player.isSpeaking || this.micLevel < SPEAKS_OVER) {
-      this.loudFor = 0;
+      this.loudSince = null;
       return;
     }
-    this.loudFor += 1;
-    if (this.loudFor < 2 || this.loweredAt !== null) return;
-    this.loweredAt = performance.now();
+    const now = performance.now();
+    this.loudSince ??= now;
+    if (now - this.loudSince < SPEAKS_OVER_MS || this.loweredAt !== null) return;
+    this.loweredAt = now;
     this.player.lower();
   }
 
   private understand(message: { type: string } & Record<string, unknown>): void {
+    // These three belong to the connection; everything else belongs to the call and is counted
+    switch (message.type) {
+      case 'beat':
+        this.settle(Number(message.got));
+        this.tell({ type: 'beat', got: this.got });
+        return;
+      case 'back':
+        this.got = Number(message.from);
+        this.settle(Number(message.got));
+        this.lostAt = null;
+        for (const piece of this.unsure) this.socket?.send(piece);
+        if (this.isHangingUp) this.tell({ type: 'stop' });
+        this.events.onLine(true);
+        return;
+      case 'error':
+        this.finish(LOST);
+        return;
+    }
+    this.got += 1;
     switch (message.type) {
       case 'ready':
+        this.isReady = true;
+        this.callId = message.call ? String(message.call) : null;
         this.events.onReady(Number(message.secondsLeft));
         break;
       case 'time':
         this.events.onTime(Number(message.secondsLeft));
         break;
       case 'heard':
-        this.events.onSpoken('user', String(message.text));
+        this.events.onSpoken('user', String(message.text), false);
+        break;
+      case 'answer':
+        this.isNewAnswer = true;
         break;
       case 'said':
-        this.events.onSpoken('ai', String(message.text));
+        this.events.onSpoken('ai', String(message.text), this.isNewAnswer);
+        this.isNewAnswer = false;
         break;
       case 'interrupted':
         this.loweredAt = null;
         this.player.fallSilent();
         break;
-      case 'end':
-        this.finish(message as unknown as LiveCallEnd);
+      case 'line':
+        this.events.onLine(Boolean(message.isUp));
         break;
-      case 'error':
-        this.finish(LOST);
+      case 'end': {
+        const end = message as unknown as LiveCallEnd;
+        const isTimeUp = end.reason === 'limit' || end.reason === 'long';
+        if (!isTimeUp || !this.player.isSpeaking) {
+          this.finish(end);
+          break;
+        }
+        this.end = end;
+        this.endBy = performance.now() + LAST_WORDS_MS;
         break;
+      }
     }
   }
 
@@ -220,13 +383,14 @@ export class LiveCall {
   /** Asks the server to end the talk; `onEnd` follows when it is saved. */
   hangUp(): void {
     this.player.fallSilent();
-    this.mute(true);
-    if (this.socket.readyState === WebSocket.OPEN) this.socket.send('{"type":"stop"}');
+    this.isHangingUp = true;
+    if (this.isUp) this.tell({ type: 'stop' });
     else this.finish(LOST);
   }
 
   /** Leaves without waiting for anything. The server saves the talk all the same. */
   drop(): void {
+    this.tell({ type: 'stop' });
     this.isOver = true;
     this.release();
   }
@@ -242,10 +406,11 @@ export class LiveCall {
     if (this.isReleased) return;
     this.isReleased = true;
     clearInterval(this.pulse);
+    window.removeEventListener('online', this.tryNow);
     this.mic.onLevel = null;
     this.mic.onSamples = null;
     void this.mic.close();
     this.player.close();
-    this.socket.close();
+    this.leaveSocket();
   }
 }

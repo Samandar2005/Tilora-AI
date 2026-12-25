@@ -63,7 +63,7 @@ export interface DailyQuota {
   accentTestsRemaining: number;
   voiceSecRemaining: number;
   examsRemaining: number;
-  /** Seconds of live talk left today, for Pro as well. */
+  /** Seconds of live talk left today, for Pro as well; without Pro those of the free trial. */
   liveSecRemaining: number;
   isPro: boolean;
 }
@@ -363,6 +363,8 @@ export interface LiveCallEnd {
   threadId: string | null;
   turnsCount: number;
   goalsDone: string[];
+  /** The voice is being listened to; the conversation says a little later how it sounded. */
+  isRating: boolean;
   quota: DailyQuota | null;
 }
 

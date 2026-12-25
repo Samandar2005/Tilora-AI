@@ -321,6 +321,13 @@ describe('Plan, exam date and level test', () => {
     expect(later.dueMistakes).toBe(1);
   });
 
+  it('counts a call as a talk', async () => {
+    const { learner, store } = await setup();
+    await store.incrementDailyUsage(learner.id, getTashkentDateKey(), 'liveSecUsed', 60);
+    const { steps } = (await learner.ask('GET', '/plan/today')).json();
+    expect(steps.find((s: { kind: string }) => s.kind === 'talk').done).toBe(true);
+  });
+
   it('counts down to the exam', async () => {
     const { learner } = await setup();
     const today = getTashkentDateKey();

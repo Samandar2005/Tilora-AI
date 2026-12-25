@@ -281,6 +281,22 @@ void main() {
       expect(coach.practisedRule, isEmpty);
     });
 
+    test('shows of a call only what was listened to again', () {
+      CoachTurn said(Object? clarity) => CoachTurn.saved({
+        'id': 't1',
+        'heardText': 'I go to work by bus',
+        'aiReply': 'Every day?',
+        'live': true,
+        'intelligibilityPct': clarity,
+        'pinpointFixes': [
+          {'word': 'work', 'wrong_part': '/w/ → /v/', 'how_to_fix_uz': 'Lablarni yumaloqlang.'},
+        ],
+      });
+      expect(said(null).review, isNull);
+      expect(said(71).review?.clearPercent, 71);
+      expect(said(71).review?.fixes.single.word, 'work');
+    });
+
     test('is remembered as settled, and has no riddle in older talks', () {
       CoachTurn saved(Object? hint, Object? fix) => CoachTurn.saved({
         'id': 't',

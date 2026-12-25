@@ -25,13 +25,16 @@ import {
   type ExamEvaluation,
   type RoleplayTurn,
 } from '../lib/roleplay.ts';
+import { averageClarity } from '../lib/clarity.ts';
 import { stopActiveAudioPlayback } from '../lib/speechFallback.ts';
 import { split } from '../lib/split.tsx';
 import { useFollowEnd } from '../lib/useFollowEnd.ts';
 import { useSay, type Say } from '../lib/useSay.ts';
 import type {
   AccentTarget,
+  ChatTurnItem,
   DailyQuota,
+  LiveCallEnd,
   ScenarioItem,
   UiLang,
   UserProfile,
@@ -62,12 +65,17 @@ export function SceneRoom(props: {
   onDelete?: () => void;
   onQuotaUpdated: (q: DailyQuota) => void;
   onProgressUpdated: (p: UserProgressSnapshot) => void;
+  /** A call has been counted: the streak, the points and the sounds are other ones now. */
+  onCallCounted: () => void;
+  onPractiseSound: (ruleId: number) => void;
   onOpenWaitlist: () => void;
 }) {
   const { scenario, uiLang } = props;
   const t = TRANSLATIONS[uiLang];
   /** The other person has a voice of their own; phrases for the learner are read in the usual one. */
   const partner = useSay(props.token, props.targetAccent, scenario.speaker);
+  const liveSecLeft = props.quota?.liveSecRemaining ?? 0;
+  const canCall = props.user.isPro || liveSecLeft > 0;
   const reader = useSay(props.token, props.targetAccent);
   const [loading, setLoading] = useState(props.savedThreadId !== null);
   const [turns, setTurns] = useState<RoleplayTurn[]>(() =>
@@ -82,6 +90,9 @@ export function SceneRoom(props: {
   const [showHints, setShowHints] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
   const [calling, setCalling] = useState(false);
+  /** The last call, with how the learner sounded once that is known. */
+  const [heard, setHeard] = useState<ChatTurnItem[]>([]);
+  const [rating, setRating] = useState<'coming' | 'failed' | null>(null);
   const [threadId, setThreadId] = useState(props.savedThreadId);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const micRef = useRef<ActiveMicSession | null>(null);
@@ -90,7 +101,7 @@ export function SceneRoom(props: {
   const feedRef = useFollowEnd(`${turns.length}:${sending}:${loading}`, turns.length > 0);
 
   useEffect(() => {
-    if (props.user.isPro) void LiveCallView.preload().catch(() => undefined);
+    if (canCall) void LiveCallView.preload().catch(() => undefined);
     mountedRef.current = true;
     if (props.savedThreadId) {
       fetchChatThreadDetail(props.token, props.savedThreadId)
@@ -245,6 +256,8 @@ export function SceneRoom(props: {
     threadIdRef.current = null;
     setThreadId(null);
     setShowSummary(false);
+    setHeard([]);
+    setRating(null);
     setGoalsDone([]);
     setJustDone([]);
     setErrorMsg(null);
@@ -262,10 +275,42 @@ export function SceneRoom(props: {
 
   const isExam = scenario.mode === 'IELTS' || scenario.mode === 'DTM_CEFR';
   const call = () => {
-    const left = props.quota?.liveSecRemaining ?? 0;
-    if (!props.user.isPro && left === 0) props.onOpenWaitlist();
-    else if (left === 0) setErrorMsg(t.liveLimit);
+    if (!canCall) props.onOpenWaitlist();
+    else if (liveSecLeft === 0) setErrorMsg(t.liveLimit);
     else setCalling(true);
+  };
+  /** What was said on the phone becomes the talk of this scene; how it sounded follows later. */
+  const lookBack = (end: LiveCallEnd | null) => {
+    setCalling(false);
+    props.onSaved();
+    if (!end?.threadId) return;
+    const { threadId: id, turnsCount } = end;
+    setHeard([]);
+    setRating(end.isRating ? 'coming' : null);
+    void fetchChatThreadDetail(props.token, id).then(
+      (detail) => {
+        threadIdRef.current = id;
+        setThreadId(id);
+        setTurns(detail.historyJson);
+        setGoalsDone(savedGoals(detail.turnsJson, scenario));
+        setJustDone([]);
+        if (turnsCount > 1) setShowSummary(true);
+      },
+      () => undefined,
+    );
+    if (!end.isRating) {
+      props.onCallCounted();
+      return;
+    }
+    void fetchChatThreadDetail(props.token, id, true)
+      .then(
+        ({ turnsJson }) => {
+          setHeard(turnsJson);
+          setRating(averageClarity(turnsJson) === null ? 'failed' : null);
+        },
+        () => setRating('failed'),
+      )
+      .then(props.onCallCounted);
   };
   if (calling) {
     return (
@@ -274,26 +319,12 @@ export function SceneRoom(props: {
           token={props.token}
           t={t}
           targetAccent={props.targetAccent}
+          isPro={props.user.isPro}
           who={scenario.titleJson[uiLang]}
           scenarioSlug={scenario.slug}
           onQuotaUpdated={props.onQuotaUpdated}
-          onLeave={(end) => {
-            setCalling(false);
-            props.onSaved();
-            if (!end?.threadId) return;
-            const { threadId: id, turnsCount } = end;
-            void fetchChatThreadDetail(props.token, id).then(
-              (detail) => {
-                threadIdRef.current = id;
-                setThreadId(id);
-                setTurns(detail.historyJson);
-                setGoalsDone(savedGoals(detail.turnsJson, scenario));
-                setJustDone([]);
-                if (turnsCount > 1) setShowSummary(true);
-              },
-              () => undefined,
-            );
-          }}
+          onOpenWaitlist={props.onOpenWaitlist}
+          onLeave={lookBack}
         />
       </Suspense>
     );
@@ -496,12 +527,14 @@ export function SceneRoom(props: {
           say={reader}
           threadId={threadId}
           turnsCount={said.length}
-          clarity={null}
+          turns={heard}
+          rating={rating}
           goals={goals.map((goal) => ({
             text: goal.text[uiLang],
             isDone: goalsDone.includes(goal.id),
           }))}
           againLabel={t.sceneAgain}
+          onPractise={props.onPractiseSound}
           onKept={() => undefined}
           onNewTalk={startOver}
           onClose={() => setShowSummary(false)}

@@ -47,6 +47,8 @@ interface ScenesViewProps {
   accountButton: ReactNode;
   onQuotaUpdated: (q: DailyQuota) => void;
   onProgressUpdated: (p: UserProgressSnapshot) => void;
+  onCallCounted: () => void;
+  onPractiseSound: (ruleId: number) => void;
   onOpenWaitlist: () => void;
 }
 
@@ -139,6 +141,8 @@ export function ScenesView(props: ScenesViewProps) {
           }
           onQuotaUpdated={props.onQuotaUpdated}
           onProgressUpdated={props.onProgressUpdated}
+          onCallCounted={props.onCallCounted}
+          onPractiseSound={props.onPractiseSound}
           onOpenWaitlist={props.onOpenWaitlist}
         />
       </Suspense>

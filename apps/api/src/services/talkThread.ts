@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AccentTarget } from '../domain/phonetics.js';
 import type { LiveVoiceAnalysis } from '../integrations/liveVoiceCoach.js';
+import type { Exchange } from '../domain/liveExchanges.js';
 import type { PartnerReply } from '../integrations/talkPartner.js';
 import type { ChatThreadRecord, ChatTurnRecord, TiloraStore } from '../store/tiloraStore.js';
 
@@ -80,22 +81,32 @@ const newTurn = (
   ...more,
 });
 
-const linesOf = (exchanges: ReadonlyArray<{ heard: string; said: string }>) =>
-  exchanges.flatMap(({ heard, said }) => [
-    ...(heard ? [{ role: 'user' as const, text: heard }] : []),
-    ...(said ? [{ role: 'ai' as const, text: said }] : []),
+const linesOf = (exchanges: readonly Exchange[]) =>
+  exchanges.flatMap(({ id, heard, said }) => [
+    ...(heard ? [{ id, role: 'user' as const, text: heard }] : []),
+    ...(said ? [{ id: undefined, role: 'ai' as const, text: said }] : []),
   ]);
+
+const historyOf = (lines: ReturnType<typeof linesOf>) =>
+  lines.map(({ role, text }) => ({ role, text }));
+
+const averageClarity = (turns: readonly ChatTurnRecord[]): number => {
+  const ratings = turns.flatMap((turn) => (turn.typed ? [] : (turn.intelligibilityPct ?? [])));
+  if (ratings.length === 0) return 0;
+  return Math.round((ratings.reduce((sum, pct) => sum + pct, 0) / ratings.length) * 10) / 10;
+};
 
 /**
  * Saves a finished live talk as one conversation, which can be summed up and continued in writing.
- * A scene is saved the way the scenes page does it: every line on its own.
+ * A scene is saved the way the scenes page does it: every line on its own. What the learner said
+ * has the id of its exchange.
  */
 export async function saveExchanges(
   store: TiloraStore,
   params: {
     userId: string;
     targetAccent: AccentTarget;
-    exchanges: ReadonlyArray<{ heard: string; said: string }>;
+    exchanges: readonly Exchange[];
     /** A free talk has a topic, a role-play a scene. */
     context?: string;
     partner?: string;
@@ -114,9 +125,10 @@ export async function saveExchanges(
       title: `${scene.mode}: ${scene.title}`.slice(0, 120),
       contextPreset: scene.slug,
       customContext: scene.mode,
-      historyJson: lines,
-      turnsJson: lines.map(({ role, text }, i) =>
+      historyJson: historyOf(lines),
+      turnsJson: lines.map(({ id, role, text }, i) =>
         newTurn(role === 'user' ? text : '', role === 'ai' ? text : '', {
+          ...(id ? { id } : {}),
           ...(i === lines.length - 1 && params.goalsDone?.length
             ? { goalsDone: params.goalsDone }
             : {}),
@@ -133,11 +145,41 @@ export async function saveExchanges(
     customContext: own,
     partner: params.partner,
     turnsJson: exchanges
-      .map(({ heard, said }) => newTurn(heard, said, { live: true }))
+      .map(({ id, heard, said }) => newTurn(heard, said, { id, live: true }))
       .slice(-MAX_TURNS),
-    historyJson: linesOf(exchanges).slice(-MAX_LINES),
+    historyJson: historyOf(linesOf(exchanges)).slice(-MAX_LINES),
   });
 }
+
+/** Writes into a saved talk how some of its lines sounded. */
+export const rateTurns = (
+  store: TiloraStore,
+  params: {
+    userId: string;
+    threadId: string;
+    ratings: ReadonlyArray<{
+      turnId: string;
+      clarityPct: number;
+      words: NonNullable<ChatTurnRecord['words']>;
+      fixes: NonNullable<ChatTurnRecord['pinpointFixes']>;
+    }>;
+  },
+): Promise<void> =>
+  inThreadOrder(params.threadId, async () => {
+    const thread = await store.getChatThread(params.userId, params.threadId);
+    if (!thread) return; // deleted meanwhile
+    for (const { turnId, clarityPct, words, fixes } of params.ratings) {
+      const turn = thread.turnsJson.find((item) => item.id === turnId);
+      if (turn)
+        Object.assign(turn, { intelligibilityPct: clarityPct, words, pinpointFixes: fixes });
+    }
+    await store.upsertChatThread({
+      id: thread.id,
+      userId: params.userId,
+      turnsJson: thread.turnsJson,
+      avgIntelligibility: averageClarity(thread.turnsJson),
+    });
+  });
 
 /** Saves the first line of a new talk, before the learner has said anything. */
 export async function saveOpening(
@@ -257,9 +299,6 @@ export async function completeTurn(
       latencyMs: params.latencyMs,
     } satisfies Partial<ChatTurnRecord>);
     const isLatest = thread.turnsJson.at(-1)?.id === turn.id;
-    const ratings = thread.turnsJson.flatMap((item) =>
-      item.typed ? [] : (item.intelligibilityPct ?? []),
-    );
     return store.upsertChatThread({
       id: thread.id,
       userId: params.userId,
@@ -271,10 +310,7 @@ export async function completeTurn(
       upgradesCount: thread.upgradesCount + (a.better_native_variant ? 1 : 0),
       repairsFixedCount:
         thread.repairsFixedCount + (a.turn_status === 'fixed_and_continue' ? 1 : 0),
-      avgIntelligibility:
-        ratings.length === 0
-          ? 0
-          : Math.round((ratings.reduce((sum, pct) => sum + pct, 0) / ratings.length) * 10) / 10,
+      avgIntelligibility: averageClarity(thread.turnsJson),
       latestCefr: a.estimated_cefr ?? undefined,
     });
   });

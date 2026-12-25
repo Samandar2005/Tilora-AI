@@ -17,9 +17,11 @@ interface Line {
 const LINES_SHOWN = 4;
 
 /** Adds a piece to the line of whoever is speaking, or begins a new one. */
-export function addSpoken(lines: Line[], who: Line['who'], text: string): Line[] {
+export function addSpoken(lines: Line[], who: Line['who'], text: string, isNew = false): Line[] {
   const last = lines.at(-1);
-  if (last?.who === who) return [...lines.slice(0, -1), { who, text: last.text + text }];
+  if (last?.who === who && !isNew) {
+    return [...lines.slice(0, -1), { who, text: last.text + text }];
+  }
   return [...lines, { who, text: text.trimStart() }].slice(-LINES_SHOWN);
 }
 
@@ -28,6 +30,7 @@ export function LiveCallView(props: {
   token: string;
   t: TranslationPack;
   targetAccent: AccentTarget;
+  isPro: boolean;
   /** Who is on the other end. */
   who: string;
   /** A topic, or the scene to play. */
@@ -35,6 +38,7 @@ export function LiveCallView(props: {
   scenarioSlug?: string;
   partner?: string;
   onQuotaUpdated: (q: DailyQuota) => void;
+  onOpenWaitlist: () => void;
   /** Goes back; with the finished talk when there is one to look at. */
   onLeave: (end: LiveCallEnd | null) => void;
 }) {
@@ -43,12 +47,13 @@ export function LiveCallView(props: {
     'ringing',
   );
   const [left, setLeft] = useState<number | null>(null);
+  const [isUp, setIsUp] = useState(true);
   const [lines, setLines] = useState<Line[]>([]);
   const [muted, setMuted] = useState(false);
   const [partnerSpeaks, setPartnerSpeaks] = useState(false);
   const [end, setEnd] = useState<LiveCallEnd | null>(null);
   const signal = useSilkSignal(
-    state === 'talking' ? 'live' : state === 'over' || state === 'noMic' ? 'idle' : 'busy',
+    state === 'over' || state === 'noMic' ? 'idle' : state === 'talking' && isUp ? 'live' : 'busy',
   );
   const callRef = useRef<LiveCall | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
@@ -74,10 +79,14 @@ export function LiveCallView(props: {
           triggerHaptic('success');
         },
         onTime: setLeft,
-        onSpoken: (who, text) => setLines((now) => addSpoken(now, who, text)),
+        onSpoken: (who, text, isNew) => setLines((now) => addSpoken(now, who, text, isNew)),
         onLevel: (level, isPartner) => {
           signal.level = level;
           setPartnerSpeaks(isPartner);
+        },
+        onLine: (up) => {
+          setIsUp(up);
+          triggerHaptic(up ? 'success' : 'warning');
         },
         onEnd: (result) => {
           setEnd(result);
@@ -110,14 +119,14 @@ export function LiveCallView(props: {
   }, []);
 
   useEffect(() => {
-    if (state !== 'talking') return;
+    if (state !== 'talking' || !isUp) return;
     const timer = setInterval(() => setLeft((now) => now && Math.max(0, now - 1)), 1000);
     return () => clearInterval(timer);
-  }, [state]);
+  }, [state, isUp]);
   useEffect(() => {
     const log = logRef.current;
     if (log) log.scrollTop = log.scrollHeight;
-  }, [lines]);
+  }, [lines, state]); // at the end there are more buttons and less room
 
   const hangUp = () => {
     if (state === 'over' || state === 'noMic') return props.onLeave(end);
@@ -137,22 +146,29 @@ export function LiveCallView(props: {
     end &&
     {
       stop: t.liveOver,
-      limit: t.liveLimit,
+      limit: props.isPro ? t.liveLimit : t.liveTryOver,
       silence: t.liveSilence,
       long: t.liveOver,
       elsewhere: t.liveElsewhere,
       unavailable: t.liveUnavailable,
       pro: t.liveOnlyPro,
-      lost: t.liveLost,
+      lost: left === null ? t.connectionError : t.liveLost, // it may never have begun
     }[end.reason];
   const status = {
     ringing: t.liveRinging,
-    talking: muted ? t.liveMuted : partnerSpeaks ? t.liveInterrupt : t.liveSpeak,
+    talking: !isUp
+      ? t.liveAway
+      : muted
+        ? t.liveMuted
+        : partnerSpeaks
+          ? t.liveInterrupt
+          : t.liveSpeak,
     ending: t.summaryLoading,
     over: ended ?? '',
     noMic: t.micDenied,
   }[state];
   const isDone = state === 'over' || state === 'noMic';
+  const isWaiting = state === 'ringing' || state === 'ending' || (state === 'talking' && !isUp);
 
   return (
     <div
@@ -178,7 +194,7 @@ export function LiveCallView(props: {
         )}
       </header>
       <div className="call-pearl mic" aria-hidden="true">
-        {state === 'ringing' || state === 'ending' ? (
+        {isWaiting ? (
           <span className="spinner" />
         ) : (
           <Icon
@@ -203,6 +219,11 @@ export function LiveCallView(props: {
             {end?.threadId && (
               <button type="button" className="btn primary" onClick={() => props.onLeave(end)}>
                 {end.turnsCount > 1 ? t.summaryOpen : t.goOn}
+              </button>
+            )}
+            {!props.isPro && (end?.reason === 'limit' || end?.reason === 'pro') && (
+              <button type="button" className="btn" onClick={props.onOpenWaitlist}>
+                {t.proCta}
               </button>
             )}
             <button type="button" className="btn" onClick={() => props.onLeave(null)}>

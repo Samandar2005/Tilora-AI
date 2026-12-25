@@ -41,7 +41,7 @@ export function registerCoachRoutes(app: FastifyInstance, kit: RouteKit): void {
       lastMock: finished.find((exam) => exam.kind !== 'LEVEL') ?? null,
       done: {
         mistakesReviewed: notebook.filter((mistake) => isToday(mistake.lastUsedAt)).length,
-        voiceSec: usage.voiceSecUsed,
+        voiceSec: usage.voiceSecUsed + usage.liveSecUsed,
         textTurns: usage.textTurnsUsed,
         soundTests: usage.accentTestsUsed,
         soundCourse: courses.some((course) => isToday(course.updatedAt)),

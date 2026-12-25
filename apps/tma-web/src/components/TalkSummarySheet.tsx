@@ -4,28 +4,35 @@ import { ApiError, fetchTalkSummary } from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
 import { celebrate } from '../lib/motion.ts';
 import type { Say } from '../lib/useSay.ts';
-import type { TalkSummary } from '../types.ts';
+import { averageClarity } from '../lib/clarity.ts';
+import type { ChatTurnItem, TalkSummary } from '../types.ts';
 import { KeepPhrase, MistakeCard } from './Correction.tsx';
 import { Icon } from './Icon.tsx';
+import { TalkSounds } from './TalkSounds.tsx';
 import { ListenButton, Sheet } from './ui.tsx';
 
-/** Looks back on the talk: how it went, three mistakes, phrases to keep and one next step. */
+/** Looks back on the talk: how it went and sounded, three mistakes, phrases, one next step. */
 export function TalkSummarySheet(props: {
   token: string;
   t: TranslationPack;
   say: Say;
   threadId: string;
-  /** How many times the learner spoke, and how clear it was if that was measured. */
+  /** How many times the learner spoke. */
   turnsCount: number;
-  clarity: number | null;
+  /** The talk itself, with what was measured of the voice. */
+  turns: ChatTurnItem[];
+  /** After a call: whether the voice is still being listened to, or could not be rated. */
+  rating: 'coming' | 'failed' | null;
   /** What the learner wanted to get done in a scene. */
   goals?: Array<{ text: string; isDone: boolean }>;
   againLabel: string;
+  onPractise: (ruleId: number) => void;
   onKept: () => void;
   onNewTalk: () => void;
   onClose: () => void;
 }) {
-  const { t, say, clarity, goals = [] } = props;
+  const { t, say, turns, rating, goals = [] } = props;
+  const clarity = averageClarity(turns);
   const [summary, setSummary] = useState<TalkSummary | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const topRef = useRef<HTMLDivElement | null>(null);
@@ -136,7 +143,21 @@ export function TalkSummarySheet(props: {
               ))}
             </section>
           )}
+        </>
+      )}
 
+      {(clarity !== null || rating) && (
+        <TalkSounds
+          t={t}
+          say={say}
+          turns={turns}
+          isRating={rating === 'coming'}
+          onPractise={props.onPractise}
+        />
+      )}
+
+      {summary && (
+        <>
           <section className="summary-next">
             <h3>{t.summaryNext}</h3>
             <p>{summary.nextStep}</p>

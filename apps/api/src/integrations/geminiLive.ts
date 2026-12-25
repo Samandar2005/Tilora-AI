@@ -50,6 +50,11 @@ export const openGeminiLive: OpenLiveVoice = async (params, events) => {
   if (!key) throw new ProviderNotConfiguredError('gemini-live');
   const ai = new GoogleGenAI({ apiKey: key, httpOptions: { apiVersion: 'v1beta' } });
   let isOpen = true;
+  let isReady = false;
+  let refuse: (err: Error) => void = () => undefined;
+  const refused = new Promise<never>((_resolve, reject) => {
+    refuse = reject;
+  });
   const opening = ai.live.connect({
     model: env.GEMINI_LIVE_MODEL,
     config: {
@@ -72,16 +77,24 @@ export const openGeminiLive: OpenLiveVoice = async (params, events) => {
       onclose: (event) => {
         if (!isOpen) return;
         isOpen = false;
-        events.onClosed(event.reason || `code ${event.code}`);
+        const reason = event.reason || `code ${event.code}`;
+        // Closed before it was open: the library would go on waiting for it
+        if (isReady) events.onClosed(reason);
+        else refuse(new Error(reason));
       },
     },
   });
   // A session that opens after nobody waits for it any more would go on costing money
-  const session = await withDeadline(opening, CONNECT_MS, 'gemini-live').catch((err: unknown) => {
+  const session = await withDeadline(
+    Promise.race([opening, refused]),
+    CONNECT_MS,
+    'gemini-live',
+  ).catch((err: unknown) => {
     isOpen = false;
     void opening.then((late) => late.close()).catch(() => undefined);
     throw err;
   });
+  isReady = true;
   return {
     sendAudio: (pcm) => {
       if (!isOpen) return;

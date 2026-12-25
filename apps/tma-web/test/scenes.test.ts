@@ -49,6 +49,8 @@ describe('A scene', () => {
         onBack: nothing,
         onQuotaUpdated: nothing,
         onProgressUpdated: nothing,
+        onCallCounted: nothing,
+        onPractiseSound: nothing,
         onOpenWaitlist: nothing,
         ...over,
       }),
@@ -120,6 +122,8 @@ describe('The scenes page', () => {
           accountButton: null,
           onQuotaUpdated: nothing,
           onProgressUpdated: nothing,
+          onCallCounted: nothing,
+          onPractiseSound: nothing,
           onOpenWaitlist: nothing,
         }),
       );

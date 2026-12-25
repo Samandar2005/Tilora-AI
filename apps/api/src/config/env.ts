@@ -94,6 +94,8 @@ const EnvSchema = z.object({
   FREE_DAILY_EXAMS: z.coerce.number().int().positive().default(1),
   /** Live talks by voice cost money for every second, so Pro has a limit as well. */
   FREE_DAILY_LIVE_SEC: z.coerce.number().int().min(0).default(0),
+  /** Once for every account without Pro, not every day. */
+  FREE_LIVE_TRIAL_SEC: z.coerce.number().int().min(0).default(60),
   PRO_DAILY_LIVE_SEC: z.coerce.number().int().min(0).default(360),
 
   // --- Row 1 & Row 3: Daily / Weekly Recurring Free Providers ---

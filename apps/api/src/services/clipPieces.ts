@@ -18,7 +18,7 @@ interface OpenClip {
 }
 
 /** A WAV file around raw sound. */
-function wavOf(pieces: Buffer[]): Buffer {
+export function wavOf(pieces: Buffer[]): Buffer {
   const length = pieces.reduce((sum, piece) => sum + piece.byteLength, 0);
   const header = Buffer.alloc(44);
   header.write('RIFF', 0, 'ascii');

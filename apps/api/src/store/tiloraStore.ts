@@ -96,6 +96,8 @@ export interface ChatTurnRecord {
     color: 'green' | 'yellow' | 'red';
     uz_rule_id: number | null;
     tip_localized: string;
+    /** The sound that slipped and the one heard instead, when that was measured. */
+    sound?: { expected: string; heard: string };
   }>;
   spokenFeedbackLocalized?: string;
   nativeDemoPhrase?: string;
@@ -1569,6 +1571,14 @@ export class PrismaTiloraStore implements TiloraStore {
     );
   }
 
+  public async getTotalUsage(userId: string, metric: QuotaMetric): Promise<number> {
+    const { _sum } = await this.prisma.dailyQuota.aggregate({
+      where: { userId },
+      _sum: { [metric]: true },
+    });
+    return (_sum as Partial<Record<QuotaMetric, number | null>>)[metric] ?? 0;
+  }
+
   public async addWaitlistEntry(params: {
     userId: string;
     desiredPlan: string;
@@ -2210,6 +2220,12 @@ export class InMemoryTiloraStore implements TiloraStore {
     this.quotas.set(key, next);
     this.onMutated();
     return { ...next };
+  }
+
+  public async getTotalUsage(userId: string, metric: QuotaMetric): Promise<number> {
+    return [...this.quotas]
+      .filter(([key]) => key.startsWith(`${userId}:`))
+      .reduce((sum, [, usage]) => sum + (usage[metric] ?? 0), 0);
   }
 
   public async addWaitlistEntry(params: {

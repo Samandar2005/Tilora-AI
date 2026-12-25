@@ -8,7 +8,7 @@ export interface DailyQuotaState {
   accentTestsRemaining: number;
   voiceSecRemaining: number;
   examsRemaining: number;
-  /** Seconds of live talk left today, for Pro as well. */
+  /** Seconds of live talk left today, for Pro as well; without Pro those of the free trial. */
   liveSecRemaining: number;
   isPro: boolean;
 }
@@ -49,6 +49,8 @@ export interface QuotaPersistenceAdapter {
     metric: QuotaMetric,
     delta: number,
   ): Promise<DailyUsage>;
+  /** All days together. */
+  getTotalUsage(userId: string, metric: QuotaMetric): Promise<number>;
 }
 
 /**
@@ -94,6 +96,8 @@ export interface DailyLimits {
   freeMemoryAnalyses: number;
   freeExams: number;
   freeLiveSec: number;
+  /** Not every day but once: everybody can try a live talk. */
+  freeLiveTrialSec: number;
   /** The only thing that Pro does not have without a limit. */
   proLiveSec: number;
 }
@@ -154,6 +158,12 @@ const METRIC_RULES: Record<
   },
 };
 
+/** Less live time than this is not enough to say hello and be answered. */
+const LEAST_CALL_SEC = 20;
+
+const worthOffering = (state: DailyQuotaState): DailyQuotaState =>
+  state.liveSecRemaining < LEAST_CALL_SEC ? { ...state, liveSecRemaining: 0 } : state;
+
 /** Failed AI calls are given back, but only this often: broken audio must not become free calls. */
 const MAX_DAILY_REFUNDS = 5;
 
@@ -179,6 +189,7 @@ export class QuotaGuard {
       freeMemoryAnalyses: env.FREE_DAILY_MEMORY_ANALYSES,
       freeExams: env.FREE_DAILY_EXAMS,
       freeLiveSec: env.FREE_DAILY_LIVE_SEC,
+      freeLiveTrialSec: env.FREE_LIVE_TRIAL_SEC,
       proLiveSec: env.PRO_DAILY_LIVE_SEC,
       ...limits,
     };
@@ -190,7 +201,16 @@ export class QuotaGuard {
     now: Date = new Date(),
   ): Promise<DailyQuotaState> {
     const dateKey = getTashkentDateKey(now);
-    return this.formatState(dateKey, await this.persistence.getDailyQuota(userId, dateKey), isPro);
+    const usage = await this.persistence.getDailyQuota(userId, dateKey);
+    const trialLeft = await this.trialLeft(userId, isPro);
+    return worthOffering(this.formatState(dateKey, usage, isPro, trialLeft));
+  }
+
+  /** Seconds of live talk everybody without Pro has once; below zero when they are used up. */
+  private async trialLeft(userId: string, isPro: boolean): Promise<number> {
+    if (isPro || this.limits.freeLiveTrialSec === 0) return -Infinity;
+    const used = await this.persistence.getTotalUsage(userId, 'liveSecUsed');
+    return this.limits.freeLiveTrialSec - used;
   }
 
   /**
@@ -210,13 +230,18 @@ export class QuotaGuard {
 
     const rule = METRIC_RULES[metric];
     const limitKey = isPro ? rule.proLimitKey : rule.limitKey;
-    if (limitKey && usage[metric] - units >= this.limits[limitKey]) {
+    const trialLeft = await this.trialLeft(userId, isPro);
+    const isUsedUp = limitKey !== undefined && usage[metric] - units >= this.limits[limitKey];
+    const isTrial = metric === 'liveSecUsed' && trialLeft + units > 0;
+    if (isUsedUp && !isTrial) {
       await this.persistence.incrementDailyUsage(userId, dateKey, metric, -units);
       throw new QuotaExceededError(rule.quotaType, rule.message);
     }
 
     this.mirrorToRedis(userId, dateKey, usage);
-    return this.formatState(dateKey, usage, isPro);
+    const state = this.formatState(dateKey, usage, isPro, trialLeft);
+    // During a call the last seconds count as well
+    return metric === 'liveSecUsed' ? state : worthOffering(state);
   }
 
   public consumeAccentTest(userId: string, isPro: boolean, now?: Date): Promise<DailyQuotaState> {
@@ -260,17 +285,25 @@ export class QuotaGuard {
       .catch(() => undefined);
   }
 
-  private formatState(dateKey: string, usage: DailyUsage, isPro: boolean): DailyQuotaState {
+  private formatState(
+    dateKey: string,
+    usage: DailyUsage,
+    isPro: boolean,
+    trialLeft: number,
+  ): DailyQuotaState {
     const { accentTestsUsed, voiceSecUsed } = usage;
     return {
       dateKey,
       accentTestsUsed,
       voiceSecUsed,
-      accentTestsRemaining: isPro ? 999 : Math.max(0, this.limits.freeAccentTests - accentTestsUsed),
+      accentTestsRemaining: isPro
+        ? 999
+        : Math.max(0, this.limits.freeAccentTests - accentTestsUsed),
       voiceSecRemaining: isPro ? 999_999 : Math.max(0, this.limits.freeVoiceSec - voiceSecUsed),
       examsRemaining: isPro ? 999 : Math.max(0, this.limits.freeExams - usage.examsUsed),
       liveSecRemaining: Math.max(
         0,
+        trialLeft,
         (isPro ? this.limits.proLiveSec : this.limits.freeLiveSec) - usage.liveSecUsed,
       ),
       isPro,

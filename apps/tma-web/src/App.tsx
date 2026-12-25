@@ -10,6 +10,7 @@ import { loadLanguage, TRANSLATIONS } from './i18n/translations.ts';
 import {
   authenticateDevAccount,
   authenticateSession,
+  fetchCurrentAccount,
   fetchDailyVocab,
   fetchDayPlan,
   fetchGroups,
@@ -339,6 +340,22 @@ export function App() {
     refreshMemory(token);
   };
 
+  /** A call is counted on the server, some seconds after it. */
+  const refreshProgress = () => {
+    if (!token) return;
+    void fetchCurrentAccount(token).then(
+      (account) => {
+        setUser(account.user);
+        setQuota(account.quota);
+      },
+      () => undefined,
+    );
+    void fetchPhoneticsAndRules(token).then(
+      (res) => setStats(res.stats),
+      () => undefined,
+    );
+  };
+
   /** Applies a choice at once and saves it in the background, so it follows the learner around. */
   const savePreferences = (next: Preferences) => {
     if (next.uiLang) void changeLanguage(next.uiLang).catch(() => undefined);
@@ -549,6 +566,8 @@ export function App() {
               onQuotaUpdated={setQuota}
               onProgressUpdated={applyProgress}
               onPartnerChosen={(partner) => setUser((prev) => prev && { ...prev, partner })}
+              onCallCounted={refreshProgress}
+              onPractiseSound={(ruleId) => void go('sound', ruleId)}
               onOpenWaitlist={openWaitlist}
             />
           )}
@@ -619,6 +638,8 @@ export function App() {
               accountButton={accountButton}
               onQuotaUpdated={setQuota}
               onProgressUpdated={applyProgress}
+              onCallCounted={refreshProgress}
+              onPractiseSound={(ruleId) => void go('sound', ruleId)}
               onOpenWaitlist={openWaitlist}
             />
           )}

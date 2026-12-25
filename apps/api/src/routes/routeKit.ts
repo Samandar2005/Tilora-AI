@@ -2,7 +2,7 @@ import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { TiloraTokenClaims } from '../auth/telegramAuth.js';
 import type { RuleScore } from '../domain/sounds.js';
-import type { measureSounds, rateVoice } from '../integrations/accentAnalyzer.js';
+import type { analyzeAccent, measureSounds, rateVoice } from '../integrations/accentAnalyzer.js';
 import type { runDualVoiceCoachTurn } from '../integrations/liveVoiceCoach.js';
 import type { transcribeWithFallback } from '../integrations/sttRouter.js';
 import type { synthesizeWithFallback } from '../integrations/ttsRouter.js';
@@ -45,6 +45,7 @@ export interface RouteKit {
   /** Clips that arrive while they are being spoken. */
   clips: ClipPieces;
   generate: typeof generateWithFallback;
+  analyzeAccent: typeof analyzeAccent;
   rateVoice: typeof rateVoice;
   measureSounds: typeof measureSounds;
   coach: typeof runDualVoiceCoachTurn;
