@@ -3,7 +3,7 @@ import '../teacher.css';
 import type { TranslationPack } from '../i18n/translations.ts';
 import { ApiError, sendHomeworkAnswer, triggerHaptic } from '../lib/apiClient.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
-import { errorText } from '../lib/errorText.ts';
+import { errorText, micText } from '../lib/errorText.ts';
 import { clock } from '../lib/exam.ts';
 import { celebrate } from '../lib/motion.ts';
 import { stopActiveAudioPlayback } from '../lib/speechFallback.ts';
@@ -102,7 +102,7 @@ export function HomeworkSpeak(props: {
       });
       setState('recording');
     } catch {
-      setErrorMsg(t.micDenied);
+      setErrorMsg(micText(t));
     }
   };
 

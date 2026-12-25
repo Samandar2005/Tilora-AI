@@ -1,6 +1,20 @@
 import type { TranslationPack } from '../i18n/translations.ts';
 import { ApiError } from './apiClient.ts';
 
+/**
+ * Why there is no microphone. Telegram's web version shows apps in a frame that may never use it, so
+ * there is nothing the learner could turn on.
+ */
+export function micText(t: TranslationPack): string {
+  const { featurePolicy } = document as Document & {
+    featurePolicy?: { allowsFeature: (name: string) => boolean };
+  };
+  const isFramed = window.self !== window.top;
+  return isFramed && featurePolicy?.allowsFeature('microphone') === false
+    ? t.micNotHere
+    : t.micDenied;
+}
+
 /** What to tell the learner about a failed request, in their language and without internals. */
 export function errorText(err: unknown, t: TranslationPack): string {
   if (err instanceof TypeError) return t.connectionError; // how fetch reports a lost connection

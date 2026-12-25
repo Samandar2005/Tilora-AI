@@ -20,7 +20,7 @@ import {
 } from '../lib/apiClient.ts';
 import { averageClarity, clarityOf } from '../lib/clarity.ts';
 import type { SpokenClip } from '../lib/clipUpload.ts';
-import { errorText } from '../lib/errorText.ts';
+import { errorText, micText } from '../lib/errorText.ts';
 import { startHandsFreeVadCapture, type HandsFreeVadController } from '../lib/audioRecorder.ts';
 import { celebrate } from '../lib/motion.ts';
 import {
@@ -757,7 +757,7 @@ export function TalkView(props: TalkViewProps) {
       activeRef.current = true;
       setPhase('listening');
     } catch {
-      setErrorMsg(t.micDenied);
+      setErrorMsg(micText(t));
       setPhase('idle');
     }
   };

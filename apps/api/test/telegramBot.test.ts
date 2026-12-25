@@ -313,9 +313,12 @@ describe('A voice message', () => {
     await bot.handle(press('how:ask'));
     expect(texts().at(-1)?.payload.text).toBe(copy.howAsk);
     await bot.handle(message(voice));
-    expect(texts().at(-1)?.payload.text).toBe(
-      `Eshitganim: <i>Men bora olmayman</i>\n\n<b>I &lt;can’t&gt; come.</b>\n<b>I won’t make it.</b>\n\n${copy.howNow}`,
-    );
+    expect(texts().at(-1)).toMatchObject({
+      method: 'sendVoice', // the phrase is heard before the learner says it
+      payload: {
+        caption: `Eshitganim: <i>Men bora olmayman</i>\n\n<b>I &lt;can’t&gt; come.</b>\n<b>I won’t make it.</b>\n\n${copy.howNow}`,
+      },
+    });
     const user = await learner();
     const turns = async () => (await store.listChatThreads(user.id))[0].turnsJson.length;
     expect(await turns()).toBe(1); // a question is not a part of the talk
@@ -324,7 +327,7 @@ describe('A voice message', () => {
 
     await bot.handle(press('how:ask')); // asked with the command after all
     await bot.handle(message({ text: '/how men bora olmayman' }));
-    expect(texts().at(-1)?.payload.text).toContain('I won’t make it.');
+    expect(texts().at(-1)?.payload.caption).toContain('I won’t make it.');
     expect(await turns()).toBe(2);
     await bot.handle(message({ text: 'I like football' }));
     expect(await turns()).toBe(3);

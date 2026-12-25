@@ -619,4 +619,5 @@ export const ru: TranslationPack = {
   copied: 'Скопировано',
 
   micDenied: 'Нет доступа к микрофону. Включите его в настройках браузера или Telegram.',
+  micNotHere: 'В веб-версии Telegram микрофон не работает. Откройте приложение в Telegram на телефоне.',
 };

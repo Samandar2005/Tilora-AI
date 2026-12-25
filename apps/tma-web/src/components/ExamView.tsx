@@ -3,7 +3,7 @@ import '../exam.css';
 import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import { ApiError, finishExam, startExam, triggerHaptic } from '../lib/apiClient.ts';
 import { openMicrophone, type Microphone } from '../lib/audioRecorder.ts';
-import { errorText } from '../lib/errorText.ts';
+import { errorText, micText } from '../lib/errorText.ts';
 import { AnswerPost, beep, clock, Examiner, examTitle, nextTask, partIntro } from '../lib/exam.ts';
 import { moveTo } from '../lib/motion.ts';
 import type { PictureName } from '../lib/pictures.ts';
@@ -100,7 +100,7 @@ function ExamDoor(
       kept.current = opened;
       setMic(opened);
     } catch {
-      setErrorMsg(t.micDenied);
+      setErrorMsg(micText(t));
     }
   };
 

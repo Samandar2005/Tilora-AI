@@ -4,6 +4,7 @@ import { detectAudioContainer } from '../audio/ramTranscoder.js';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { MistakeListSchema } from '../domain/mistakes.js';
 import { isSameSpeech } from '../domain/learnerText.js';
+import { givesAway } from '../domain/selfCorrection.js';
 import { getRuleById, type AccentTarget, type UiLang } from '../domain/phonetics.js';
 import {
   buildCalibratedLiveVoiceCoachPrompt,
@@ -468,12 +469,14 @@ export async function runDualVoiceCoachTurn(params: {
   }
   if (!`${parsed.heard_transcript}${parsed.intended_english}`.trim()) throw new NoSpeechError();
 
+  const tells = (advice: string) => givesAway(advice, parsed.heard_transcript, parsed.mistakes);
   const normalizedWords = parsed.words.map((w) => {
     const rule = w.uz_rule_id ? getRuleById(w.uz_rule_id) : undefined;
+    const tip = w.tip_localized && tells(w.tip_localized) ? '' : w.tip_localized;
     return {
       ...w,
       color: scoreToColor(w.score),
-      tip_localized: w.tip_localized || (rule && w.score < 80 ? rule.tip[params.uiLang] : ''),
+      tip_localized: tip || (rule && w.score < 80 ? rule.tip[params.uiLang] : ''),
     };
   });
 
@@ -485,6 +488,9 @@ export async function runDualVoiceCoachTurn(params: {
       : parsed.ai_partner_reply || parsed.followup_question_en || parsed.native_demo_phrase,
     retry_target: parsed.turn_status === 'needs_repair' ? parsed.retry_target : '',
     words: normalizedWords,
+    pinpoint_fixes: parsed.pinpoint_fixes.filter(
+      (fix) => !tells(`${fix.word} ${fix.how_to_fix_uz}`),
+    ),
   };
 
   const feedbackTtsFn = params.synthesizeFeedbackFn ?? synthesizeLocalizedCoachVoice;

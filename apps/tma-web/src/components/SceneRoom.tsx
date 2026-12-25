@@ -12,7 +12,7 @@ import {
   triggerHaptic,
 } from '../lib/apiClient.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
-import { errorText } from '../lib/errorText.ts';
+import { errorText, micText } from '../lib/errorText.ts';
 import { thingOf } from '../lib/things.ts';
 import { celebrate } from '../lib/motion.ts';
 import {
@@ -232,7 +232,7 @@ export function SceneRoom(props: {
         }, newClipUpload(props.token));
         setRecording(true);
       } catch {
-        setErrorMsg(t.micDenied);
+        setErrorMsg(micText(t));
       }
       return;
     }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import '../call.css';
 import type { TranslationPack } from '../i18n/translations.ts';
+import { micText } from '../lib/errorText.ts';
 import { triggerHaptic } from '../lib/apiClient.ts';
 import { clock } from '../lib/exam.ts';
 import { LiveCall } from '../lib/liveCall.ts';
@@ -165,7 +166,7 @@ export function LiveCallView(props: {
           : t.liveSpeak,
     ending: t.summaryLoading,
     over: ended ?? '',
-    noMic: t.micDenied,
+    noMic: micText(t),
   }[state];
   const isDone = state === 'over' || state === 'noMic';
   const isWaiting = state === 'ringing' || state === 'ending' || (state === 'talking' && !isUp);

@@ -166,11 +166,14 @@ export function askedToWaitMs(err: unknown): number | null {
 }
 
 /** How long to leave a service alone: as long as it asks for, or what is usual for such a failure. */
-const restMs = (err: unknown, category: CooldownCategory): number =>
+export const restMs = (err: unknown, category: CooldownCategory): number =>
   Math.min(24 * UNIT_MS.h, askedToWaitMs(err) ?? computeCooldownDurationMs(category));
 
+/** A limit of Google counts for one model, whether it writes or listens, so its rest is shared too. */
+export const geminiRestKey = (model: string): string => `llm:gemini-model:${model}`;
+
 /** When every model of a service rests, the service is back as soon as the first of them is. */
-function everyModelRests(
+export function everyModelRests(
   tracker: ProviderCooldownMap,
   service: string,
   restKeys: string[],
@@ -301,6 +304,46 @@ export async function withDeadline<T>(work: Promise<T>, ms: number, label: strin
   }
 }
 
+/**
+ * Asks one after another without waiting long for anybody: after `patienceMs` the next one is asked as
+ * well, and the first answer counts. Fails when all of them have failed.
+ */
+export function firstAnswer<T>(
+  asks: ReadonlyArray<() => Promise<T>>,
+  patienceMs: number,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    let next = 0;
+    let open = 0;
+    let lastErr: unknown = new Error('Nobody was asked');
+    let timer: NodeJS.Timeout | undefined;
+    const askNext = () => {
+      clearTimeout(timer);
+      if (next >= asks.length) {
+        if (open === 0) reject(lastErr);
+        return;
+      }
+      const ask = asks[next];
+      next += 1;
+      open += 1;
+      if (next < asks.length) timer = setTimeout(askNext, patienceMs);
+      ask().then(
+        (answer) => {
+          clearTimeout(timer);
+          next = asks.length;
+          resolve(answer);
+        },
+        (err: unknown) => {
+          lastErr = err;
+          open -= 1;
+          askNext();
+        },
+      );
+    };
+    askNext();
+  });
+}
+
 function parseCsvList(raw: string): string[] {
   return Array.from(
     new Set(
@@ -401,8 +444,7 @@ async function callGeminiMultiModel(ctx: GeminiCall): Promise<string> {
       ).concat(env.GEMINI_SPARE_MODEL),
     ),
   ].filter(Boolean);
-  const restKey = (model: string) => `llm:gemini-model:${model}`;
-  const isResting = (model: string) => ctx.cooldownTracker.isCoolingDown(restKey(model));
+  const isResting = (model: string) => ctx.cooldownTracker.isCoolingDown(geminiRestKey(model));
 
   const ai = new GoogleGenAI({
     apiKey: key,
@@ -458,7 +500,7 @@ async function callGeminiMultiModel(ctx: GeminiCall): Promise<string> {
         if (typeof code === 'number' && code >= 400 && code < 500) refused.add(model);
         if (code === 400 || code === 413) continue; // about this request, not about the model
         ctx.cooldownTracker.markCooldown(
-          restKey(model),
+          geminiRestKey(model),
           restMs(err, category),
           `HTTP ${code}`,
           Date.now(),
@@ -467,7 +509,7 @@ async function callGeminiMultiModel(ctx: GeminiCall): Promise<string> {
       }
     }
   }
-  throw everyModelRests(ctx.cooldownTracker, 'Gemini', models.map(restKey)) ?? lastErr;
+  throw everyModelRests(ctx.cooldownTracker, 'Gemini', models.map(geminiRestKey)) ?? lastErr;
 }
 
 async function callSingleOpenAiCompletion(opts: {

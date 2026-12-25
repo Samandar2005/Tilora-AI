@@ -611,4 +611,5 @@ export const en: TranslationPack = {
   copied: 'Copied',
 
   micDenied: 'No microphone access. Turn it on in your browser or Telegram settings.',
+  micNotHere: 'The microphone does not work in Telegram Web. Open the app in Telegram on your phone.',
 };

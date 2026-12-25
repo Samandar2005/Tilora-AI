@@ -1,3 +1,4 @@
+import type { TranslationPack } from '../src/i18n/translations.ts';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +9,7 @@ import { AskingStrip, GivenPhrases, SimplerLines } from '../src/components/TalkH
 import { TalkStart } from '../src/components/TalkStart.tsx';
 import { loadLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
 import { ApiError, readLines, sendTalkTurn } from '../src/lib/apiClient.ts';
-import { errorText } from '../src/lib/errorText.ts';
+import { errorText, micText } from '../src/lib/errorText.ts';
 import { openMistake, wrongWords } from '../src/lib/ownMistake.ts';
 import { isRunning } from '../src/lib/talkAge.ts';
 import type { Say } from '../src/lib/useSay.ts';
@@ -432,5 +433,29 @@ describe('A mistake the learner finds', () => {
       expect(strip).not.toContain('went');
       expect(t.practised('X')).toContain('X');
     }
+  });
+});
+
+describe('A microphone that cannot be used', () => {
+  const page = (isFramed: boolean, isAllowed?: boolean) => {
+    const own = {};
+    vi.stubGlobal('window', { self: own, top: isFramed ? {} : own });
+    vi.stubGlobal(
+      'document',
+      isAllowed === undefined ? {} : { featurePolicy: { allowsFeature: () => isAllowed } },
+    );
+  };
+  const t = { micDenied: 'turn it on', micNotHere: 'open it on the phone' } as TranslationPack;
+
+  it('is explained by what the learner can do about it', () => {
+    page(true, false); // Telegram Web: the frame may never use it
+    expect(micText(t)).toBe('open it on the phone');
+    page(true, true);
+    expect(micText(t)).toBe('turn it on');
+    page(false, false); // switched off in the browser
+    expect(micText(t)).toBe('turn it on');
+    page(true); // a browser that does not tell
+    expect(micText(t)).toBe('turn it on');
+    vi.unstubAllGlobals();
   });
 });

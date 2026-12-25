@@ -11,7 +11,7 @@ import {
 } from '../lib/apiClient.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import { COURSE_STEPS, nextStep, pickSome, quizOf, type QuizRound } from '../lib/course.ts';
-import { errorText } from '../lib/errorText.ts';
+import { errorText, micText } from '../lib/errorText.ts';
 import { markedParts, plainText } from '../lib/marked.ts';
 import { celebrate } from '../lib/motion.ts';
 import { PAIRS, soundName } from '../lib/soundName.ts';
@@ -512,7 +512,7 @@ function SayStep(props: StepProps & { step: 'word' | 'sentence' | 'talk' }) {
       setPhase('recording');
       timer.current = setTimeout(() => void finish(), MAX_RECORDING_MS[step]);
     } catch {
-      setErrorMsg(t.micDenied);
+      setErrorMsg(micText(t));
     }
   };
   const change = () => {

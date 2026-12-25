@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import '../course.css';
 import type { TranslationPack } from '../i18n/translations.ts';
+import { micText } from '../lib/errorText.ts';
 import { synthesizeSpeechWithMeta, triggerHaptic } from '../lib/apiClient.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import { markedParts, plainText } from '../lib/marked.ts';
@@ -102,7 +103,7 @@ export function MelodyPractice(props: {
       setState('recording');
       timer.current = setTimeout(() => void finish(), LONGEST_MS);
     } catch {
-      setErrorMsg(t.micDenied);
+      setErrorMsg(micText(t));
     }
   };
   const change = () => {

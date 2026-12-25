@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import { analyzeAccentAudio, ApiError, triggerHaptic } from '../lib/apiClient.ts';
-import { errorText } from '../lib/errorText.ts';
+import { errorText, micText } from '../lib/errorText.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import { playAudioUrl, stopActiveAudioPlayback } from '../lib/speechFallback.ts';
 import { markedParts, plainText } from '../lib/marked.ts';
@@ -366,7 +366,7 @@ function ReadingTest(
       });
       setRecording(true);
     } catch {
-      setErrorMsg(t.micDenied);
+      setErrorMsg(micText(t));
     }
   };
 

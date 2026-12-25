@@ -63,6 +63,20 @@ export function hintFor(mistake: SpottedMistake, uiLang: UiLang): string {
   return ruleOf(mistake.rule)?.name[uiLang] ?? GENERAL[mistake.kind][uiLang];
 }
 
+/**
+ * Whether advice about sounds tells the right version of a mistake. The model puts grammar there as well
+ * now and then ("go: say went"), and the learner is still to find that alone.
+ */
+export function givesAway(
+  advice: string,
+  heard: string,
+  mistakes: readonly SpottedMistake[],
+): boolean {
+  const said = new Set(wordsOf(heard));
+  const answers = new Set(mistakes.flatMap((mistake) => [...missingWords(mistake)]));
+  return wordsOf(advice).some((word) => word.length > 1 && answers.has(word) && !said.has(word));
+}
+
 /** The next hint shows how the answer is built: "I w… to the market". */
 export function closerHint(mistake: SpottedMistake, uiLang: UiLang): string {
   const answer = missingWords(mistake);

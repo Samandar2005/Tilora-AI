@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { TranslationPack } from '../i18n/translations.ts';
 import { ApiError, checkWordSentence, triggerHaptic } from '../lib/apiClient.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
-import { errorText } from '../lib/errorText.ts';
+import { errorText, micText } from '../lib/errorText.ts';
 import { stopActiveAudioPlayback } from '../lib/speechFallback.ts';
 import type { Say } from '../lib/useSay.ts';
 import type { DailyQuota, SentenceTry, UserProgressSnapshot, UserVocabWord } from '../types.ts';
@@ -73,7 +73,7 @@ export function WordSentence(props: {
       setState('recording');
       timer.current = setTimeout(() => void finish(), LONGEST_MS);
     } catch {
-      setErrorMsg(t.micDenied);
+      setErrorMsg(micText(t));
     }
   };
 

@@ -164,7 +164,7 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
     : `PINPOINT WORD PARTS: For ANY word with score < 90, populate "pinpoint_fixes" naming the EXACT word, the EXACT problematic part/syllable/sound ("wrong_part"), and physical tongue/lip/stress guidance ("how_to_fix_uz"). Summarize the top 1-2 sound fixes cleanly in "spoken_feedback_localized" (18-30 words). If pronunciation is clean, state briefly how to vary it using one of the fresh "alternative_variants".`;
   const limitsRule = textOnly
     ? `Max 2 alternative_variants, max 2 next_reply_ideas.`
-    : `Color rule: green (>=80), yellow (60-79), red (<60). In "words", "uz_rule_id" is the number of the matrix sound the word contains, also when it was said well, or 0 if it has none. Omit tip_localized on green words, max 3 pinpoint_fixes, max 2 alternative_variants, max 2 next_reply_ideas.`;
+    : `Color rule: green (>=80), yellow (60-79), red (<60). In "words", "uz_rule_id" is the number of the matrix sound the word contains, also when it was said well, or 0 if it has none. Scores, tips and "pinpoint_fixes" are about sounds only: a clearly said word in a wrong form ("go" for "went", "buyed") keeps its high score, and grammar belongs to "mistakes". Omit tip_localized on green words, max 3 pinpoint_fixes, max 2 alternative_variants, max 2 next_reply_ideas.`;
   const voiceFields = textOnly
     ? ''
     : `

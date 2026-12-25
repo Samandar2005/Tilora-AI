@@ -415,17 +415,16 @@ export function createBot(options: {
         targetAccent: user.targetAccent,
         uiLang: user.uiLang,
       });
-      await send(
-        chatId,
-        [
-          question.audio && `${copy.heard}: <i>${escapeHtml(heard)}</i>`,
-          phrases.map((phrase) => `<b>${escapeHtml(phrase.english)}</b>`).join('\n'),
-          note && escapeHtml(note),
-          copy.howNow,
-        ]
-          .filter(Boolean)
-          .join('\n\n'),
-      );
+      const caption = [
+        question.audio && `${copy.heard}: <i>${escapeHtml(heard)}</i>`,
+        phrases.map((phrase) => `<b>${escapeHtml(phrase.english)}</b>`).join('\n'),
+        note && escapeHtml(note),
+        copy.howNow,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+      // Heard first, since the learner is to say it next
+      await speak(chatId, user, phrases[0].english, last?.partner || user.partner, { caption });
     } catch (err) {
       const code = (err as { publicCode?: string }).publicCode;
       if (code !== 'WRITE_INSTEAD' && code !== 'NOT_UNDERSTOOD') throw err;

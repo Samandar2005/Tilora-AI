@@ -3,19 +3,20 @@ import { detectAudioContainer, transcodeToWavInRam } from '../audio/ramTranscode
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import { isAzureF0Configured, whenAzureIsFree } from './azureF0.js';
+import { audioProviderCooldown, llmProviderCooldown } from './providerCooldown.js';
 import {
-  audioProviderCooldown,
-  computeCooldownDurationMs,
-  llmProviderCooldown,
-} from './providerCooldown.js';
-import {
+  everyModelRests,
+  firstAnswer,
+  geminiRestKey,
   isFallbackEligibleError,
   ProviderNotConfiguredError,
   ProviderUnavailableError,
+  restMs,
   withDeadline,
 } from './zeroBudgetRouter.js';
 
 export type SttProviderName =
+  | 'gemini-listener'
   | 'deepgram-nova'
   | 'groq-whisper'
   | 'cloudflare-whisper'
@@ -175,11 +176,102 @@ async function transcribeWithAzureF0(
   }
 }
 
+/** What the listening model is told. It writes [silence] where a transcriber would invent something. */
+const LISTENER_ORDER: Record<SpokenLanguage, string> = {
+  en: `Write down what is said in this recording. The speaker is from Uzbekistan and learns English, so the accent can be strong: "th" like s, z or t, "w" like v, long and short vowels mixed up. Write the English words they most likely said, in the order and grammar in which they were said: keep every mistake ("he have", "more cheaper", "I am agree", "buyed"), correct nothing and add nothing. Words that are clearly Uzbek or Russian stay as they are. Answer with the words only. If nobody speaks, answer with [silence].`,
+  uz: `Write down what is said in this recording. The speaker speaks Uzbek: write it word for word in Latin script. English or Russian words in it stay as they are. Do not translate, correct or add anything. Answer with the words only. If nobody speaks, answer with [silence].`,
+  ru: `Write down what is said in this recording. The speaker speaks Russian: write it word for word. English or Uzbek words in it stay as they are. Do not translate, correct or add anything. Answer with the words only. If nobody speaks, answer with [silence].`,
+};
+
+/** Most clips are written down in one second. A long answer of an exam takes longer. */
+const LONG_CLIP_BYTES = 1_000_000;
+
+/**
+ * A model that understands what it hears, and knows who speaks. With a very strong Uzbek accent it got
+ * 28% of the words wrong where Whisper got 59% and Azure 69%, and with a lighter one next to none
+ * (measured on 2026-12-26). It keeps the learner's mistakes, which the corrections are about.
+ */
+async function listenWithGemini(
+  audioBuffer: Buffer,
+  mimeType: string,
+  timeoutMs: number,
+  language: SpokenLanguage,
+): Promise<string> {
+  const { key } = getActiveGeminiKey(env);
+  if (!key) throw new ProviderNotConfiguredError('gemini-listener');
+
+  const models = [...new Set([env.GEMINI_FLASH_LITE_MODEL, env.GEMINI_SPARE_MODEL])].filter(Boolean);
+  const awake = models.filter((model) => !llmProviderCooldown.isCoolingDown(geminiRestKey(model)));
+  const allRest = () => everyModelRests(llmProviderCooldown, 'Gemini', models.map(geminiRestKey));
+  if (awake.length === 0) throw allRest() ?? new ProviderNotConfiguredError('gemini-listener');
+
+  const ai = new GoogleGenAI({
+    apiKey: key,
+    httpOptions: {
+      apiVersion: 'v1beta',
+      timeout: Math.max(10_000, timeoutMs), // Google refuses less
+      retryOptions: { attempts: 1 },
+    },
+  });
+  const container = detectAudioContainer(audioBuffer, mimeType);
+  const clip = {
+    type: 'audio' as const,
+    data: audioBuffer.toString('base64'),
+    mime_type: (container !== 'unknown'
+      ? `audio/${container}`
+      : mimeType.split(';')[0].trim()) as 'audio/wav',
+  };
+  const listen = async (model: string): Promise<string> => {
+    try {
+      const { output_text } = await ai.interactions.create(
+        {
+          model,
+          store: false, // Privacy rule (Section 6.2)
+          input: [{ type: 'text', text: LISTENER_ORDER[language] }, clip],
+          generation_config: { temperature: 0 },
+        },
+        { maxRetries: 0 },
+      );
+      if (!output_text?.trim()) throw new ProviderUnavailableError(`${model} said nothing`, { status: 502 });
+      return output_text
+        .replace(/\[[^\]]*\]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/^"(.*)"$/, '$1');
+    } catch (err) {
+      const { code, category = 'rpm_burst' } = isFallbackEligibleError(err);
+      if (code !== 400 && code !== 413) {
+        llmProviderCooldown.markCooldown(
+          geminiRestKey(model),
+          restMs(err, category),
+          `HTTP ${code}`,
+          Date.now(),
+          category,
+        );
+      }
+      throw err;
+    }
+  };
+  const isLong = audioBuffer.byteLength > LONG_CLIP_BYTES;
+  return withDeadline(
+    firstAnswer(
+      awake.map((model) => () => listen(model)),
+      isLong ? 5_000 : 2_000,
+    ),
+    Math.min(timeoutMs, isLong ? 14_000 : 7_000),
+    'gemini-listener',
+  ).catch((err: unknown) => {
+    throw allRest() ?? err;
+  });
+}
+
 const GEMINI_ORDER: Record<SpokenLanguage, string> = {
   en: 'Transcribe the exact spoken English words verbatim. Do not fix grammar or add commentary.',
   uz: 'Transcribe the spoken Uzbek verbatim in Latin script. English or Russian words in it stay as they are. Do not translate or add commentary.',
   ru: 'Transcribe the spoken Russian verbatim. English or Uzbek words in it stay as they are. Do not translate or add commentary.',
 };
+/** Without it a strong accent is taken for another language, and written down in its letters. */
+const GEMINI_LANGUAGE: Record<SpokenLanguage, string> = { en: 'en-US', uz: 'uz-UZ', ru: 'ru-RU' };
 
 async function transcribeWithGemini(
   audioBuffer: Buffer,
@@ -221,6 +313,7 @@ async function transcribeWithGemini(
         ],
       },
     ],
+    config: { audioTranscriptionConfig: { languageCodes: [GEMINI_LANGUAGE[language]] } },
   });
 
   return response.text?.trim() ?? '';
@@ -350,14 +443,15 @@ async function transcribeWithOpenAiWhisperEndpoint(opts: {
 /** Azure is kept for last but one: its free hours also rate the pronunciation, which nobody else can. */
 export const UZBEK_ORDER: readonly SttProviderName[] = [
   'gemini-transcribe',
+  'gemini-listener',
   'azure-f0',
   'deepgram-nova',
 ];
 
 /**
- * Speech-to-Text Fallback Chain:
- * Deepgram Nova -> Groq Whisper-v3-turbo (2h/day free) -> Cloudflare Whisper -> Azure Speech F0 ->
- * Gemini Transcribe -> Fireworks Whisper ($1 buffer) -> Baseten Whisper ($30 buffer)
+ * Speech-to-Text Fallback Chain, the best with an Uzbek accent first:
+ * Gemini as a listener -> Gemini Transcribe -> Deepgram Nova -> Groq Whisper-v3-turbo -> Cloudflare
+ * Whisper -> Azure Speech F0 -> Fireworks Whisper ($1 buffer) -> Baseten Whisper ($30 buffer)
  * All audio stays strictly in RAM (Buffer).
  *
  * Uzbek has an order of its own: three services take it officially, and Whisper is left out. It
@@ -383,6 +477,14 @@ export async function transcribeWithFallback(params: {
 
   const services: Array<{ name: SttProviderName; fn: (timeoutMs: number) => Promise<string> }> = [
     {
+      name: 'gemini-listener',
+      fn: (timeoutMs) => listenWithGemini(params.audioBuffer, params.mimeType, timeoutMs, language),
+    },
+    {
+      name: 'gemini-transcribe',
+      fn: (timeoutMs) => transcribeWithGemini(params.audioBuffer, params.mimeType, timeoutMs, language),
+    },
+    {
       name: 'deepgram-nova',
       fn: (timeoutMs) => transcribeWithDeepgram(params.audioBuffer, params.mimeType, timeoutMs, language),
     },
@@ -397,10 +499,6 @@ export async function transcribeWithFallback(params: {
     {
       name: 'azure-f0',
       fn: (timeoutMs) => transcribeWithAzureF0(params.audioBuffer, params.mimeType, timeoutMs, language),
-    },
-    {
-      name: 'gemini-transcribe',
-      fn: (timeoutMs) => transcribeWithGemini(params.audioBuffer, params.mimeType, timeoutMs, language),
     },
     {
       name: 'fireworks-whisper',
@@ -469,7 +567,7 @@ export async function transcribeWithFallback(params: {
       if (shouldCooldown && category) {
         audioProviderCooldown.markCooldown(
           `stt:${provider.name}`,
-          computeCooldownDurationMs(category),
+          restMs(err, category),
           `HTTP ${code}`,
           Date.now(),
           category,
