@@ -16,6 +16,7 @@ import { mistakeKey, type MistakeSource, type SpottedMistake } from '../domain/m
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { SCENARIO_SEEDS } from '../domain/scenarios.js';
 import { addSoundScore } from '../domain/sounds.js';
+import type { CourseBest, SoundCourseRecord } from '../domain/soundCourse.js';
 import type { Activity } from '../domain/weekReport.js';
 import type { ExamAnswer, ExamReport } from '../integrations/examGrader.js';
 import type { TalkSummary } from '../integrations/talkPartner.js';
@@ -208,6 +209,8 @@ export interface UserVocabWordRecord {
   /** From the daily set, or added by the learner. */
   source: 'daily' | 'own';
   examplesJson: VocabExampleSentence[];
+  /** The learner's own sentence with the word, once it was checked. */
+  ownSentence: string | null;
   status: 'new' | 'learning' | 'mastered';
   usageCountInChat: number;
   targetUseCount: number;
@@ -230,6 +233,7 @@ export interface UpsertVocabWordInput {
   meaningLocalized: string;
   source?: 'daily' | 'own';
   examplesJson?: VocabExampleSentence[];
+  ownSentence?: string;
   status?: 'new' | 'learning' | 'mastered';
   usageCountInChat?: number;
   targetUseCount?: number;
@@ -403,6 +407,9 @@ export interface TiloraStore extends QuotaPersistenceAdapter {
   ): Promise<UserRecord[]>;
   /** Marks today's reminder as sent. Only the first caller of a day gets `true`. */
   claimReminder(userId: string, todayKey: string): Promise<boolean>;
+  /** Courses of single sounds the learner has begun. */
+  listSoundCourses(userId: string): Promise<SoundCourseRecord[]>;
+  saveSoundCourse(userId: string, ruleId: number, best: CourseBest): Promise<void>;
   /** Practice since a moment, oldest first. */
   listActivity(userId: string, since: Date): Promise<Activity[]>;
   createExamAttempt(input: {
@@ -513,6 +520,7 @@ export class PrismaTiloraStore implements TiloraStore {
     meaningLocalized: string;
     source: string;
     examplesJson: Prisma.JsonValue;
+    ownSentence: string | null;
     status: string;
     usageCountInChat: number;
     targetUseCount: number;
@@ -538,6 +546,7 @@ export class PrismaTiloraStore implements TiloraStore {
       examplesJson: Array.isArray(row.examplesJson)
         ? (row.examplesJson as unknown as VocabExampleSentence[])
         : [],
+      ownSentence: row.ownSentence,
       status,
       usageCountInChat: row.usageCountInChat,
       targetUseCount: row.targetUseCount,
@@ -1090,6 +1099,26 @@ export class PrismaTiloraStore implements TiloraStore {
     return (await this.getDailyPlan(userId, dateKey)) ?? steps;
   }
 
+  public async listSoundCourses(userId: string): Promise<SoundCourseRecord[]> {
+    const rows = await this.prisma.soundCourse.findMany({
+      where: { userId },
+      orderBy: { ruleId: 'asc' },
+    });
+    return rows.map((row) => ({
+      ruleId: row.ruleId,
+      best: row.bestJson as CourseBest,
+      updatedAt: row.updatedAt.toISOString(),
+    }));
+  }
+
+  public async saveSoundCourse(userId: string, ruleId: number, best: CourseBest): Promise<void> {
+    await this.prisma.soundCourse.upsert({
+      where: { userId_ruleId: { userId, ruleId } },
+      create: { userId, ruleId, bestJson: best },
+      update: { bestJson: best },
+    });
+  }
+
   public async listDueReminders(
     when: { from: number; to: number; todayKey: string },
     limit: number,
@@ -1320,6 +1349,7 @@ export class PrismaTiloraStore implements TiloraStore {
         meaningLocalized: input.meaningLocalized,
         source: input.source ?? 'daily',
         examplesJson: (input.examplesJson ?? []) as unknown as Prisma.InputJsonValue,
+        ownSentence: input.ownSentence ?? null,
         status: input.status ?? 'new',
         usageCountInChat: input.usageCountInChat ?? 0,
         targetUseCount: input.targetUseCount ?? 3,
@@ -1338,6 +1368,7 @@ export class PrismaTiloraStore implements TiloraStore {
           input.examplesJson !== undefined
             ? (input.examplesJson as unknown as Prisma.InputJsonValue)
             : undefined,
+        ownSentence: input.ownSentence ?? undefined,
         status: input.status ?? undefined,
         usageCountInChat: input.usageCountInChat ?? undefined,
         easeFactor: input.easeFactor ?? undefined,
@@ -1439,6 +1470,7 @@ export class InMemoryTiloraStore implements TiloraStore {
   protected readonly mistakes = new Map<string, LearnerMistakeRecord & { userId: string }>();
   protected readonly plans = new Map<string, PlanStep[]>();
   protected readonly remindedOn = new Map<string, string>();
+  protected readonly courses = new Map<string, SoundCourseRecord[]>();
   protected readonly waitlist = new Map<
     string,
     { id: string; desiredPlan: string; note?: string }
@@ -1697,6 +1729,7 @@ export class InMemoryTiloraStore implements TiloraStore {
     if (u.email) this.usersByEmail.delete(u.email);
     this.passwordHashes.delete(userId);
     this.phonemeStats.delete(userId);
+    this.courses.delete(userId);
     this.memoryProfiles.delete(userId);
     this.waitlist.delete(userId);
     for (const [id, thread] of this.chatThreads) {
@@ -1936,6 +1969,7 @@ export class InMemoryTiloraStore implements TiloraStore {
         topic: input.topic ?? existing.topic,
         meaningLocalized: input.meaningLocalized || existing.meaningLocalized,
         examplesJson: input.examplesJson ?? existing.examplesJson,
+        ownSentence: input.ownSentence ?? existing.ownSentence,
         status: input.status ?? existing.status,
         usageCountInChat: input.usageCountInChat ?? existing.usageCountInChat,
         targetUseCount: input.targetUseCount ?? existing.targetUseCount,
@@ -1961,6 +1995,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       meaningLocalized: input.meaningLocalized,
       source: input.source ?? 'daily',
       examplesJson: input.examplesJson ?? [],
+      ownSentence: input.ownSentence ?? null,
       status: input.status ?? 'new',
       usageCountInChat: input.usageCountInChat ?? 0,
       targetUseCount: input.targetUseCount ?? 3,
@@ -2116,6 +2151,20 @@ export class InMemoryTiloraStore implements TiloraStore {
     return this.plans.get(key) ?? steps;
   }
 
+  public async listSoundCourses(userId: string): Promise<SoundCourseRecord[]> {
+    return structuredClone(this.courses.get(userId) ?? []);
+  }
+
+  public async saveSoundCourse(userId: string, ruleId: number, best: CourseBest): Promise<void> {
+    const others = (this.courses.get(userId) ?? []).filter((course) => course.ruleId !== ruleId);
+    const saved = { ruleId, best: { ...best }, updatedAt: new Date().toISOString() };
+    this.courses.set(
+      userId,
+      [...others, saved].sort((a, b) => a.ruleId - b.ruleId),
+    );
+    this.onMutated();
+  }
+
   public async listDueReminders(
     when: { from: number; to: number; todayKey: string },
     limit: number,
@@ -2221,6 +2270,7 @@ interface PersistedSnapshot {
   exams?: ExamAttemptRecord[];
   mistakes?: Array<LearnerMistakeRecord & { userId: string }>;
   plans?: Array<[string, PlanStep[]]>;
+  courses?: Array<[string, SoundCourseRecord[]]>;
   /** Without what was said: only when, how long and how clear. */
   sessions?: Array<ConversationSessionInput & { id: string; createdAt: string }>;
   waitlist: Array<[string, { id: string; desiredPlan: string; note?: string }]>;
@@ -2287,7 +2337,7 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
         this.chatThreads.set(thread.id, thread);
       }
       for (const w of data.vocabWords ?? []) {
-        this.vocabWords.set(w.id, w);
+        this.vocabWords.set(w.id, { ...w, ownSentence: w.ownSentence ?? null });
       }
       for (const m of data.memoryProfiles ?? []) {
         this.memoryProfiles.set(m.userId, { ...m, forgotten: m.forgotten ?? [] });
@@ -2300,6 +2350,9 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
       }
       for (const [key, steps] of data.plans ?? []) {
         this.plans.set(key, steps);
+      }
+      for (const [uid, courses] of data.courses ?? []) {
+        this.courses.set(uid, courses);
       }
       this.sessions.push(...(data.sessions ?? []));
       for (const [uid, wl] of data.waitlist ?? []) {
@@ -2327,6 +2380,7 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
       exams: Array.from(this.exams.values()),
       mistakes: Array.from(this.mistakes.values()),
       plans: Array.from(this.plans.entries()),
+      courses: Array.from(this.courses.entries()),
       sessions: this.sessions.map(({ feedbackJson: _feedback, ...session }) => session),
       waitlist: Array.from(this.waitlist.entries()),
     };

@@ -58,6 +58,9 @@ interface TalkViewProps {
   targetVocab: UserVocabWord[];
   practicePrompt: { sentence: string; word: string } | null;
   onClearPracticePrompt: () => void;
+  /** Opens a new talk about this instead of going on with the last one. */
+  startTopic: string | null;
+  onTopicTaken: () => void;
   onVocabUsedInChat: () => void;
   onQuotaUpdated: (q: DailyQuota) => void;
   onProgressUpdated: (p: UserProgressSnapshot) => void;
@@ -198,6 +201,12 @@ export function TalkView(props: TalkViewProps) {
         const list = await fetchChatThreads(props.token, 'live_coach');
         if (!mounted) return;
         setThreads(list);
+        if (props.startTopic) {
+          resetConversation();
+          setOwnTopic(props.startTopic);
+          props.onTopicTaken();
+          return;
+        }
         const savedId = readSavedThreadId(props.user.id);
         const target = list.find((item) => item.id === savedId) ?? list[0];
         if (!target) return;

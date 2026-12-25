@@ -61,8 +61,8 @@ model User {
   sessionsCount      Int          @default(0)
   examDate           String? // "2027-03-14": imtihon yoki suhbat sanasi, reja shunga moslanadi
   levelTestedAt      DateTime? // Oxirgi daraja testi
-  reminderHour       Int?         // Telegram eslatmasi soati (Toshkent), rozilik bilan yoqiladi
-  lastReminderDate   String?      // "2026-12-25": kuniga bittadan ko'p yuborilmaydi
+  reminderHour       Int? // Telegram eslatmasi soati (Toshkent), rozilik bilan yoqiladi
+  lastReminderDate   String? // "2026-12-25": kuniga bittadan ko'p yuborilmaydi
   avgIntelligibility Float        @default(0)
   createdAt          DateTime     @default(now())
 
@@ -71,6 +71,7 @@ model User {
   vocabWords      UserVocabWord[]
   memoryProfile   UserMemoryProfile?
   phonemeStats    PhonemeStat[]
+  soundCourses    SoundCourse[]
   subscriptions   Subscription[]
   dailyQuotas     DailyQuota[]
   waitlistEntries WaitlistEntry[]
@@ -94,6 +95,7 @@ model UserVocabWord {
   meaningLocalized String
   source           String    @default("daily") // daily: kunlik to'plam | own: o'quvchi qo'shgan
   examplesJson     Json      @default("[]") // Array<{ english, localized }> (up to 10 sentences)
+  ownSentence      String? // o'quvchining shu so'z bilan tuzgan (tekshirilgan) gapi
   status           String    @default("new") // new | learning | mastered
   usageCountInChat Int       @default(0)
   targetUseCount   Int       @default(3)
@@ -142,7 +144,7 @@ model ChatThread {
   latestCefr         String       @default("A2")
   turnsJson          Json         @default("[]")
   historyJson        Json         @default("[]")
-  summaryJson        Json?        // Suhbat oxiridagi xulosa
+  summaryJson        Json? // Suhbat oxiridagi xulosa
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
 
@@ -209,6 +211,17 @@ model PhonemeStat {
   updatedAt DateTime @updatedAt
 
   @@unique([userId, ruleId])
+}
+
+/// Bitta tovush kursi: har bosqichning eng yaxshi natijasi (0-100)
+model SoundCourse {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ruleId    Int // 1..12
+  bestJson  Json     @default("{}") // { listen?, tell?, word?, sentence?, talk? }
+  updatedAt DateTime @updatedAt
+
+  @@id([userId, ruleId])
 }
 
 model Scenario {

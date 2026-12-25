@@ -106,7 +106,7 @@ describe('Plan of the day', () => {
   it('knows what is done', () => {
     const nothing: DoneToday = {
       dueWords: 2, dueMistakes: 3, mistakesReviewed: 0, voiceSec: 0, textTurns: 0,
-      soundTests: 0, examFinished: false, levelTested: false,
+      soundTests: 0, soundCourse: false, examFinished: false, levelTested: false,
     }; // prettier-ignore
     const steps = [
       [{ kind: 'words' }, { dueWords: 0 }],
@@ -115,6 +115,7 @@ describe('Plan of the day', () => {
       [{ kind: 'talk' }, { voiceSec: 20 }],
       [{ kind: 'talk' }, { textTurns: 3 }],
       [{ kind: 'sound' }, { soundTests: 1 }],
+      [{ kind: 'sound' }, { soundCourse: true }],
       [{ kind: 'exam' }, { examFinished: true }],
       [{ kind: 'level' }, { levelTested: true }],
     ] as const;

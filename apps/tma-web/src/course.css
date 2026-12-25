@@ -1,0 +1,441 @@
+/* ==========================================================================
+   The course of a sound, and the tune of a sentence
+   ========================================================================== */
+
+.course {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 100dvh;
+  max-width: 640px;
+}
+
+.course .cardview-top h1 {
+  font-size: 21px;
+  line-height: 1.25;
+}
+
+.course .cardview-top h1 .read {
+  font-weight: 400;
+  color: var(--brand-text);
+}
+
+.course-steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.course-steps button {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  min-height: 56px;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* One thread runs through all five steps */
+.course-steps button::before {
+  content: '';
+  position: absolute;
+  top: 15px;
+  left: -50%;
+  width: 100%;
+  height: 2px;
+  background: var(--line);
+}
+
+.course-steps button:first-child::before {
+  display: none;
+}
+
+.course-steps button.passed::before {
+  background: var(--brand);
+}
+
+.course-steps i {
+  position: relative;
+  z-index: 1; /* above the thread that runs to the next step */
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  background: var(--bg);
+  font-style: normal;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.course-steps .passed i {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.course-steps [aria-current] {
+  color: var(--ink);
+}
+
+.course-steps [aria-current] i {
+  border-color: var(--brand-text);
+  box-shadow: 0 0 0 4px var(--brand-soft);
+}
+
+.course-window {
+  position: relative;
+  height: 250px;
+  border-radius: 26px;
+  overflow: hidden;
+  background: var(--window);
+  touch-action: pan-y;
+  cursor: grab;
+}
+
+.course-window::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 14px;
+  background: var(--weave) center / 40px 14px repeat-x;
+}
+
+.course-window:has(.absent) {
+  height: 14px;
+  border-radius: 7px;
+}
+
+.pairs {
+  display: grid;
+  gap: 8px;
+}
+
+.pairs li {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.pairs button,
+.tell-choices button {
+  min-height: 54px;
+  padding: 6px 12px;
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--lift);
+  font-size: 23px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.pairs button.now {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.course-foot {
+  display: grid;
+  gap: 8px;
+  margin-top: auto;
+}
+
+/* The next thing to do stays in reach while the pairs are scrolled */
+.course-foot.near {
+  position: sticky;
+  bottom: calc(var(--tabbar) + var(--safe-b) + 10px);
+  z-index: 2;
+}
+
+.course-more {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+
+.course-ask {
+  color: var(--muted);
+}
+
+.course-hint {
+  min-height: 24px;
+  text-align: center;
+  font-weight: 500;
+}
+
+/* The microphone stays under the thumb while the words above it are scrolled */
+.stage.tall {
+  position: sticky;
+  bottom: calc(var(--tabbar) + var(--safe-b) + 10px);
+  z-index: 2;
+  height: 176px;
+}
+
+.tell-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tell-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.tell-choices button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 104px;
+  font-size: clamp(24px, 7.4vw, 34px);
+  font-weight: 700;
+  transition:
+    transform 0.16s var(--spring),
+    opacity 0.2s;
+}
+
+.tell-choices button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.tell-choices button:disabled {
+  opacity: 0.55;
+}
+
+.tell-choices .right {
+  background: var(--strong-soft);
+  color: var(--strong);
+}
+
+.tell-choices .wrong {
+  background: var(--weak-soft);
+  color: var(--weak);
+}
+
+.course-result {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px;
+  border-radius: var(--r-l);
+  background: var(--surface);
+  box-shadow: var(--lift);
+}
+
+.course-score {
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+/* The letters that carry the sound */
+.marked mark {
+  background: none;
+  color: var(--brand-text);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+}
+
+.course-words {
+  display: grid;
+  gap: 8px;
+}
+
+.course-words li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 16px;
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--lift);
+  font-size: 25px;
+}
+
+.course-words li > .read {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.course-words .small {
+  font-weight: 600;
+}
+
+.course-words .green .small {
+  color: var(--strong);
+}
+
+.course-words .yellow .small {
+  color: var(--mid);
+}
+
+.course-words .red .small {
+  color: var(--weak);
+}
+
+.course-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.course-line > .read {
+  flex: 1;
+  min-width: 0;
+}
+
+.course-use {
+  font-size: 18px;
+  color: var(--ink);
+}
+
+.course-said {
+  font-size: 22px;
+  line-height: 1.9;
+}
+
+.course .rated button.w {
+  padding-block: 5px;
+}
+
+/* ---------- the tune ---------- */
+
+.melody {
+  display: grid;
+  gap: 12px;
+  padding: 20px 18px 18px;
+  border-radius: 26px;
+  background: var(--surface);
+  box-shadow: var(--lift);
+}
+
+.melody > h2 {
+  margin-bottom: -6px;
+}
+
+.tune {
+  position: relative;
+  display: grid;
+  margin: 0;
+  height: 176px;
+  padding: 18px 16px 44px;
+  border-radius: var(--r-l);
+  overflow: hidden;
+  background: var(--window);
+  color: #ffffff;
+}
+
+.tune svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.tune path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  animation: rate 0.5s var(--ease);
+}
+
+/* The speaker is a broad ribbon, the learner a thread laid over it */
+.tune-model {
+  stroke: #a9b8ff;
+  stroke-width: 13;
+  opacity: 0.6;
+}
+
+.tune-own {
+  stroke: #ffb01c;
+  stroke-width: 4;
+}
+
+.tune > p {
+  position: absolute;
+  inset: 0 20px 14px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: #dfe4ff;
+}
+
+.tune figcaption {
+  position: absolute;
+  left: 16px;
+  bottom: 14px;
+  display: flex;
+  gap: 16px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tune-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.tune-key::before {
+  content: '';
+  width: 20px;
+  border-radius: 7px;
+}
+
+.tune-key.theirs::before {
+  height: 11px;
+  background: #7f8fe0;
+}
+
+.tune-key.mine::before {
+  height: 4px;
+  background: #ffb01c;
+}
+
+@media (max-height: 700px) {
+  .course {
+    gap: 12px;
+  }
+
+  .course-window {
+    height: 150px;
+  }
+
+  .stage.tall {
+    height: 116px;
+  }
+
+  .course-words {
+    gap: 6px;
+  }
+
+  .course-words li {
+    padding-block: 0;
+    font-size: 22px;
+  }
+
+  .tell-choices button {
+    min-height: 84px;
+  }
+}
+
+@media (min-width: 1000px) {
+  .course-window {
+    height: 300px;
+  }
+
+  .tune {
+    height: 210px;
+  }
+}

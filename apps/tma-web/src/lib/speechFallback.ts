@@ -1,4 +1,4 @@
-import type { AccentTarget } from '../types.ts';
+import type { AccentTarget, Speaker } from '../types.ts';
 import { synthesizeSpeechWithMeta } from './apiClient.ts';
 
 let activeAudioEl: HTMLAudioElement | null = null;
@@ -105,10 +105,19 @@ export async function playBase64Audio(
   await playAudioBlob(blob, opts);
 }
 
+const WOMEN =
+  /aria|jenny|sonia|libby|samantha|google uk english female|google us english|zira|female|natasha/i;
+const MEN = /guy|david|mark|george|ryan|daniel|alex|fred|google uk english male|\bmale/i;
+
 /**
  * Fallback to the browser/WebView SpeechSynthesis API when server TTS quota hits 429.
  */
-export function speakBrowserText(text: string, lang: string, rate = 0.96): Promise<void> {
+export function speakBrowserText(
+  text: string,
+  lang: string,
+  rate = 0.96,
+  speaker: Speaker = 'woman',
+): Promise<void> {
   stopActiveAudioPlayback();
 
   return new Promise((resolve) => {
@@ -128,17 +137,14 @@ export function speakBrowserText(text: string, lang: string, rate = 0.96): Promi
       utterance.rate = Math.max(0.6, Math.min(1.6, rate));
       const prefix = lang.split('-')[0].toLowerCase();
       const voices = window.speechSynthesis.getVoices();
-      const preferredFemale =
-        voices.find(
-          (v) =>
-            v.lang.toLowerCase().startsWith(prefix) &&
-            /aria|jenny|sonia|libby|samantha|google uk english female|google us english|zira|female|natasha/i.test(
-              v.name,
-            ),
-        ) ?? voices.find((v) => v.lang.toLowerCase() === lang.toLowerCase());
-      if (preferredFemale) {
-        utterance.voice = preferredFemale;
-      }
+      const spoken = voices.filter((v) => v.lang.toLowerCase().startsWith(prefix));
+      const wanted = speaker.startsWith('man') ? MEN : WOMEN;
+      const fitting = spoken.filter((v) => wanted.test(v.name));
+      const voice =
+        (speaker.endsWith('2') ? fitting[1] : undefined) ??
+        fitting[0] ??
+        spoken.find((v) => v.lang.toLowerCase() === lang.toLowerCase());
+      if (voice) utterance.voice = voice;
       utterance.onend = () => resolve();
       utterance.onerror = () => resolve();
       window.speechSynthesis.speak(utterance);
@@ -151,11 +157,12 @@ export function speakBrowserText(text: string, lang: string, rate = 0.96): Promi
 /**
  * Tries backend TTS first (with optional speed 0.6..1.6x), falling back cleanly to browser SpeechSynthesis.
  */
-export async function playServerTtsOrBrowserFallback(params: {
+export async function playSpeech(params: {
   token: string;
   text: string;
   targetAccent: AccentTarget;
   speed?: number;
+  speaker?: Speaker;
 }): Promise<void> {
   if (!params.text.trim()) return;
   const speed =
@@ -174,6 +181,7 @@ export async function playServerTtsOrBrowserFallback(params: {
       params.text,
       params.targetAccent === 'UK' ? 'en-GB' : 'en-US',
       speed === 1.0 ? 0.96 : speed,
+      params.speaker,
     );
   }
 }

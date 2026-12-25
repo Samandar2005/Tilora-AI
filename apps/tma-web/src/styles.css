@@ -1832,6 +1832,42 @@ button.row:active {
   gap: 4px 16px;
 }
 
+.own-word {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.own-word .text-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--read);
+  font-size: 18px;
+}
+
+.own-word + .note {
+  margin-bottom: 14px;
+}
+
+.own-sentence {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 16px;
+}
+
+.own-sentence .phrase {
+  align-items: center;
+}
+
+.sentence-verdict {
+  display: grid;
+  gap: 10px;
+}
+
+.sentence-verdict .read {
+  font-size: 18px;
+}
+
 .word-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2407,6 +2443,36 @@ button.row:active {
   font-family: var(--read);
   font-size: 18px;
   font-weight: 400;
+}
+
+.studio-course {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+/* Stitches along the hem: one for each step of the course */
+.stitches {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.stitches i {
+  width: 11px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.stitches i.on {
+  background: var(--brand-text);
+}
+
+.studio-course .stitches i {
+  width: 18px;
+  height: 6px;
+  border-radius: 3px;
 }
 
 /* ---------- scenes ---------- */

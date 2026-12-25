@@ -57,7 +57,7 @@ const rule: PhoneticRule = {
   ipa: '/θ/',
   title: everywhere('/θ/ (jarangsiz th)'),
   examples: ['think'],
-  commonMistakeUz: 'sink',
+  commonMistake: everywhere('sink'),
   tip: everywhere('Til uchi tishlar orasida'),
 };
 const word = (over: Partial<UserVocabWord>): UserVocabWord => ({
@@ -313,6 +313,8 @@ describe('Practice screens', () => {
           startReview: null,
           onReviewStarted: nothing,
           onVocabUpdated: nothing,
+          onQuotaUpdated: nothing,
+          onProgressUpdated: nothing,
           onPractise: nothing,
           onTalk: nothing,
         }),
@@ -355,12 +357,15 @@ describe('Practice screens', () => {
         sentences: [],
         rules: [rule],
         stats: [],
+        courses: [],
         quota,
         focusRuleId: 1,
         onQuotaUpdated: nothing,
         onProgressUpdated: nothing,
         onShare: nothing,
         onOpenWaitlist: nothing,
+        onCourseProgress: nothing,
+        onTalk: nothing,
       }),
     );
     expect(html).toContain('Til uchi tishlar orasida');

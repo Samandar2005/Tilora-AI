@@ -2,7 +2,7 @@ import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { TiloraTokenClaims } from '../auth/telegramAuth.js';
 import type { RuleScore } from '../domain/sounds.js';
-import type { rateVoice } from '../integrations/accentAnalyzer.js';
+import type { measureSounds, rateVoice } from '../integrations/accentAnalyzer.js';
 import type { runDualVoiceCoachTurn } from '../integrations/liveVoiceCoach.js';
 import type { transcribeWithFallback } from '../integrations/sttRouter.js';
 import type { synthesizeWithFallback } from '../integrations/ttsRouter.js';
@@ -38,6 +38,7 @@ export interface RouteKit {
   synthesize: typeof synthesizeWithFallback;
   generate: typeof generateWithFallback;
   rateVoice: typeof rateVoice;
+  measureSounds: typeof measureSounds;
   coach: typeof runDualVoiceCoachTurn;
   refundOnFailure: <T>(userId: string, charge: Charge, work: () => Promise<T>) => Promise<T>;
   loadPersonalization: (userId: string) => Promise<{

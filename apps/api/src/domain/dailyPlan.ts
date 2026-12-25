@@ -85,6 +85,8 @@ export interface DoneToday {
   voiceSec: number;
   textTurns: number;
   soundTests: number;
+  /** Did a step of a sound's course. */
+  soundCourse: boolean;
   examFinished: boolean;
   levelTested: boolean;
 }
@@ -101,7 +103,7 @@ export function isStepDone(step: PlanStep, today: DoneToday): boolean {
     case 'words':
       return today.dueWords === 0;
     case 'sound':
-      return today.soundTests > 0;
+      return today.soundTests > 0 || today.soundCourse;
     case 'talk':
       return today.voiceSec >= TALK_SEC || today.textTurns >= TALK_TEXTS;
     case 'exam':

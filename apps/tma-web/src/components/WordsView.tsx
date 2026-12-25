@@ -3,25 +3,35 @@ import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import {
   fetchTenWordSentences,
   generateMoreDailyVocab,
+  keepPhrase,
   reviewVocabWordSm2,
   updateVocabWordStatus,
 } from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
 import { useSay, type Say } from '../lib/useSay.ts';
 import { isVocabWordDueOnDate } from '../lib/vocabSm2.ts';
-import type { AccentTarget, DailyVocabPayload, UiLang, UserVocabWord } from '../types.ts';
+import type {
+  AccentTarget,
+  DailyQuota,
+  DailyVocabPayload,
+  UiLang,
+  UserProgressSnapshot,
+  UserVocabWord,
+} from '../types.ts';
 import { CardReview } from './CardReview.tsx';
 import { Icon } from './Icon.tsx';
 import { MistakesPanel } from './MistakesPanel.tsx';
 import { Model } from './Model.tsx';
 import { ListenButton, Segmented } from './ui.tsx';
+import { WordSentence } from './WordSentence.tsx';
 
 type Filter = 'today' | 'due' | 'all' | 'mastered';
 const SENTENCES_PER_WORD = 10;
 
 function withWord(vocab: DailyVocabPayload, word: UserVocabWord): DailyVocabPayload {
   const patch = (list: UserVocabWord[]) => list.map((w) => (w.id === word.id ? word : w));
-  const allWords = patch(vocab.allWords);
+  const isNew = !vocab.allWords.some((w) => w.id === word.id);
+  const allWords = isNew ? [word, ...vocab.allWords] : patch(vocab.allWords);
   const byId = new Map([...(vocab.dueWords ?? []), ...allWords].map((w) => [w.id, w]));
   byId.set(word.id, word);
   const dueWords = [...byId.values()].filter((w) => isVocabWordDueOnDate(w, vocab.dateKey));
@@ -29,7 +39,7 @@ function withWord(vocab: DailyVocabPayload, word: UserVocabWord): DailyVocabPayl
     ...vocab,
     allWords,
     dueWords,
-    todayWords: patch(vocab.todayWords),
+    todayWords: isNew ? [word, ...vocab.todayWords] : patch(vocab.todayWords),
     targetForChat: patch(vocab.targetForChat),
     stats: {
       ...vocab.stats,
@@ -51,6 +61,8 @@ export function WordsView(props: {
   onReviewStarted: () => void;
   accountButton: ReactNode;
   onVocabUpdated: (next: DailyVocabPayload) => void;
+  onQuotaUpdated: (q: DailyQuota) => void;
+  onProgressUpdated: (p: UserProgressSnapshot) => void;
   onPractise: (sentence: string, word: string) => void;
   onTalk: () => void;
 }) {
@@ -64,6 +76,9 @@ export function WordsView(props: {
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [deck, setDeck] = useState<UserVocabWord[] | null>(null);
   const [topic, setTopic] = useState('');
+  const [ownWord, setOwnWord] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -90,7 +105,7 @@ export function WordsView(props: {
         t={t}
         revealLabel={t.reviewReveal}
         cards={deck.map((word) => {
-          const example = word.examplesJson[0]?.english;
+          const example = word.ownSentence ?? word.examplesJson[0]?.english;
           return {
             id: word.id,
             schedule: word,
@@ -174,6 +189,26 @@ export function WordsView(props: {
     }
   };
 
+  /** Adds a word met anywhere, and opens it: a sentence of one's own is the best way to keep it. */
+  const addOwnWord = async () => {
+    if (!ownWord.trim() || adding) return;
+    setAdding(true);
+    setErrorMsg(null);
+    setNote(null);
+    try {
+      const { word, added } = await keepPhrase(props.token, { text: ownWord.trim() });
+      saveWord(word);
+      setOwnWord('');
+      setFilter(added ? 'today' : 'all');
+      setOpenId(word.id);
+      if (!added) setNote(t.ownWordKnown);
+    } catch (err) {
+      setErrorMsg(errorText(err, t));
+    } finally {
+      setAdding(false);
+    }
+  };
+
   const generate = async () => {
     setGenerating(true);
     setErrorMsg(null);
@@ -250,6 +285,35 @@ export function WordsView(props: {
         </div>
       ) : (
         <>
+          <form
+            className="own-word"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void addOwnWord();
+            }}
+          >
+            <input
+              type="text"
+              className="text-input"
+              lang="en"
+              autoComplete="off"
+              autoCapitalize="off"
+              value={ownWord}
+              maxLength={80}
+              placeholder={t.ownWordPlaceholder}
+              aria-label={t.ownWordLabel}
+              onChange={(e) => setOwnWord(e.target.value)}
+            />
+            <button type="submit" className="btn" disabled={!ownWord.trim() || adding}>
+              {adding ? <span className="spinner" /> : <Icon name="plus" />}
+              {t.ownWordAdd}
+            </button>
+          </form>
+          {note && (
+            <p className="note" role="status">
+              {note}
+            </p>
+          )}
           <Segmented
             label={t.wordsTitle}
             layout="scroll"
@@ -283,7 +347,17 @@ export function WordsView(props: {
                   onSentences={() => void openSentences(word)}
                   onToggleKnown={() => void toggleKnown(word)}
                   onPractise={(sentence) => props.onPractise(sentence, word.word)}
-                />
+                >
+                  <WordSentence
+                    token={props.token}
+                    word={word}
+                    t={t}
+                    say={say}
+                    onChecked={saveWord}
+                    onQuotaUpdated={props.onQuotaUpdated}
+                    onProgressUpdated={props.onProgressUpdated}
+                  />
+                </WordRow>
               ))}
             </ul>
           )}
@@ -327,6 +401,8 @@ function WordRow(props: {
   onSentences: () => void;
   onToggleKnown: () => void;
   onPractise: (sentence: string) => void;
+  /** Making a sentence of one's own; only there while the word is open. */
+  children: ReactNode;
 }) {
   const { word, t, say } = props;
   const status = {
@@ -357,6 +433,7 @@ function WordRow(props: {
             <span>{status}</span>
             <span>{t.usedInTalk(word.usageCountInChat, word.targetUseCount)}</span>
           </p>
+          {props.children}
           {word.examplesJson.length > 0 && (
             <ul>
               {word.examplesJson.map((example) => (

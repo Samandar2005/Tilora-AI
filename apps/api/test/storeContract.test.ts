@@ -448,6 +448,30 @@ describe.each([
       expect((await after.getUserById(stays.id))?.id).toBe(stays.id);
     });
 
+    it('keeps the courses of sounds and the learner’s own sentences', async () => {
+      const user = await createAccount();
+      expect(await store.listSoundCourses(user.id)).toEqual([]);
+      await store.saveSoundCourse(user.id, 10, { listen: 100 });
+      await store.saveSoundCourse(user.id, 1, { listen: 100, tell: 88 });
+      await store.saveSoundCourse(user.id, 10, { listen: 100, tell: 75 });
+      const word = { userId: user.id, assignedDate: DAY, word: 'reliable', meaningLocalized: 'ishonchli' };
+      expect((await store.upsertVocabWord(word)).ownSentence).toBeNull();
+      await store.upsertVocabWord({ ...word, ownSentence: 'This bus is reliable.' });
+      await store.upsertVocabWord({ ...word, status: 'learning' });
+
+      const later = opened.reopen();
+      expect(await later.listSoundCourses(user.id)).toMatchObject([
+        { ruleId: 1, best: { listen: 100, tell: 88 } },
+        { ruleId: 10, best: { listen: 100, tell: 75 } },
+      ]);
+      expect((await later.listVocabWords(user.id))[0]).toMatchObject({
+        ownSentence: 'This bus is reliable.',
+        status: 'learning',
+      });
+      await store.deleteUser(user.id);
+      expect(await store.listSoundCourses(user.id)).toEqual([]);
+    });
+
     it('reminds each Telegram learner at most once a day', async () => {
       const make = async () => {
         const user = await store.upsertTelegramUser({ telegramId: telegramId(), uiLang: 'ru' });

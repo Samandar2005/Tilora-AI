@@ -3,13 +3,12 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { LiveCoachTurnMessage } from '../domain/uzbekAccentCalibration.js';
 import type { DualVoiceTurnResult } from '../integrations/liveVoiceCoach.js';
-import { describePhrase, explainCorrection, summarizeTalk } from '../integrations/talkPartner.js';
+import { explainCorrection, summarizeTalk } from '../integrations/talkPartner.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import { appendLiveCoachTurnToThread } from '../services/accountService.js';
 import { noteMistakes } from '../services/mistakeNotebook.js';
-import { getTashkentDateKey } from '../services/quotaGuard.js';
 import { createTalk, threadInfo, type TurnRequest } from '../services/talkTurn.js';
-import type { UserRecord, UserVocabWordRecord } from '../store/tiloraStore.js';
+import type { UserRecord } from '../store/tiloraStore.js';
 import { HistorySchema, httpError, parseHistoryField, type RouteKit } from './routeKit.js';
 
 const ACCENTS = ['US', 'UK'] as const;
@@ -218,52 +217,5 @@ export function registerTalkRoutes(app: FastifyInstance, kit: RouteKit): void {
     await noteMistakes(store, user.id, summary.mistakes, 'talk');
     await store.upsertChatThread({ id, userId: user.id, summary });
     return { summary };
-  });
-
-  /** Keeps a word or phrase the learner chose. Its meaning is looked up unless it is given. */
-  app.post('/api/v1/vocab/words', async (req) => {
-    const user = await kit.requireUser(req);
-    const body = z
-      .object({
-        text: z.string().trim().min(1).max(120).regex(/[a-z]/i, 'Inglizcha so‘z yozing'),
-        meaning: z.string().trim().max(200).default(''),
-        context: z.string().trim().max(400).default(''),
-      })
-      .parse(req.body ?? {});
-    const text =
-      body.text.replace(/\s+/g, ' ').replace(/^["'“‘(]+|["'”’).,!?;:]+$/g, '') || body.text;
-    const known = (await store.listVocabWords(user.id)).find(
-      (word) => word.word.toLowerCase() === text.toLowerCase(),
-    );
-    if (known) return { word: known, added: false };
-
-    const described = body.meaning
-      ? null
-      : await kit.quotaGuard.consume(user.id, user.isPro, 'vocabAiUsed').then(() =>
-          describePhrase({
-            text,
-            context: body.context,
-            uiLang: user.uiLang,
-            sessionUuid: createAnonymousSessionUuid(),
-            generate: kit.generate,
-          }),
-        );
-    const word: UserVocabWordRecord = await store.upsertVocabWord({
-      userId: user.id,
-      assignedDate: getTashkentDateKey(),
-      word: text,
-      source: 'own',
-      ipa: described?.ipa ?? '',
-      partOfSpeech: described?.part_of_speech ?? 'phrase',
-      cefrLevel: described?.cefr ?? user.cefrLevel,
-      topic: 'own',
-      meaningLocalized: body.meaning || described?.meaning || '',
-      examplesJson: described?.example
-        ? [{ english: described.example.english, localized: described.example.meaning }]
-        : body.context
-          ? [{ english: body.context, localized: '' }]
-          : [],
-    });
-    return { word, added: true };
   });
 }

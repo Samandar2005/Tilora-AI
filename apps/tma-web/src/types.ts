@@ -88,7 +88,7 @@ export interface PhoneticRule {
   ipa: string;
   title: Record<UiLang, string>;
   examples: string[];
-  commonMistakeUz: string;
+  commonMistake: Record<UiLang, string>;
   tip: Record<UiLang, string>;
 }
 
@@ -250,6 +250,8 @@ export interface UserVocabWord {
   meaningLocalized: string;
   source?: 'daily' | 'own';
   examplesJson: VocabExampleSentence[];
+  /** The learner's own sentence with the word, once it was checked. */
+  ownSentence?: string | null;
   status: 'new' | 'learning' | 'mastered';
   usageCountInChat: number;
   targetUseCount: number;
@@ -258,6 +260,58 @@ export interface UserVocabWord {
   lastUsedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** What the teacher says about a sentence the learner made with a word. */
+export interface SentenceTry {
+  said: string;
+  check: {
+    usesWord: boolean;
+    isRight: boolean;
+    correct: string;
+    mistakes: SpottedMistake[];
+    natural: string | null;
+    comment: string;
+  };
+  word: UserVocabWord;
+  quota: DailyQuota;
+  userProgress: UserProgressSnapshot | null;
+}
+
+export type Speaker = 'woman' | 'man' | 'woman2' | 'man2';
+
+/** The steps of a sound's course, in their order. */
+export type CourseStep = 'listen' | 'tell' | 'word' | 'sentence' | 'talk';
+
+export interface CourseProgress {
+  best: Partial<Record<CourseStep, number>>;
+  passed: CourseStep[];
+}
+
+/** Braces mark the letters that carry the sound: "{th}ink". */
+export interface SoundCourseContent {
+  ruleId: number;
+  pairs: Array<[string, string]>;
+  words: string[];
+  sentences: string[];
+  questions: string[];
+}
+
+export interface RatedWord {
+  word: string;
+  /** How well the practised sound came out; `null` when it is not in this word. */
+  score: number | null;
+  heard: string | null;
+}
+
+export interface CourseTry {
+  heard: string;
+  words: RatedWord[];
+  score: number | null;
+  isPassed: boolean;
+  progress: CourseProgress;
+  quota: DailyQuota;
+  userProgress: UserProgressSnapshot | null;
 }
 
 export type VocabReviewGrade = 'hard' | 'good' | 'easy';

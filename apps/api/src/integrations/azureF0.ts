@@ -1,6 +1,7 @@
 import { env } from '../config/env.js';
 import type { AccentTarget } from '../domain/phonetics.js';
 import { ruleOfSound, soundSymbol, type MeasuredSound } from '../domain/sounds.js';
+import { castOf, type Speaker } from '../domain/voices.js';
 
 interface AzureScores {
   PronScore?: number;
@@ -195,6 +196,7 @@ export async function assessPronunciationWithAzureF0(params: {
 export async function synthesizeWithAzureF0(params: {
   text: string;
   targetAccent: AccentTarget;
+  speaker?: Speaker;
   speed?: number;
   timeoutMs?: number;
 }): Promise<Buffer> {
@@ -203,7 +205,7 @@ export async function synthesizeWithAzureF0(params: {
   }
 
   const locale = params.targetAccent === 'UK' ? 'en-GB' : 'en-US';
-  const voice = params.targetAccent === 'UK' ? 'en-GB-SoniaNeural' : 'en-US-JennyNeural';
+  const voice = castOf(params.targetAccent, params.speaker).azure;
   const safeSpeed = Math.max(
     0.6,
     Math.min(1.6, Number.isFinite(params.speed) ? Number(params.speed) : 1.0),

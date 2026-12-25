@@ -7,7 +7,9 @@ export interface UzbekPhoneticRule {
   ipa: string;
   title: Record<UiLang, string>;
   examples: string[];
+  /** For prompts; learners see `commonMistake`. */
   commonMistakeUz: string;
+  commonMistake: Record<UiLang, string>;
   tip: Record<UiLang, string>;
 }
 
@@ -27,6 +29,12 @@ export const UZBEK_L1_RULES: readonly UzbekPhoneticRule[] = [
     },
     examples: ['think', 'three', 'month'],
     commonMistakeUz: '«s» yoki «t» (sink, tri)',
+    commonMistake: {
+      uz_latn: '«s» yoki «t» (sink, tri)',
+      uz_cyrl: '«с» ёки «т» (синк, три)',
+      ru: '«с» или «т» (sink, tri)',
+      en: '“s” or “t” (sink, tree)',
+    },
     tip: {
       uz_latn: 'Til uchini old tishlar orasiga yengil qo‘yib, tishlamasdan yumshoq havo chiqaring.',
       uz_cyrl: 'Тил учини олд тишлар орасига енгил қўйиб, тишламасдан юмшоқ ҳаво чиқаринг.',
@@ -46,6 +54,12 @@ export const UZBEK_L1_RULES: readonly UzbekPhoneticRule[] = [
     },
     examples: ['this', 'weather', 'mother'],
     commonMistakeUz: '«z» yoki «d» (zis, mazer)',
+    commonMistake: {
+      uz_latn: '«z» yoki «d» (zis, mazer)',
+      uz_cyrl: '«з» ёки «д» (зис, мазер)',
+      ru: '«з» или «д» (zis, mazer)',
+      en: '“z” or “d” (zis, mazer)',
+    },
     tip: {
       uz_latn: 'Til uchi tishlar orasida, lekin bu safar ovoz paychalari titrashi (jarang) shart.',
       uz_cyrl: 'Тил учи тишлар орасида, лекин бу сафар овоз пайчалари титраши (жаранг) шарт.',
@@ -65,6 +79,12 @@ export const UZBEK_L1_RULES: readonly UzbekPhoneticRule[] = [
     },
     examples: ['water', 'work', 'very', 'driver'],
     commonMistakeUz: 'Ikkalasini «v» deyish (vork)',
+    commonMistake: {
+      uz_latn: 'Ikkalasini «v» deyish (vork)',
+      uz_cyrl: 'Иккаласини «в» дейиш (ворк)',
+      ru: 'Оба звука как «в» (vork)',
+      en: '“v” for both (vork)',
+    },
     tip: {
       uz_latn: '/w/ da lablar «u» degandek doira bo‘ladi; /v/ da yuqori tish pastki labga tegadi.',
       uz_cyrl: '/w/ да лаблар «у» дегандек доира бўлади; /v/ да юқори тиш пастки лабга тегади.',
@@ -84,6 +104,12 @@ export const UZBEK_L1_RULES: readonly UzbekPhoneticRule[] = [
     },
     examples: ['house', 'help', 'hello', 'hotel'],
     commonMistakeUz: 'Qattiq bo‘g‘iz «x» (xaus, xelp)',
+    commonMistake: {
+      uz_latn: 'Qattiq bo‘g‘iz «x» (xaus, xelp)',
+      uz_cyrl: 'Қаттиқ бўғиз «х» (хаус, хелп)',
+      ru: 'Жёсткое «х» (хаус, хелп)',
+      en: 'A harsh sound from the throat (khaus, khelp)',
+    },
     tip: {
       uz_latn: 'Inglizcha /h/ tomoqni qirmaydi — ko‘zoynakni bug‘lagandek yengil nafas chiqarishdir.',
       uz_cyrl: 'Инглизча /h/ томоқни қирмайди — кўзойнакни буғлагандек енгил нафас чиқаришдир.',
@@ -103,6 +129,12 @@ export const UZBEK_L1_RULES: readonly UzbekPhoneticRule[] = [
     },
     examples: ['phone', 'coffee', 'photo', 'office'],
     commonMistakeUz: '«f» o‘rniga «p» (pon, kopi)',
+    commonMistake: {
+      uz_latn: '«f» o‘rniga «p» (pon, kopi)',
+      uz_cyrl: '«ф» ўрнига «п» (пон, копи)',
+      ru: '«п» вместо «ф» (pon, kopi)',
+      en: '“p” instead of “f” (pone, copy)',
+    },
     tip: {
       uz_latn: '/f/ da lablarni jipslashtirmang, yuqori tishni pastki labga yengil tekkizing.',
       uz_cyrl: '/f/ да лабларни жипслаштирманг, юқори тишни пастки лабга енгил теккизинг.',
@@ -122,6 +154,12 @@ export const UZBEK_L1_RULES: readonly UzbekPhoneticRule[] = [
     },
     examples: ['red', 'truck', 'broker', 'right'],
     commonMistakeUz: 'Qattiq titroq «r»',
+    commonMistake: {
+      uz_latn: 'Qattiq titroq «r»',
+      uz_cyrl: 'Қаттиқ титроқ «р»',
+      ru: 'Раскатистое «р»',
+      en: 'A rolled “r”',
+    },
     tip: {
       uz_latn: 'Til uchi tanglayga umuman tegmasligi kerak — tilni biroz orqaga qayirib ayting.',
       uz_cyrl: 'Тил учи танглайга умуман тегмаслиги керак — тилни бироз орқага қайириб айтинг.',
@@ -141,6 +179,12 @@ export const UZBEK_L1_RULES: readonly UzbekPhoneticRule[] = [
     },
     examples: ['bad', 'bag', 'load', 'bed'],
     commonMistakeUz: 'Jarangli oxirni «t/k/p» qilish (bat, bak)',
+    commonMistake: {
+      uz_latn: 'Jarangli oxirni «t/k/p» qilish (bat, bak)',
+      uz_cyrl: 'Жарангли охирни «т/к/п» қилиш (бат, бак)',
+      ru: 'Глухое окончание «т/к/п» (bat, bak)',
+      en: 'Ending in “t/k/p” (bat, back)',
+    },
     tip: {
       uz_latn: 'So‘z oxiridagi /d, g, b, z/ yumshoq jarangli qolishi kerak — «t/k» qilmang.',
       uz_cyrl: 'Сўз охиридаги /d, g, b, z/ юмшоқ жарангли қолиши керак — «т/к» қилманг.',
@@ -160,6 +204,12 @@ export const UZBEK_L1_RULES: readonly UzbekPhoneticRule[] = [
     },
     examples: ['going', 'speaking', 'morning'],
     commonMistakeUz: 'Oxirida «g» yoki «k» qo‘shish',
+    commonMistake: {
+      uz_latn: 'Oxirida «g» yoki «k» qo‘shish',
+      uz_cyrl: 'Охирида «г» ёки «к» қўшиш',
+      ru: 'Лишнее «г» или «к» в конце',
+      en: 'Adding “g” or “k” at the end',
+    },
     tip: {
       uz_latn: 'O‘zbekcha «tong, keng» dagi «ng» bilan bir xil — oxirida «g» ni aslo portlatmang.',
       uz_cyrl: 'Ўзбекча «тонг, кенг» даги «нг» билан бир хил — охирида «г» ни асло портлатманг.',
@@ -179,6 +229,12 @@ export const UZBEK_L1_RULES: readonly UzbekPhoneticRule[] = [
     },
     examples: ['bad', 'bed', 'man', 'salary'],
     commonMistakeUz: 'Ikkalasini bir xil «e» deyish',
+    commonMistake: {
+      uz_latn: 'Ikkalasini bir xil «e» deyish',
+      uz_cyrl: 'Иккаласини бир хил «э» дейиш',
+      ru: 'Оба звука как «э»',
+      en: 'The same “e” for both',
+    },
     tip: {
       uz_latn: '/æ/ da jag‘ni pastroq tushirib, og‘izni keng ochgan holda «a» va «e» oralig‘ini ayting.',
       uz_cyrl: '/æ/ да жағни пастроқ тушириб, оғизни кенг очган ҳолда «а» ва «э» оралиғини айтинг.',
@@ -198,6 +254,12 @@ export const UZBEK_L1_RULES: readonly UzbekPhoneticRule[] = [
     },
     examples: ['ship', 'sheep', 'live', 'leave'],
     commonMistakeUz: 'Qisqa va cho‘ziqni adashtirish',
+    commonMistake: {
+      uz_latn: 'Qisqa va cho‘ziqni adashtirish',
+      uz_cyrl: 'Қисқа ва чўзиқни адаштириш',
+      ru: 'Путаница краткого и долгого звука',
+      en: 'Mixing up the short and the long one',
+    },
     tip: {
       uz_latn: '/ɪ/ qisqa va bo‘shashgan «i», /i:/ esa lablarni jilmaygandek tortib cho‘zib aytiladi.',
       uz_cyrl: '/ɪ/ қисқа ва бўшашган «и», /i:/ эса лабларни жилмайгандек тортиб чўзиб айтилади.',
@@ -217,6 +279,12 @@ export const UZBEK_L1_RULES: readonly UzbekPhoneticRule[] = [
     },
     examples: ['developer', 'comfortable', 'interesting'],
     commonMistakeUz: 'deveLOPER, comforTABLE',
+    commonMistake: {
+      uz_latn: 'deveLOPER, comforTABLE',
+      uz_cyrl: 'deveLOPER, comforTABLE',
+      ru: 'deveLOPER, comforTABLE',
+      en: 'deveLOPER, comforTABLE',
+    },
     tip: {
       uz_latn: 'Inglizchada urg‘u o‘zgaruvchan: de-VE-lo-per, COMF-ta-bl. Asosiy bo‘g‘inni balandroq ayting.',
       uz_cyrl: 'Инглизчада урғу ўзгарувчан: de-VE-lo-per, COMF-ta-bl. Асосий бўғинни баландроқ айтинг.',
@@ -236,6 +304,12 @@ export const UZBEK_L1_RULES: readonly UzbekPhoneticRule[] = [
     },
     examples: ['a cup of tea', 'want to', 'going to'],
     commonMistakeUz: 'Dona-dona harflab o‘qish',
+    commonMistake: {
+      uz_latn: 'Dona-dona harflab o‘qish',
+      uz_cyrl: 'Дона-дона ҳарфлаб ўқиш',
+      ru: 'Чтение по отдельным словам',
+      en: 'Reading word by word',
+    },
     tip: {
       uz_latn: 'Urg‘usiz unlilarni yumshoq qisqa «ə» ga tushiring va qo‘shni so‘zlarni ulab gapiring.',
       uz_cyrl: 'Урғусиз унлиларни юмшоқ қисқа «ə» га туширинг ва қўшни сўзларни улаб гапиринг.',

@@ -14,6 +14,8 @@ export function errorText(err: unknown, t: TranslationPack): string {
     MAIL_NOT_CONFIGURED: t.errMailOff,
     PRONUNCIATION_UNAVAILABLE: t.errNotRated,
     TALK_TOO_SHORT: t.summaryShort,
+    ANSWER_TOO_SHORT: t.errTooShort,
+    ANSWER_TOO_LONG: t.errTooLong,
   };
   if (known[err.code]) return known[err.code];
   if (err.status === 409) return t.errTaken;

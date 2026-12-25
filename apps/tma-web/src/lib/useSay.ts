@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { AccentTarget } from '../types.ts';
-import { playServerTtsOrBrowserFallback, stopActiveAudioPlayback } from './speechFallback.ts';
+import { playSpeech, stopActiveAudioPlayback } from './speechFallback.ts';
 
 export type SaySpeed = 1 | 0.75;
 
@@ -19,7 +19,7 @@ export function useSay(token: string, targetAccent: AccentTarget) {
     }
     setPlaying(key);
     try {
-      await playServerTtsOrBrowserFallback({ token, text, targetAccent, speed });
+      await playSpeech({ token, text, targetAccent, speed });
     } finally {
       setPlaying((current) => (current === key ? null : current));
     }

@@ -26,6 +26,7 @@ import { LANGUAGE_STORAGE_KEY, readStored, writeStored } from './lib/storage.ts'
 import type {
   AccentAnalysisResult,
   AccentTarget,
+  CourseStep,
   DailyQuota,
   DailyVocabPayload,
   DayPlan,
@@ -100,6 +101,7 @@ export function App() {
 
   const [rules, setRules] = useState<PhoneticRule[]>([]);
   const [stats, setStats] = useState<PhonemeStat[]>([]);
+  const [courses, setCourses] = useState<Array<{ ruleId: number; passed: CourseStep[] }>>([]);
   const [sentences, setSentences] = useState<DiagnosticSentence[]>([]);
   const [scenarios, setScenarios] = useState<ScenarioItem[]>([]);
   const [vocab, setVocab] = useState<DailyVocabPayload | null>(null);
@@ -108,6 +110,7 @@ export function App() {
   const [practicePrompt, setPracticePrompt] = useState<{ sentence: string; word: string } | null>(
     null,
   );
+  const [startTopic, setStartTopic] = useState<string | null>(null);
   const [startReview, setStartReview] = useState<'words' | 'mistakes' | null>(null);
   const [startExam, setStartExam] = useState<ExamKind | null>(null);
   const [plan, setPlan] = useState<DayPlan | null | undefined>(undefined);
@@ -186,6 +189,7 @@ export function App() {
       setRules(phonetics.rules);
       setSentences(phonetics.diagnosticSentences);
       setStats(phonetics.stats);
+      setCourses(phonetics.courses ?? []);
       setScenarios(scenes);
     },
     [changeLanguage],
@@ -457,6 +461,8 @@ export function App() {
               targetVocab={vocab?.targetForChat ?? []}
               practicePrompt={practicePrompt}
               onClearPracticePrompt={() => setPracticePrompt(null)}
+              startTopic={startTopic}
+              onTopicTaken={() => setStartTopic(null)}
               onVocabUsedInChat={() => refreshVocab(token)}
               onQuotaUpdated={setQuota}
               onProgressUpdated={applyProgress}
@@ -473,6 +479,8 @@ export function App() {
               onReviewStarted={() => setStartReview(null)}
               accountButton={accountButton}
               onVocabUpdated={setVocab}
+              onQuotaUpdated={setQuota}
+              onProgressUpdated={applyProgress}
               onPractise={(sentence, word) => {
                 setPracticePrompt({ sentence, word });
                 void go('talk');
@@ -488,6 +496,7 @@ export function App() {
               sentences={sentences}
               rules={rules}
               stats={stats}
+              courses={courses}
               quota={quota}
               focusRuleId={focusRuleId}
               accountButton={accountButton}
@@ -495,6 +504,16 @@ export function App() {
               onProgressUpdated={applyProgress}
               onShare={setStoryResult}
               onOpenWaitlist={openWaitlist}
+              onCourseProgress={(ruleId, passed) =>
+                setCourses((list) => [
+                  ...list.filter((course) => course.ruleId !== ruleId),
+                  { ruleId, passed },
+                ])
+              }
+              onTalk={(question) => {
+                setStartTopic(question);
+                void go('talk');
+              }}
             />
           )}
           {tab === 'scenes' && (

@@ -5,6 +5,9 @@ import type {
   ChatThreadSummary,
   ChatTurnItem,
   ChatTurnResponse,
+  CourseProgress,
+  CourseStep,
+  CourseTry,
   DailyQuota,
   DailyVocabPayload,
   DayPlan,
@@ -18,6 +21,9 @@ import type {
   PhonemeStat,
   PhoneticRule,
   ScenarioItem,
+  SentenceTry,
+  SoundCourseContent,
+  Speaker,
   TalkEvent,
   TalkSummary,
   UiLang,
@@ -380,6 +386,7 @@ export async function fetchPhoneticsAndRules(token?: string | null): Promise<{
   rules: PhoneticRule[];
   diagnosticSentences: DiagnosticSentence[];
   stats: PhonemeStat[];
+  courses: Array<{ ruleId: number; passed: CourseStep[] }>;
 }> {
   return apiRequest('/api/v1/phonetics/rules', { method: 'GET' }, token);
 }
@@ -602,6 +609,55 @@ export async function keepPhrase(
   return apiRequest('/api/v1/vocab/words', { method: 'POST', body: JSON.stringify(body) }, token);
 }
 
+/** Checks a sentence made with a word of one's own. */
+export async function checkWordSentence(
+  token: string,
+  wordId: string,
+  input: { text: string } | { audio: Blob },
+): Promise<SentenceTry> {
+  const path = `/api/v1/vocab/words/${encodeURIComponent(wordId)}/sentence`;
+  let body: FormData | string;
+  if ('audio' in input) {
+    body = new FormData();
+    body.append('audio', input.audio, 'sentence.wav');
+  } else body = JSON.stringify(input);
+  return apiRequest(path, { method: 'POST', body }, token);
+}
+
+export async function fetchSoundCourse(
+  token: string,
+  ruleId: number,
+): Promise<{ course: SoundCourseContent; progress: CourseProgress }> {
+  return apiRequest(`/api/v1/sounds/${ruleId}/course`, { method: 'GET' }, token);
+}
+
+/** Saves the result of a step that the app marks itself. */
+export async function saveCourseStep(
+  token: string,
+  ruleId: number,
+  step: 'listen' | 'tell',
+  score: number,
+): Promise<CourseProgress> {
+  const { progress } = await apiRequest<{ progress: CourseProgress }>(
+    `/api/v1/sounds/${ruleId}/steps`,
+    { method: 'POST', body: JSON.stringify({ step, score }) },
+    token,
+  );
+  return progress;
+}
+
+export async function sayInCourse(
+  token: string,
+  ruleId: number,
+  input: { step: 'word' | 'sentence' | 'talk'; items: number[]; audio: Blob },
+): Promise<CourseTry> {
+  const form = new FormData();
+  form.append('step', input.step);
+  form.append('items', input.items.join(','));
+  form.append('audio', input.audio, 'sound.wav');
+  return apiRequest(`/api/v1/sounds/${ruleId}/say`, { method: 'POST', body: form }, token);
+}
+
 export async function synthesizeUzbekCoachSpeech(params: {
   token: string;
   text: string;
@@ -617,42 +673,49 @@ export async function synthesizeUzbekCoachSpeech(params: {
   );
 }
 
-export async function synthesizeSpeechWithMeta(params: {
+interface SpeechRequest {
   token: string;
   text: string;
   targetAccent: AccentTarget;
   speed?: number;
-}): Promise<{ blob: Blob; speedApplied: boolean }> {
-  const safeSpeed =
+  /** Who says it; by default the usual woman's voice. */
+  speaker?: Speaker;
+}
+type SpeechClip = { blob: Blob; speedApplied: boolean };
+
+/** Clips of this visit. The same word is played again and again, and the next ones are fetched ahead. */
+const spoken = new Map<string, Promise<SpeechClip>>();
+const CLIPS_KEPT = 60;
+
+export function synthesizeSpeechWithMeta(params: SpeechRequest): Promise<SpeechClip> {
+  const { text, targetAccent, speaker } = params;
+  const speed =
     typeof params.speed === 'number' && Number.isFinite(params.speed)
       ? Math.max(0.6, Math.min(1.6, params.speed))
-      : 1.0;
-  const res = await fetch(`${API_BASE}/api/v1/tts/speak`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${params.token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      text: params.text,
-      targetAccent: params.targetAccent,
-      speed: safeSpeed,
-      cacheStatic: true,
-    }),
-  });
-  if (!res.ok) {
-    throw new ApiError(res.status, 'TTS_ERROR', 'Audio yaratib bo‘lmadi');
-  }
-  const speedApplied = res.headers.get('X-TTS-Speed-Applied') !== 'false';
-  return { blob: await res.blob(), speedApplied };
+      : 1;
+  const key = JSON.stringify([text, targetAccent, speed, speaker]);
+  const known = spoken.get(key);
+  if (known) return known;
+  const clip = (async () => {
+    const res = await fetch(`${API_BASE}/api/v1/tts/speak`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text, targetAccent, speaker, speed, cacheStatic: true }),
+    });
+    if (!res.ok) throw new ApiError(res.status, 'TTS_ERROR', 'Audio yaratib bo‘lmadi');
+    const speedApplied = res.headers.get('X-TTS-Speed-Applied') !== 'false';
+    return { blob: await res.blob(), speedApplied };
+  })();
+  spoken.set(key, clip);
+  clip.catch(() => spoken.delete(key));
+  if (spoken.size > CLIPS_KEPT) spoken.delete(spoken.keys().next().value ?? '');
+  return clip;
 }
 
-export async function synthesizeSpeechBlob(params: {
-  token: string;
-  text: string;
-  targetAccent: AccentTarget;
-  speed?: number;
-}): Promise<Blob> {
+export async function synthesizeSpeechBlob(params: SpeechRequest): Promise<Blob> {
   const { blob } = await synthesizeSpeechWithMeta(params);
   return blob;
 }

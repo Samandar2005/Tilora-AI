@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import { analyzeAccentAudio, ApiError, triggerHaptic } from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import { playAudioUrl, stopActiveAudioPlayback } from '../lib/speechFallback.ts';
-import { soundName } from '../lib/soundName.ts';
+import { PAIRS, poseOf, soundName } from '../lib/soundName.ts';
+import { split } from '../lib/split.tsx';
 import { useSay, type Say } from '../lib/useSay.ts';
 import type {
   AccentAnalysisResult,
   AccentTarget,
+  CourseStep,
   DailyQuota,
   DiagnosticSentence,
   PhonemeStat,
@@ -20,9 +22,12 @@ import type {
 import { CountUp } from './CountUp.tsx';
 import { SpokenLine } from './Feedback.tsx';
 import { Icon } from './Icon.tsx';
+import { MelodyPractice } from './MelodyPractice.tsx';
 import { Model } from './Model.tsx';
 import { Silk, useSilkSignal } from './Silk.tsx';
 import { ListenButton } from './ui.tsx';
+
+const SoundCourse = split(() => import('./SoundCourse.tsx').then((m) => m.SoundCourse));
 
 const FALLBACK_SENTENCE: DiagnosticSentence = {
   id: 1,
@@ -38,6 +43,7 @@ interface SoundsViewProps {
   sentences: DiagnosticSentence[];
   rules: PhoneticRule[];
   stats: PhonemeStat[];
+  courses: Array<{ ruleId: number; passed: CourseStep[] }>;
   quota: DailyQuota | null;
   /** Sound to open and scroll to, when the learner came for that one. */
   focusRuleId: number | null;
@@ -46,20 +52,11 @@ interface SoundsViewProps {
   onProgressUpdated: (p: UserProgressSnapshot) => void;
   onShare: (result: AccentAnalysisResult) => void;
   onOpenWaitlist: () => void;
+  onCourseProgress: (ruleId: number, passed: CourseStep[]) => void;
+  /** Goes on with a question in the talk. */
+  onTalk: (question: string) => void;
 }
 
-/** The two sounds of a pair, in the order in which the mouth shows them. */
-export const PAIRS: Record<number, [string, string]> = {
-  3: ['w', 'v'],
-  5: ['p', 'f'],
-  9: ['æ', 'e'],
-  10: ['ɪ', 'i:'],
-};
-/** Which of the two positions belongs to a sound, or `null` when the rule has only one. */
-function poseOf(ruleId: number, sound: string | undefined): number | null {
-  const at = sound ? (PAIRS[ruleId]?.indexOf(sound) ?? -1) : -1;
-  return at < 0 ? null : at;
-}
 const VOICELESS = new Set(['θ', 'h', 'p', 'f']);
 
 export function SoundsView(props: SoundsViewProps) {
@@ -73,6 +70,11 @@ export function SoundsView(props: SoundsViewProps) {
   /** Where the living mouth is: there is one 3D canvas, and the microphone's silk needs it too. */
   const [stage, setStage] = useState<'studio' | 'advice' | 'silk'>('studio');
   const studioRef = useRef<HTMLElement | null>(null);
+  /** The sound whose course is open. */
+  const [courseOf, setCourseOf] = useState<number | null>(null);
+  const [tuning, setTuning] = useState(false);
+  const passedOf = (ruleId: number) =>
+    props.courses.find((course) => course.ruleId === ruleId)?.passed ?? [];
 
   // Until the learner picks one, the mouth shows the sound that needs most practice
   const weakest = [...props.stats]
@@ -91,7 +93,32 @@ export function SoundsView(props: SoundsViewProps) {
     if (props.focusRuleId !== null) studioRef.current?.scrollIntoView({ block: 'start' });
   }, [props.focusRuleId, props.rules.length]);
 
+  const taught = props.rules.find((item) => item.id === courseOf);
+  if (taught) {
+    return (
+      <Suspense>
+        <SoundCourse
+          token={props.token}
+          uiLang={props.uiLang}
+          targetAccent={props.targetAccent}
+          rule={taught}
+          onClose={() => {
+            show(taught.id);
+            setCourseOf(null);
+            requestAnimationFrame(() => studioRef.current?.scrollIntoView({ block: 'start' }));
+          }}
+          onProgress={props.onCourseProgress}
+          onQuotaUpdated={props.onQuotaUpdated}
+          onProgressUpdated={props.onProgressUpdated}
+          onOpenWaitlist={props.onOpenWaitlist}
+          onTalk={props.onTalk}
+        />
+      </Suspense>
+    );
+  }
+
   const pair = rule ? PAIRS[rule.id] : undefined;
+  const passed = rule ? passedOf(rule.id) : [];
   const symbol = pair && pose !== null ? pair[pose] : rule?.ipa.replaceAll('/', '');
 
   return (
@@ -106,6 +133,7 @@ export function SoundsView(props: SoundsViewProps) {
         t={t}
         say={say}
         mouthIsHere={stage === 'advice'}
+        micIsTaken={tuning}
         onBusy={(busy) => setStage(busy ? 'silk' : 'studio')}
         onExplain={(ruleId, sound) => {
           show(ruleId, sound);
@@ -159,7 +187,7 @@ export function SoundsView(props: SoundsViewProps) {
             </div>
             <p>{rule.tip[props.uiLang]}</p>
             <p className="small muted">
-              {t.mistakeLabel}: {rule.commonMistakeUz}
+              {t.mistakeLabel}: {rule.commonMistake[props.uiLang]}
             </p>
             <div className="examples">
               {rule.examples.map((example) => (
@@ -175,6 +203,17 @@ export function SoundsView(props: SoundsViewProps) {
                   {example}
                 </button>
               ))}
+            </div>
+            <div className="studio-course">
+              <button type="button" className="btn primary" onClick={() => setCourseOf(rule.id)}>
+                {passed.length === 0
+                  ? t.courseStart
+                  : passed.length < 5
+                    ? t.courseContinue
+                    : t.courseRepeat}
+                <Icon name="right" size={18} />
+              </button>
+              <CourseDots passed={passed.length} label={t.coursePassed(passed.length)} />
             </div>
           </div>
         </section>
@@ -204,12 +243,34 @@ export function SoundsView(props: SoundsViewProps) {
                 </span>
                 <span className="read">{item.ipa}</span>
                 <Meter stat={statByRule.get(item.id)} t={t} />
+                <CourseDots
+                  passed={passedOf(item.id).length}
+                  label={t.coursePassed(passedOf(item.id).length)}
+                />
               </button>
             </li>
           ))}
         </ul>
       </section>
+
+      <MelodyPractice
+        token={props.token}
+        targetAccent={props.targetAccent}
+        t={t}
+        onBusy={setTuning}
+      />
     </div>
+  );
+}
+
+/** Five stitches, one for each step of the course that is passed. */
+function CourseDots({ passed, label }: { passed: number; label: string }) {
+  return (
+    <span className="stitches" role="img" aria-label={label}>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <i key={i} className={i < passed ? 'on' : undefined} />
+      ))}
+    </span>
   );
 }
 
@@ -240,6 +301,8 @@ function ReadingTest(
     say: Say;
     /** The living mouth belongs to the advice about the picked word. */
     mouthIsHere: boolean;
+    /** Another exercise on the page is recording. */
+    micIsTaken: boolean;
     /** The microphone is on or the voice is being checked. */
     onBusy: (busy: boolean) => void;
     /** Shows on the mouth how to say what went wrong. */
@@ -430,7 +493,7 @@ function ReadingTest(
           <button
             type="button"
             className="btn primary"
-            disabled={analyzing}
+            disabled={analyzing || props.micIsTaken}
             onClick={() => void start()}
           >
             {analyzing ? <span className="spinner" /> : <Icon name="mic" />}

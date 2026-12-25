@@ -24,6 +24,7 @@ import {
   isAzureF0Configured,
   type AzureF0QuotaTracker,
   type MeasuredPronunciation,
+  type MeasuredWord,
 } from './azureF0.js';
 import { parseJsonClean } from './jsonExtractor.js';
 import { audioProviderCooldown } from './providerCooldown.js';
@@ -492,6 +493,69 @@ export async function rateVoice(params: {
     sounds: heard.sounds,
     provider: heard.accentProvider,
   };
+}
+
+export interface MeasuredSounds {
+  words: MeasuredWord[];
+  sounds: RuleScore[];
+  provider: string;
+}
+
+/**
+ * Listens to every sound of a clip of up to 30 seconds. It is always compared with American English,
+ * because only there Azure names the sounds; the 12 sounds are the same in both accents.
+ */
+export async function measureSounds(params: {
+  wav: Buffer;
+  text: string;
+  /** The text is what was heard, not something to read. */
+  isTranscript: boolean;
+  uiLang: UiLang;
+  sessionUuid: string;
+}): Promise<MeasuredSounds> {
+  const ruled = (words: MeasuredWord[]): RuleScore[] =>
+    words.flatMap((w) =>
+      w.sounds.flatMap((s) => (s.ruleId ? [{ ruleId: s.ruleId, score: s.score }] : [])),
+    );
+  if (isAzureF0Configured() && !azureQuotaTracker.isNearMonthlyLimit()) {
+    try {
+      const measured = await assessPronunciationWithAzureF0({
+        wavBuffer: params.wav,
+        referenceText: params.text,
+        isTranscript: params.isTranscript,
+        targetAccent: 'US',
+      });
+      if (!measured) throw new NoSpeechError();
+      return { words: measured.words, sounds: ruled(measured.words), provider: 'azure-f0' };
+    } catch (err) {
+      if (err instanceof NoSpeechError) throw err;
+      console.warn('[AccentAnalyzer] Azure F0 ishlamadi:', err instanceof Error ? err.message : err);
+    }
+  }
+  const heard = await analyzeAccentWithGeminiNativeAudio({
+    audioBuffer: params.wav,
+    mimeType: 'audio/wav',
+    expectedTextOrPrompt: params.text,
+    targetAccent: 'US',
+    uiLang: params.uiLang,
+    sessionUuid: params.sessionUuid,
+  });
+  const words = heard.words.map((w) => ({
+    word: w.word,
+    score: Math.round(w.score),
+    skipped: false,
+    sounds: w.uz_rule_id
+      ? [
+          {
+            sound: w.sound?.expected ?? '',
+            score: Math.round(w.score),
+            heard: w.sound?.heard ?? null,
+            ruleId: w.uz_rule_id,
+          },
+        ]
+      : [],
+  }));
+  return { words, sounds: ruled(words), provider: heard.accentProvider };
 }
 
 /** Sends the clip to Azure as WAV and wipes the converted copy right after. */

@@ -22,11 +22,12 @@ export function registerCoachRoutes(app: FastifyInstance, kit: RouteKit): void {
   const { store } = kit;
 
   const collectToday = async (user: UserRecord, todayKey: string) => {
-    const [words, notebook, usage, exams] = await Promise.all([
+    const [words, notebook, usage, exams, courses] = await Promise.all([
       store.listVocabWords(user.id),
       readNotebook(store, user.id),
       store.getDailyQuota(user.id, todayKey),
       store.listExamAttempts(user.id, 20),
+      store.listSoundCourses(user.id),
     ]);
     const finished = exams.filter((exam) => exam.finishedAt);
     const isToday = (at: string | null) => at !== null && getTashkentDateKey(new Date(at)) === todayKey;
@@ -42,6 +43,7 @@ export function registerCoachRoutes(app: FastifyInstance, kit: RouteKit): void {
         voiceSec: usage.voiceSecUsed,
         textTurns: usage.textTurnsUsed,
         soundTests: usage.accentTestsUsed,
+        soundCourse: courses.some((course) => isToday(course.updatedAt)),
         examFinished: finished.some((exam) => exam.kind !== 'LEVEL' && isToday(exam.finishedAt)),
         levelTested: user.levelTestedAt !== null,
       },

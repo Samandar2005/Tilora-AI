@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
+import { castOf, DEFAULT_SPEAKER, type Speaker } from '../domain/voices.js';
 import { isAzureF0Configured, synthesizeWithAzureF0 } from './azureF0.js';
 import { removePiiTokens, sanitizeTextForFreeAi } from '../security/piiFilter.js';
 import { audioProviderCooldown } from './providerCooldown.js';
@@ -25,6 +26,10 @@ export type TtsProviderName =
 
 const ttsRamCache = new Map<string, { buffer: Buffer; mimeType: string; speedApplied: boolean }>();
 const MAX_TTS_RAM_CACHE = 120;
+
+/** The usual speaker is left out of the key, as in the files that are cached already. */
+const ramCacheKey = (accent: AccentTarget, speaker: Speaker, speed: number, text: string) =>
+  `${accent}:${speaker === DEFAULT_SPEAKER ? '' : `${speaker}:`}${speed.toFixed(2)}:${text}`;
 
 function readRamTtsCache(
   key: string,
@@ -139,12 +144,13 @@ export async function synthesizeLocalizedViaKokoro(params: {
 async function synthesizeWithKokoro(
   text: string,
   targetAccent: AccentTarget,
+  speaker: Speaker,
   speed: number,
   timeoutMs: number,
 ): Promise<{ buffer: Buffer; mimeType: string }> {
   return callKokoroServerSpeech({
     text,
-    voice: targetAccent === 'UK' ? 'bf_emma' : 'af_heart',
+    voice: castOf(targetAccent, speaker).kokoro,
     lang: targetAccent === 'UK' ? 'en-gb' : 'en-us',
     speed,
     timeoutMs,
@@ -154,13 +160,14 @@ async function synthesizeWithKokoro(
 async function synthesizeWithDeepgramAura(
   text: string,
   targetAccent: AccentTarget,
+  speaker: Speaker,
   timeoutMs: number,
 ): Promise<{ buffer: Buffer; mimeType: string }> {
   if (!env.DEEPGRAM_API_KEY.trim()) {
     throw new ProviderNotConfiguredError('deepgram-aura');
   }
 
-  const model = targetAccent === 'UK' ? 'aura-2-pandora-en' : 'aura-2-thalia-en';
+  const model = castOf(targetAccent, speaker).deepgram;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -202,7 +209,7 @@ export interface GeminiInteractionTtsResult {
 export async function synthesizeGeminiTtsAudio(params: {
   text: string;
   style: string;
-  voice?: 'Kore' | 'Fenrir';
+  voice?: string;
   cacheKey: string;
   timeoutMs?: number;
   preferModels?: string[];
@@ -305,6 +312,7 @@ export async function synthesizeGeminiTtsAudio(params: {
 async function synthesizeWithGeminiTts(
   text: string,
   targetAccent: AccentTarget,
+  speaker: Speaker,
   speed: number,
   timeoutMs: number,
   preferSecondaryModel = false,
@@ -327,8 +335,8 @@ async function synthesizeWithGeminiTts(
   const res = await synthesizeGeminiTtsAudio({
     text,
     style: accentStyle,
-    voice: 'Kore',
-    cacheKey: `${targetAccent}:${safeSpeed.toFixed(2)}:${text.trim()}`,
+    voice: castOf(targetAccent, speaker).gemini,
+    cacheKey: ramCacheKey(targetAccent, speaker, safeSpeed, text.trim()),
     timeoutMs,
     preferModels,
   });
@@ -338,6 +346,7 @@ async function synthesizeWithGeminiTts(
 async function synthesizeWithBasetenTts(
   text: string,
   targetAccent: AccentTarget,
+  speaker: Speaker,
   speed: number,
   timeoutMs: number,
 ): Promise<{ buffer: Buffer; mimeType: string }> {
@@ -360,7 +369,7 @@ async function synthesizeWithBasetenTts(
       body: JSON.stringify({
         model: 'kokoro',
         input: text,
-        voice: targetAccent === 'UK' ? 'bf_emma' : 'af_heart',
+        voice: castOf(targetAccent, speaker).kokoro,
         speed: clampTtsSpeed(speed),
         response_format: 'wav',
       }),
@@ -382,6 +391,7 @@ async function synthesizeWithBasetenTts(
 export async function synthesizeWithFallback(params: {
   text: string;
   targetAccent?: AccentTarget;
+  speaker?: Speaker;
   speed?: number;
   timeoutMs?: number;
   /** Wall-clock limit for the whole chain, not for one provider. */
@@ -390,13 +400,14 @@ export async function synthesizeWithFallback(params: {
   preferSecondaryGemini?: boolean;
 }): Promise<TtsResult> {
   const targetAccent = params.targetAccent ?? 'US';
+  const speaker = params.speaker ?? DEFAULT_SPEAKER;
   const text = prepareSpeechText(params.text);
   const safeSpeed = clampTtsSpeed(params.speed);
   const speedKey = safeSpeed.toFixed(2);
   const maxStepMs = params.timeoutMs ?? 20_000;
   const totalBudgetMs = params.totalBudgetMs ?? 30_000;
   const start = performance.now();
-  const ramKey = `${targetAccent}:${speedKey}:${text}`;
+  const ramKey = ramCacheKey(targetAccent, speaker, safeSpeed, text);
   const cachedRam = readRamTtsCache(ramKey);
   if (cachedRam) {
     return {
@@ -412,7 +423,13 @@ export async function synthesizeWithFallback(params: {
     ? buildR2AudioObjectKey({
         text,
         targetAccent,
-        voice: speedKey === '1.00' ? undefined : `speed-${speedKey}`,
+        voice:
+          [
+            speaker !== DEFAULT_SPEAKER && speaker,
+            speedKey !== '1.00' && `speed-${speedKey}`,
+          ]
+            .filter(Boolean)
+            .join('-') || undefined,
       })
     : null;
 
@@ -438,7 +455,7 @@ export async function synthesizeWithFallback(params: {
     {
       name: 'kokoro-82m',
       appliesSpeed: true,
-      fn: (timeoutMs) => synthesizeWithKokoro(text, targetAccent, safeSpeed, timeoutMs),
+      fn: (timeoutMs) => synthesizeWithKokoro(text, targetAccent, speaker, safeSpeed, timeoutMs),
     },
     {
       name: 'azure-f0',
@@ -451,6 +468,7 @@ export async function synthesizeWithFallback(params: {
           buffer: await synthesizeWithAzureF0({
             text,
             targetAccent,
+            speaker,
             speed: safeSpeed,
             timeoutMs,
           }),
@@ -461,7 +479,7 @@ export async function synthesizeWithFallback(params: {
     {
       name: 'deepgram-aura',
       appliesSpeed: safeSpeed === 1.0,
-      fn: (timeoutMs) => synthesizeWithDeepgramAura(text, targetAccent, timeoutMs),
+      fn: (timeoutMs) => synthesizeWithDeepgramAura(text, targetAccent, speaker, timeoutMs),
     },
     {
       name: 'gemini-tts',
@@ -470,6 +488,7 @@ export async function synthesizeWithFallback(params: {
         synthesizeWithGeminiTts(
           text,
           targetAccent,
+          speaker,
           safeSpeed,
           timeoutMs,
           params.preferSecondaryGemini ?? false,
@@ -478,7 +497,8 @@ export async function synthesizeWithFallback(params: {
     {
       name: 'baseten-tts',
       appliesSpeed: true,
-      fn: (timeoutMs) => synthesizeWithBasetenTts(text, targetAccent, safeSpeed, timeoutMs),
+      fn: (timeoutMs) =>
+        synthesizeWithBasetenTts(text, targetAccent, speaker, safeSpeed, timeoutMs),
     },
   ];
 

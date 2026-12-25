@@ -22,6 +22,8 @@ import { createBot, type TelegramUpdate, type TiloraBot } from './bot/telegramBo
 import { env, getActiveGeminiKey } from './config/env.js';
 import { parseCefrEstimate, type CefrLevel } from './domain/cefrProgress.js';
 import { isExamDate } from './domain/dailyPlan.js';
+import { passedSteps } from './domain/soundCourse.js';
+import { SPEAKERS } from './domain/voices.js';
 import { estimateSpeechSecFromText, isOwnLanguageSample } from './domain/learnerText.js';
 import {
   pickTestSentences,
@@ -32,6 +34,7 @@ import {
 import { averageByRule, type RuleScore } from './domain/sounds.js';
 import {
   analyzeAccent,
+  measureSounds,
   rateVoice,
   type AccentAnalysisResult,
 } from './integrations/accentAnalyzer.js';
@@ -61,6 +64,7 @@ import { audioProviderCooldown, llmProviderCooldown } from './integrations/provi
 import { buildExamExaminerPrompt, buildRoleplayPrompt } from './prompts/tiloraPrompts.js';
 import { registerCoachRoutes } from './routes/coachRoutes.js';
 import { registerExamRoutes } from './routes/examRoutes.js';
+import { registerSoundRoutes } from './routes/soundRoutes.js';
 import {
   HistorySchema,
   parseHistoryField,
@@ -68,6 +72,7 @@ import {
   type RouteKit,
 } from './routes/routeKit.js';
 import { registerTalkRoutes } from './routes/talkRoutes.js';
+import { registerWordRoutes } from './routes/wordRoutes.js';
 import {
   createAnonymousSessionUuid,
   registerPiiIdentity,
@@ -108,6 +113,7 @@ export interface ServerDeps {
   analyzeMemoryFn?: typeof analyzeAndUpdateLearnerMemory;
   measureAudioFn?: typeof measureAudioSeconds;
   rateVoiceFn?: typeof rateVoice;
+  measureSoundsFn?: typeof measureSounds;
   /** Sends messages of the Telegram bot; by default to Telegram, with the token of the settings. */
   telegramApi?: TelegramApi;
   /** Makes a Telegram voice message of a clip; by default with ffmpeg. */
@@ -144,6 +150,7 @@ const TtsSpeakBody = z.object({
   targetAccent: z.enum(['US', 'UK']).default('US'),
   speed: z.coerce.number().min(0.6).max(1.6).default(1.0),
   cacheStatic: z.boolean().default(true),
+  speaker: z.enum(SPEAKERS).optional(),
 });
 
 const WaitlistBody = z.object({
@@ -471,6 +478,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     synthesize: ttsFn,
     generate: llmFn,
     rateVoice: deps.rateVoiceFn ?? rateVoice,
+    measureSounds: deps.measureSoundsFn ?? measureSounds,
     coach: dualCoachFn,
     refundOnFailure,
     loadPersonalization: loadChatPersonalization,
@@ -952,15 +960,20 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   app.get('/api/v1/phonetics/rules', async (req) => {
     const token = extractBearer(req);
     let userStats: Awaited<ReturnType<TiloraStore['listPhonemeStats']>> = [];
+    let courses: Awaited<ReturnType<TiloraStore['listSoundCourses']>> = [];
     if (token) {
       const claims = await requireAuth(req);
-      userStats = await deps.store.listPhonemeStats(claims.sub);
+      [userStats, courses] = await Promise.all([
+        deps.store.listPhonemeStats(claims.sub),
+        deps.store.listSoundCourses(claims.sub),
+      ]);
     }
 
     return {
       rules: UZBEK_L1_RULES,
       diagnosticSentences: pickTestSentences(userStats, getTashkentDateKey()),
       stats: userStats,
+      courses: courses.map(({ ruleId, best }) => ({ ruleId, passed: passedSteps(best) })),
     };
   });
 
@@ -1496,6 +1509,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const tts = await ttsFn({
       text: body.text,
       targetAccent: body.targetAccent,
+      speaker: body.speaker,
       speed: body.speed,
       cacheStatic: body.cacheStatic,
     });
@@ -1753,6 +1767,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   registerTalkRoutes(app, kit);
   registerExamRoutes(app, kit);
   registerCoachRoutes(app, kit);
+  registerSoundRoutes(app, kit);
+  registerWordRoutes(app, kit);
 
   return app;
 }
