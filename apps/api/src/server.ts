@@ -25,7 +25,6 @@ import { env, getActiveGeminiKey } from './config/env.js';
 import { parseCefrEstimate, type CefrLevel } from './domain/cefrProgress.js';
 import { isExamDate } from './domain/dailyPlan.js';
 import { estimateSpeechSecFromText, isOwnLanguageSample } from './domain/learnerText.js';
-import { realMistakes } from './domain/mistakes.js';
 import {
   pickTestSentences,
   UZBEK_L1_RULES,
@@ -33,7 +32,6 @@ import {
   type UiLang,
 } from './domain/phonetics.js';
 import { averageByRule, type RuleScore } from './domain/sounds.js';
-import { recallTalk, RECENT_TALK_LINES } from './domain/talkMemory.js';
 import {
   analyzeAccent,
   rateVoice,
@@ -53,11 +51,7 @@ import {
   analyzeAndUpdateLearnerMemory,
   triggerBackgroundMemoryAnalysis,
 } from './integrations/learnerMemoryAi.js';
-import {
-  runDualVoiceCoachTurn,
-  synthesizeLocalizedCoachVoice,
-  type DualVoiceTurnResult,
-} from './integrations/liveVoiceCoach.js';
+import { runDualVoiceCoachTurn, synthesizeLocalizedCoachVoice } from './integrations/liveVoiceCoach.js';
 import { selectLlmBufferPolicy, selectProAudioTier } from './integrations/smartCostRouter.js';
 import { NoSpeechError, transcribeWithFallback } from './integrations/sttRouter.js';
 import { synthesizeWithFallback } from './integrations/ttsRouter.js';
@@ -69,14 +63,19 @@ import { audioProviderCooldown, llmProviderCooldown } from './integrations/provi
 import { buildExamExaminerPrompt, buildRoleplayPrompt } from './prompts/tiloraPrompts.js';
 import { registerCoachRoutes } from './routes/coachRoutes.js';
 import { registerExamRoutes } from './routes/examRoutes.js';
-import type { RouteKit } from './routes/routeKit.js';
+import {
+  HistorySchema,
+  parseHistoryField,
+  type Charge,
+  type RouteKit,
+} from './routes/routeKit.js';
+import { registerTalkRoutes } from './routes/talkRoutes.js';
 import {
   createAnonymousSessionUuid,
   registerPiiIdentity,
   runWithPiiVault,
 } from './security/piiFilter.js';
 import {
-  appendLiveCoachTurnToThread,
   applyUserTurnProgression,
   buildAuthSessionResponse,
   serializePublicUser,
@@ -84,7 +83,6 @@ import {
 import { AttemptLimiter } from './services/attemptLimiter.js';
 import { buildB2BStudentsCsv, type StudentSpeakingRow } from './services/b2bTeachers.js';
 import { buildPasswordResetMail, createMailer, type SendMail } from './services/mailer.js';
-import { noteMistakes } from './services/mistakeNotebook.js';
 import {
   getTashkentDateKey,
   QuotaExceededError,
@@ -97,7 +95,6 @@ import type {
   UserRecord,
   UserVocabWordRecord,
 } from './store/tiloraStore.js';
-import { saveOptInTrainingSample } from './training/datasetCollector.js';
 
 export interface ServerDeps {
   store: TiloraStore;
@@ -125,22 +122,6 @@ declare module 'fastify' {
 const AuthTelegramBody = z.object({
   initData: z.string().min(10),
 });
-
-/** Earlier dialogue lines sent by the client; long lines are shortened instead of rejected. */
-const HistorySchema = z.array(
-  z.object({
-    role: z.enum(['user', 'ai']),
-    text: z.string().transform((text) => text.slice(0, 1000)),
-  }),
-);
-
-function parseHistoryField(raw: unknown): z.infer<typeof HistorySchema> {
-  try {
-    return HistorySchema.parse(JSON.parse(String(raw)));
-  } catch {
-    return [];
-  }
-}
 
 const ChatTurnBody = z.object({
   scenarioSlug: z.string().min(1),
@@ -357,11 +338,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   /** Runs AI work that was already charged, and gives the charge back when it fails. */
   const refundOnFailure = async <T>(
     userId: string,
-    charge: {
-      quota: DailyQuotaState;
-      metric: 'accentTestsUsed' | 'voiceSecUsed' | 'textTurnsUsed';
-      amount: number;
-    },
+    charge: Charge,
     work: () => Promise<T>,
   ): Promise<T> => {
     try {
@@ -1328,292 +1305,6 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     };
   });
 
-  // 6c) Variant B Real-Time Dual-Voice Coach Turn (English Input -> Uzbek Spoken Analysis + English Native Demo)
-  app.post('/api/v1/coach/live-voice-turn', async (req) => {
-    const claims = await requireAuth(req);
-    const user = await loadUser(claims.sub);
-    const isPro = user?.isPro ?? claims.isPro;
-
-    let audioBuffer: Buffer | null = null;
-    let textInput = '';
-    let mimeType = 'audio/wav';
-    let expectedText = '';
-    let threadId = '';
-    let conversationContext = '';
-    let repairTarget = '';
-    let history: Array<{ role: 'user' | 'ai'; text: string }> = [];
-    let earlier: string[] = [];
-    let activeSpeechSec = 10;
-    let targetAccent: AccentTarget = user?.targetAccent ?? 'US';
-    let uiLang: UiLang = user?.uiLang ?? claims.uiLang;
-    let optInDataset = false;
-    let skipTts = false;
-
-    if (req.isMultipart()) {
-      for await (const part of req.parts()) {
-        if (part.type === 'file' && part.fieldname === 'audio') {
-          audioBuffer = await part.toBuffer();
-          mimeType = part.mimetype || 'audio/wav';
-        } else if (part.type === 'field') {
-          if (part.fieldname === 'textInput') textInput = String(part.value).slice(0, 1000);
-          if (part.fieldname === 'expectedText') expectedText = String(part.value);
-          if (part.fieldname === 'threadId') threadId = String(part.value).slice(0, 80);
-          if (part.fieldname === 'conversationContext') {
-            conversationContext = String(part.value).slice(0, 500);
-          }
-          if (part.fieldname === 'repairTarget') repairTarget = String(part.value).slice(0, 300);
-          if (part.fieldname === 'historyJson') history = parseHistoryField(part.value);
-          if (part.fieldname === 'activeSpeechSec') {
-            activeSpeechSec = Math.max(0, Math.min(180, Number(part.value) || 0));
-          }
-          if (part.fieldname === 'targetAccent' && (part.value === 'US' || part.value === 'UK')) {
-            targetAccent = part.value;
-          }
-          if (
-            part.fieldname === 'uiLang' &&
-            ['uz_latn', 'uz_cyrl', 'ru', 'en'].includes(String(part.value))
-          ) {
-            uiLang = part.value as UiLang;
-          }
-          if (part.fieldname === 'optInDataset') {
-            optInDataset = String(part.value) === 'true';
-          }
-          if (part.fieldname === 'skipTts') {
-            skipTts = String(part.value) === 'true';
-          }
-        }
-      }
-    } else {
-      const jsonBody = z
-        .object({
-          audioBase64: z.string().min(10).optional(),
-          textInput: z.string().max(1000).optional().default(''),
-          mimeType: z.string().default('audio/wav'),
-          threadId: z.string().max(80).optional().default(''),
-          expectedText: z.string().optional().default(''),
-          conversationContext: z.string().max(500).optional().default(''),
-          repairTarget: z.string().max(300).optional().default(''),
-          history: HistorySchema.optional().default([]),
-          activeSpeechSec: z.coerce.number().int().min(0).max(180).default(10),
-          targetAccent: z.enum(['US', 'UK']).optional(),
-          uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
-          optInDataset: z.boolean().optional().default(false),
-          skipTts: z.boolean().optional().default(false),
-        })
-        .parse(req.body);
-
-      audioBuffer = jsonBody.audioBase64 ? Buffer.from(jsonBody.audioBase64, 'base64') : null;
-      textInput = jsonBody.textInput.trim();
-      mimeType = jsonBody.mimeType;
-      threadId = jsonBody.threadId;
-      expectedText = jsonBody.expectedText;
-      conversationContext = jsonBody.conversationContext;
-      repairTarget = jsonBody.repairTarget;
-      history = jsonBody.history;
-      activeSpeechSec = jsonBody.activeSpeechSec;
-      if (jsonBody.targetAccent) targetAccent = jsonBody.targetAccent;
-      if (jsonBody.uiLang) uiLang = jsonBody.uiLang;
-      optInDataset = jsonBody.optInDataset;
-      skipTts = jsonBody.skipTts;
-    }
-
-    const hasAudio = Boolean(audioBuffer && audioBuffer.byteLength > 0);
-    if (!hasAudio && !textInput) {
-      const err = new Error('Audio fayl yoki matn topilmadi') as Error & { statusCode?: number };
-      err.statusCode = 400;
-      throw err;
-    }
-
-    const existingThread = threadId ? await deps.store.getChatThread(claims.sub, threadId) : null;
-    if (existingThread) {
-      // The saved talk is complete, while a client may send only its last lines
-      ({ history, earlier } = recallTalk(existingThread));
-      if (!conversationContext) {
-        conversationContext = existingThread.customContext
-          ? `${existingThread.contextPreset}: ${existingThread.customContext}`
-          : existingThread.contextPreset;
-      }
-    } else {
-      history = history.slice(-RECENT_TALK_LINES);
-    }
-
-    let quota: DailyQuotaState;
-    try {
-      if (hasAudio && audioBuffer) {
-        activeSpeechSec = await measureTurnAudio(audioBuffer, mimeType, activeSpeechSec);
-        quota = await deps.quotaGuard.consumeVoiceSeconds(claims.sub, isPro, activeSpeechSec);
-      } else {
-        // Typed turns stay outside the voice-seconds budget but still cost AI calls
-        activeSpeechSec = 0;
-        quota = await deps.quotaGuard.consume(claims.sub, isPro, 'textTurnsUsed');
-      }
-    } catch (e) {
-      audioBuffer?.fill(0);
-      throw e;
-    }
-    const charge = hasAudio
-      ? ({ quota, metric: 'voiceSecUsed', amount: activeSpeechSec } as const)
-      : ({ quota, metric: 'textTurnsUsed', amount: 1 } as const);
-
-    const { memory, allWords, targetVocab } = await loadChatPersonalization(claims.sub);
-    const sessionUuid = createAnonymousSessionUuid();
-    let result: DualVoiceTurnResult;
-    try {
-      result = await refundOnFailure(claims.sub, charge, () =>
-        dualCoachFn({
-          ...(hasAudio && audioBuffer ? { audioBuffer, mimeType } : {}),
-          ...(textInput ? { textInput } : {}),
-          expectedText: expectedText || undefined,
-          conversationContext: conversationContext || undefined,
-          repairTarget: repairTarget || undefined,
-          history,
-          earlier,
-          cefrLevel: user?.cefrLevel,
-          learnerMemory: memory
-            ? {
-                personaSummary: memory.personaSummary,
-                knownFacts: memory.knownFacts,
-                weaknesses: memory.weaknesses,
-                coachDirective: memory.coachDirective,
-              }
-            : null,
-          targetVocab: targetVocab.map((w) => ({
-            word: w.word,
-            meaningLocalized: w.meaningLocalized,
-          })),
-          targetAccent,
-          uiLang,
-          skipTts,
-          sessionUuid,
-          ...(deps.generateLlmFn ? { llmFallbackFn: deps.generateLlmFn } : {}),
-        }),
-      );
-
-      // Without a rating there is nothing to learn from the clip
-      const ratedPct = result.analysis.intelligibility_pct;
-      if (optInDataset && hasAudio && audioBuffer && ratedPct !== null) {
-        const ruleIds = Array.from(
-          new Set(
-            result.analysis.words
-              .filter((w) => w.score < 80) // well said words carry their sound's rule too
-              .map((w) => w.uz_rule_id)
-              .filter((id): id is number => typeof id === 'number' && id >= 1 && id <= 12),
-          ),
-        );
-        await saveOptInTrainingSample({
-          baseDir: env.TRAINING_DATA_DIR,
-          sessionUuid,
-          audioBuffer,
-          expectedText,
-          heardTranscript: result.analysis.heard_transcript,
-          intendedEnglish: result.analysis.intended_english,
-          uzRuleIds: ruleIds,
-          intelligibilityPct: ratedPct,
-          spokenFeedbackUz: result.analysis.spoken_feedback_localized,
-          nativeDemoPhrase: result.analysis.native_demo_phrase,
-          targetAccent,
-          uiLang,
-          region: user?.region ?? undefined,
-          cefrLevel: user?.cefrLevel,
-        });
-      }
-    } finally {
-      audioBuffer?.fill(0);
-    }
-
-    // Typed text has no pronunciation to score
-    if (hasAudio) {
-      await recordSounds(
-        claims.sub,
-        result.analysis.words.flatMap((w) =>
-          w.uz_rule_id ? [{ ruleId: w.uz_rule_id, score: w.score }] : [],
-        ),
-      );
-    }
-
-    await deps.store.createConversationSession({
-      userId: claims.sub,
-      mode: 'FREE_TALK',
-      scenarioSlug: 'live-dual-voice-coach',
-      llmProvider: result.providers.analyzer,
-      accentProvider: `${result.providers.feedbackTts}+${result.providers.englishDemoTts}`,
-      activeSpeechSec,
-      overallScore: result.analysis.intelligibility_pct,
-      examBandScore: result.analysis.estimated_cefr,
-      feedbackJson: result.analysis,
-    });
-
-    const usedWords = await recordChatVocabUsage(
-      claims.sub,
-      `${result.analysis.heard_transcript} ${result.analysis.intended_english}`,
-      allWords,
-    );
-
-    // Drill sentences and phrases the app suggested are not the learner's own language
-    const lastTurn = existingThread?.turnsJson.at(-1);
-    const isOwnLanguage =
-      !expectedText &&
-      isOwnLanguageSample(hasAudio ? result.analysis.heard_transcript : textInput, [
-        repairTarget,
-        lastTurn?.betterVariant,
-        lastTurn?.nativeDemoPhrase,
-        ...(lastTurn?.alternativeVariants ?? []).map((v) => v.english),
-        ...(lastTurn?.nextReplyIdeas ?? []).map((idea) => idea.english),
-      ]);
-
-    // Only what the learner really said is a mistake, and only in their own sentences
-    result.analysis.mistakes = isOwnLanguage
-      ? realMistakes(
-          result.analysis.mistakes,
-          hasAudio ? result.analysis.heard_transcript : textInput,
-          2,
-        )
-      : [];
-    await noteMistakes(deps.store, claims.sub, result.analysis.mistakes, 'talk');
-
-    const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
-      estimatedCefr: (isOwnLanguage && result.analysis.estimated_cefr) || undefined,
-      intelligibilityPct: (hasAudio ? result.analysis.intelligibility_pct : null) ?? undefined,
-      activeSpeechSec,
-      turnStatus: result.analysis.turn_status,
-      vocabBonusCount: usedWords.length,
-    });
-
-    const savedThread = await appendLiveCoachTurnToThread(deps.store, {
-      userId: claims.sub,
-      threadId: threadId || undefined,
-      conversationContext: conversationContext || 'daily_life',
-      targetAccent,
-      analysis: result.analysis,
-      latencyMs: result.latencyMs,
-      typed: !hasAudio,
-    });
-
-    return {
-      ...result,
-      quota,
-      userProgress,
-      usedLearnedWords: usedWords.map((w) => ({
-        id: w.id,
-        word: w.word,
-        usageCountInChat: w.usageCountInChat,
-      })),
-      targetVocabWords: targetVocab.map((w) => ({
-        id: w.id,
-        word: w.word,
-        meaningLocalized: w.meaningLocalized,
-        usageCountInChat: w.usageCountInChat,
-      })),
-      memorySummary: memory?.personaSummary ?? '',
-      thread: {
-        id: savedThread.id,
-        title: savedThread.title,
-        turnsCount: savedThread.turnsJson.length,
-        updatedAt: savedThread.updatedAt,
-      },
-    };
-  });
-
   // 6d) Progressive Uzbek Coaching Voice Endpoint (non-fatal on 429 so fast two-phase UX never stalls)
   app.post('/api/v1/coach/speak-uz', async (req) => {
     const claims = await requireAuth(req);
@@ -1855,10 +1546,10 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
     const todayKey = getTashkentDateKey();
     const existing = await deps.store.listVocabWords(claims.sub);
-    const todayWords = existing.filter((w) => w.assignedDate === todayKey);
+    const hasDailyWords = existing.some((w) => w.assignedDate === todayKey && w.source === 'daily');
 
     const canGenerate =
-      todayWords.length === 0 && user !== null
+      !hasDailyWords && user !== null
         ? await consumeForUser(claims, 'vocabAiUsed').then(
             () => true,
             (err: unknown) => {
@@ -2079,7 +1770,12 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     transcribe: sttFn,
     generate: llmFn,
     rateVoice: deps.rateVoiceFn ?? rateVoice,
+    coach: dualCoachFn,
+    refundOnFailure,
+    loadPersonalization: loadChatPersonalization,
+    recordVocabUsage: recordChatVocabUsage,
   };
+  registerTalkRoutes(app, kit);
   registerExamRoutes(app, kit);
   registerCoachRoutes(app, kit);
 

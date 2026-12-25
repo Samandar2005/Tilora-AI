@@ -4,6 +4,7 @@ import { clarityOf } from '../lib/clarity.ts';
 import { markWords } from '../lib/markWords.ts';
 import type { Say } from '../lib/useSay.ts';
 import type { ChatTurnItem, WordAssessment } from '../types.ts';
+import { KeepPhrase, MistakeCard, Why } from './Correction.tsx';
 import { Icon } from './Icon.tsx';
 import { ListenButton } from './ui.tsx';
 
@@ -43,11 +44,13 @@ export function SpokenLine(props: {
 
 /** Everything the coach has to say about one turn, most useful first. */
 export function Feedback(props: {
+  token: string;
   turn: ChatTurnItem;
   t: TranslationPack;
   say: Say;
   onReplayFeedback: (text: string) => Promise<void>;
   onPlayMine: (url: string) => void;
+  onKept: () => void;
 }) {
   const { turn, t, say } = props;
   const [replaying, setReplaying] = useState(false);
@@ -64,12 +67,28 @@ export function Feedback(props: {
           words={clarity === null ? [] : turn.words}
           onPick={(_word, text) => void say.say(text.replace(/[^\p{L}\p{N}' -]/gu, ''))}
         />
-        {!turn.typed && (
-          <p className="small muted">
-            {clarity === null ? t.notRated : `${t.understood(clarity)}. ${t.tapWord}`}
+        {turn.pending ? (
+          <p className="pending-line" role="status">
+            <span className="spinner" />
+            {t.analysing}
           </p>
+        ) : (
+          !turn.typed && (
+            <p className="small muted">
+              {clarity === null ? t.notRated : `${t.understood(clarity)}. ${t.tapWord}`}
+            </p>
+          )
         )}
       </section>
+
+      {(turn.mistakes?.length ?? 0) > 0 && (
+        <section>
+          <h3>{t.mistakesHere}</h3>
+          {turn.mistakes?.map((mistake) => (
+            <MistakeCard key={mistake.said} token={props.token} t={t} say={say} mistake={mistake} />
+          ))}
+        </section>
+      )}
 
       {turn.spokenFeedbackLocalized && (
         <section>
@@ -121,6 +140,12 @@ export function Feedback(props: {
             <ListenButton text={turn.betterVariant} say={say} t={t} />
             <ListenButton text={turn.betterVariant} say={say} t={t} speed={0.75} />
           </div>
+          <Why
+            token={props.token}
+            t={t}
+            said={turn.heardText || turn.intendedEnglish}
+            better={turn.betterVariant}
+          />
         </section>
       )}
 
@@ -136,6 +161,12 @@ export function Feedback(props: {
                 <p className="small muted">{variant.style}</p>
               </div>
               <ListenButton text={variant.english} say={say} t={t} />
+              <KeepPhrase
+                token={props.token}
+                t={t}
+                text={variant.english.slice(0, 120)}
+                onKept={props.onKept}
+              />
             </div>
           ))}
         </section>

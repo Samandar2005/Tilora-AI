@@ -92,8 +92,10 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
   learnerMemory?: PromptLearnerMemoryContext | null;
   targetVocab?: PromptTargetVocabItem[];
   textOnly?: boolean;
+  /** The partner has answered already: only the language of this message is looked at. */
+  analysisOnly?: boolean;
 }): string {
-  const { textOnly = false } = params;
+  const { textOnly = false, analysisOnly = false } = params;
   const level = normalizeCefrLevel(params.cefrLevel);
   const feedbackLanguage =
     params.uiLang === 'ru'
@@ -119,7 +121,12 @@ export function buildCalibratedLiveVoiceCoachPrompt(params: {
     : '';
 
   const repairTarget = params.repairTarget?.trim();
-  const repairBlock = repairTarget
+  const calmRepairBlock = repairTarget
+    ? `REPAIR CHECK: The learner was asked to say "${repairTarget}" again. If this message is that phrase and it is right now${textOnly ? '' : ' (>=68%)'}, set "turn_status": "fixed_and_continue" and "retry_target": "". If it is that phrase and still seriously unclear, set "needs_repair". If the learner simply went on with the talk, set "continue_chat".`
+    : `FLOW RULE (DO NOT NAG GOOD SPEECH): set "turn_status": "continue_chat" and "retry_target": "". ONLY set "needs_repair" with a short "retry_target" (2-6 words) if a severe ${textOnly ? 'grammar or word mistake' : 'pronunciation or grammar mistake (<68%)'} genuinely blocks comprehension.`;
+  const repairBlock = analysisOnly
+    ? calmRepairBlock
+    : repairTarget
     ? `REPAIR CHECK: Learner is retrying "${repairTarget}". If ${textOnly ? 'the words are right now' : 'fixed (>=68% on key phrase)'}, set "turn_status": "fixed_and_continue", "retry_target": "", mention briefly that it landed, and immediately continue dialogue in "ai_partner_reply" + "native_demo_phrase". Only keep "needs_repair" if seriously unclear.`
     : `FLOW RULE (DO NOT NAG GOOD SPEECH):
 - If the meaning is clear${textOnly ? '' : ' and speech is understandable (intelligibility_pct >= 68)'}: set "turn_status": "continue_chat" and "retry_target": "". Do NOT ask them to repeat good sentences; instead give 2-3 fresh "alternative_variants"${textOnly ? '' : ' + pinpoint any subtle sound polish'} + continue the conversation directly in "ai_partner_reply".
@@ -176,7 +183,7 @@ STRICT COACHING & STYLE RULES:
 3. ${adviceRule}
 4. FRESH ALTERNATIVES FOR GROWTH: Always return 2-3 "alternative_variants" (different styles: "Kundalik", "Tabiiy B2", "Native / Idioma") expressing the learner's thought more naturally or fluently.
 5. ${repairBlock}
-6. REMEMBER THIS TALK: Build on what was said earlier, keep names and facts consistent, and never ask again what the learner already answered. Provide 2-3 "next_reply_ideas" so the learner can continue the dialogue effortlessly.
+6. ${analysisOnly ? 'YOU ARE NOT IN THE TALK: the conversation partner has already answered. Look only at the language of this one message; the earlier lines are there to understand it.' : 'REMEMBER THIS TALK: Build on what was said earlier, keep names and facts consistent, and never ask again what the learner already answered. Provide 2-3 "next_reply_ideas" so the learner can continue the dialogue effortlessly.'}
 7. "estimated_cefr" rates only the English of this one message. It may be above or below the learner level given above; do not copy it.
 8. "mistakes": 0-2 real grammar or word-choice mistakes of this message, the most useful first. "said" is copied word for word from the learner (2-8 words), "correct" is the same piece put right, "why" is one short sentence in ${feedbackLanguage}. Natural spoken English, accent and missing punctuation are not mistakes: then return [].
 9. ${limitsRule} Do NOT put unescaped double quotes inside JSON strings.
@@ -193,14 +200,14 @@ Return ONLY valid compact JSON:
   "mistakes": [{"said":"...","correct":"...","why":"...","kind":"grammar|word"}],
   "estimated_cefr": "A1|A2|B1|B2|C1|C2",
   "turn_status": "continue_chat",
-  "retry_target": "",
+  "retry_target": "",${analysisOnly ? '' : `
   "ai_partner_reply": "Direct natural conversation partner response + 1 follow-up question (NO repetitive flattery)",
   "next_reply_ideas": [
     {"label_localized": "Oson davom", "english": "...", "level": "${level}"},
     {"label_localized": "Tabiiyroq", "english": "...", "level": "${levelAbove(level)}"}
-  ],
-  "spoken_feedback_localized": "Direct concrete coaching in ${feedbackLanguage} ${textOnly ? 'fixing the grammar or wording' : 'pointing out exact word part mistake'} or introducing fresh phrasing (NO flattery)",
+  ],`}
+  "spoken_feedback_localized": "Direct concrete coaching in ${feedbackLanguage} ${textOnly ? 'fixing the grammar or wording' : 'pointing out exact word part mistake'} or introducing fresh phrasing (NO flattery)"${analysisOnly ? '' : `,
   "native_demo_phrase": "Exact English words spoken by partner or retry phrase",
-  "followup_question_en": "Follow-up question from ai_partner_reply"
+  "followup_question_en": "Follow-up question from ai_partner_reply"`}
 }`;
 }

@@ -7,7 +7,7 @@ import {
   fetchChatThreads,
   readSavedThreadId,
   saveActiveThreadId,
-  sendLiveVoiceCoachTurn,
+  sendTalkTurn,
   synthesizeSpeechBlob,
   synthesizeUzbekCoachSpeech,
   triggerHaptic,
@@ -34,6 +34,7 @@ import type {
   ChatTurnItem,
   DailyQuota,
   DiagnosticSentence,
+  TalkEvent,
   UiLang,
   UserProfile,
   UserProgressSnapshot,
@@ -43,6 +44,7 @@ import { Feedback, SpokenLine } from './Feedback.tsx';
 import { Icon } from './Icon.tsx';
 import { Model } from './Model.tsx';
 import { useSilkSignal } from './Silk.tsx';
+import { TalkSummarySheet } from './TalkSummarySheet.tsx';
 import { Arriving, ListenButton, Sheet } from './ui.tsx';
 import { VoiceDock } from './VoiceDock.tsx';
 
@@ -82,10 +84,12 @@ const TOPICS = [
   'ielts_dtm',
 ] as const;
 type Topic = (typeof TOPICS)[number];
-type OpenSheet = 'settings' | 'history' | 'feedback' | null;
+type OpenSheet = 'settings' | 'history' | 'feedback' | 'summary' | null;
 
 const SPEAK_FEEDBACK_KEY = 'tilora_speak_feedback_v1';
 const LOW_VOICE_SECONDS = 60;
+/** How long spoken feedback may be waited for after the partner has finished. */
+const FEEDBACK_WAIT_MS = 7000;
 
 export function TalkView(props: TalkViewProps) {
   const t = TRANSLATIONS[props.uiLang];
@@ -95,9 +99,7 @@ export function TalkView(props: TalkViewProps) {
   const [topic, setTopic] = useState<Topic>('daily_life');
   const [ownTopic, setOwnTopic] = useState('');
   const [drillIdx, setDrillIdx] = useState(-1); // -1 = free conversation
-  const [speakFeedback, setSpeakFeedback] = useState(
-    () => readStored(SPEAK_FEEDBACK_KEY) !== 'off',
-  );
+  const [speakFeedback, setSpeakFeedback] = useState(() => readStored(SPEAK_FEEDBACK_KEY) === 'on');
   const [optInDataset, setOptInDataset] = useState(false);
 
   const [loadingThread, setLoadingThread] = useState(true);
@@ -121,6 +123,8 @@ export function TalkView(props: TalkViewProps) {
   const audioUrlsRef = useRef<Set<string>>(new Set());
   const busyRef = useRef(false);
   const activeRef = useRef(false);
+  const mountedRef = useRef(true);
+  const latestTurnRef = useRef('');
   const phaseRef = useRef<CoachPhase>('idle');
   phaseRef.current = phase;
   const toggleSessionRef = useRef<() => Promise<void>>(async () => {});
@@ -211,15 +215,16 @@ export function TalkView(props: TalkViewProps) {
     };
   }, [props.token, props.user.id]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       activeRef.current = false;
       stopActiveAudioPlayback();
       releaseAudio();
       void vadRef.current?.stop();
-    },
-    [],
-  );
+    };
+  }, []);
 
   const handleSelectThread = async (threadId: string) => {
     setOpenSheet(null);
@@ -249,6 +254,52 @@ export function TalkView(props: TalkViewProps) {
     if (speech?.audioBase64) await playBase64Audio(speech.audioBase64, speech.mimeType);
   };
 
+  /** The corrections of a turn have arrived, perhaps while the next one is already being spoken. */
+  const applyAnalysis = (event: Extract<TalkEvent, { type: 'analysis' }>) => {
+    const { analysis: a, userProgress, usedLearnedWords } = event;
+    setTurns((prev) =>
+      prev.map((turn) =>
+        turn.id !== event.turnId
+          ? turn
+          : {
+              ...turn,
+              pending: false,
+              ...(a && {
+                heardText: turn.typed ? turn.heardText : a.heard_transcript || turn.heardText,
+                intendedEnglish: a.intended_english,
+                betterVariant: a.better_native_variant,
+                upgradeReasonUz: a.upgrade_reason_uz,
+                alternativeVariants: a.alternative_variants,
+                pinpointFixes: a.pinpoint_fixes,
+                mistakes: a.mistakes,
+                words: a.words,
+                spokenFeedbackLocalized: a.spoken_feedback_localized,
+                turnStatus: a.turn_status,
+                retryTarget: a.retry_target,
+                intelligibilityPct:
+                  a.intelligibility_pct === null ? null : Math.round(a.intelligibility_pct),
+                cefr: a.estimated_cefr ?? '',
+              }),
+            },
+      ),
+    );
+    if (event.turnId === latestTurnRef.current) {
+      setPendingRepair(a?.turn_status === 'needs_repair' ? a.retry_target : '');
+    }
+    if (userProgress) props.onProgressUpdated(userProgress);
+    if (usedLearnedWords.length > 0) props.onVocabUsedInChat();
+    if (userProgress?.leveledUp || a?.turn_status === 'fixed_and_continue') {
+      celebrate(document.querySelector('.stage, .composer'));
+    }
+    if (userProgress?.leveledUp) {
+      setNote(t.levelUp(userProgress.previousCefr, userProgress.currentCefr));
+    } else if (a?.turn_status === 'fixed_and_continue') {
+      setNote(t.fixedNote);
+    } else if (usedLearnedWords.length > 0) {
+      setNote(t.wordsUsed(usedLearnedWords.map((w) => w.word).join(', ')));
+    }
+  };
+
   /** Resolves to whether the learner's message got its answer. */
   const runTurn = async (input: {
     audioBlob?: Blob;
@@ -256,7 +307,6 @@ export function TalkView(props: TalkViewProps) {
     textInput?: string;
   }): Promise<boolean> => {
     if (busyRef.current) return false;
-    let delivered = false;
     busyRef.current = true;
     vadRef.current?.pause();
     stopActiveAudioPlayback();
@@ -265,8 +315,15 @@ export function TalkView(props: TalkViewProps) {
     setNote(null);
     setPendingText(input.textInput ?? null);
 
-    try {
-      const res = await sendLiveVoiceCoachTurn({
+    let heard = input.textInput ?? '';
+    let answer: string | null = null;
+    let feedback = '';
+    let onAnswer: (err?: unknown) => void = () => undefined;
+    const answered = new Promise<void>((resolve, reject) => {
+      onAnswer = (err) => (err === undefined ? resolve() : reject(err));
+    });
+    const stream = sendTalkTurn(
+      {
         token: props.token,
         audioBlob: input.audioBlob,
         textInput: input.textInput,
@@ -279,98 +336,96 @@ export function TalkView(props: TalkViewProps) {
         targetAccent: props.targetAccent,
         uiLang: props.uiLang,
         optInDataset: Boolean(input.audioBlob) && optInDataset,
-        skipTts: true, // both voices are fetched below, so the text appears without waiting for them
-      });
-
-      const a = res.analysis;
-      let userAudioUrl: string | undefined;
-      if (input.audioBlob) {
-        userAudioUrl = URL.createObjectURL(input.audioBlob);
-        audioUrlsRef.current.add(userAudioUrl);
-      }
-      const turn: ChatTurnItem = {
-        id: `${Date.now()}`,
-        heardText: input.textInput ?? a.heard_transcript,
-        intendedEnglish: a.intended_english,
-        betterVariant: a.better_native_variant,
-        upgradeReasonUz: a.upgrade_reason_uz,
-        alternativeVariants: a.alternative_variants,
-        pinpointFixes: a.pinpoint_fixes,
-        words: a.words,
-        spokenFeedbackLocalized: a.spoken_feedback_localized,
-        nativeDemoPhrase: a.native_demo_phrase,
-        aiReply: a.ai_partner_reply,
-        nextReplyIdeas: a.next_reply_ideas,
-        turnStatus: a.turn_status,
-        retryTarget: a.retry_target,
-        intelligibilityPct:
-          a.intelligibility_pct === null ? null : Math.round(a.intelligibility_pct),
-        cefr: a.estimated_cefr ?? '',
-        typed: !input.audioBlob,
-        userAudioUrl,
-      };
-      setPendingText(null);
-      setSelectedTurnId(null);
-      setTurns((prev) => [...prev.slice(-39), turn]);
-      delivered = true;
-
-      const needsRepair = a.turn_status === 'needs_repair';
-      setPendingRepair(needsRepair ? a.retry_target : '');
-      setHistory((prev) =>
-        [
-          ...prev,
-          { role: 'user' as const, text: a.intended_english || a.heard_transcript },
-          ...(!needsRepair && a.ai_partner_reply
-            ? [{ role: 'ai' as const, text: a.ai_partner_reply }]
-            : []),
-        ].slice(-12),
-      );
-
-      props.onQuotaUpdated(res.quota);
-      if (res.userProgress) props.onProgressUpdated(res.userProgress);
-      const usedWords = res.usedLearnedWords ?? [];
-      if (usedWords.length > 0) props.onVocabUsedInChat();
-      if (res.userProgress?.leveledUp || a.turn_status === 'fixed_and_continue') {
-        celebrate(document.querySelector('.stage, .composer'));
-      }
-      if (res.userProgress?.leveledUp) {
-        setNote(t.levelUp(res.userProgress.previousCefr, res.userProgress.currentCefr));
-      } else if (a.turn_status === 'fixed_and_continue') {
-        setNote(t.fixedNote);
-      } else if (usedWords.length > 0) {
-        setNote(t.wordsUsed(usedWords.map((w) => w.word).join(', ')));
-      }
-      if (res.thread?.id) {
-        setActiveThreadId(res.thread.id);
-        saveActiveThreadId(props.user.id, res.thread.id);
+      },
+      (event) => {
+        if (!mountedRef.current) return;
+        if (event.type === 'heard') {
+          heard = event.text;
+          setPendingText(event.text);
+        } else if (event.type === 'reply') {
+          answer = event.text;
+          latestTurnRef.current = event.turnId;
+          let userAudioUrl: string | undefined;
+          if (input.audioBlob) {
+            userAudioUrl = URL.createObjectURL(input.audioBlob);
+            audioUrlsRef.current.add(userAudioUrl);
+          }
+          const turn: ChatTurnItem = {
+            id: event.turnId,
+            heardText: heard,
+            intendedEnglish: heard,
+            betterVariant: '',
+            upgradeReasonUz: '',
+            aiReply: event.text,
+            nextReplyIdeas: event.ideas,
+            turnStatus: 'continue_chat',
+            retryTarget: '',
+            intelligibilityPct: null,
+            cefr: '',
+            typed: !input.audioBlob,
+            pending: true,
+            userAudioUrl,
+          };
+          setPendingText(null);
+          setPendingRepair('');
+          setSelectedTurnId(null);
+          setTurns((prev) => [...prev.slice(-39), turn]);
+          setHistory((prev) =>
+            [
+              ...prev,
+              { role: 'user' as const, text: heard },
+              { role: 'ai' as const, text: event.text },
+            ].slice(-12),
+          );
+          setActiveThreadId(event.thread.id);
+          saveActiveThreadId(props.user.id, event.thread.id);
+          props.onQuotaUpdated(event.quota);
+          triggerHaptic('success');
+          onAnswer();
+        } else if (event.type === 'analysis') {
+          feedback = event.analysis?.spoken_feedback_localized ?? '';
+          applyAnalysis(event);
+        }
+      },
+    ).then(
+      () => {
         void fetchChatThreads(props.token, 'live_coach').then(setThreads, () => undefined);
-      }
-      triggerHaptic('success');
+        onAnswer(new TypeError('the answer was cut off')); // no-op once answered
+      },
+      (err: unknown) => {
+        onAnswer(err);
+        // Cut off after the answer: the talk goes on, only the corrections are missing
+        setTurns((prev) => prev.map((turn) => (turn.pending ? { ...turn, pending: false } : turn)));
+      },
+    );
 
-      const english = needsRepair
-        ? a.native_demo_phrase || a.retry_target || a.intended_english
-        : a.ai_partner_reply || a.native_demo_phrase || a.intended_english;
-      // Asked for together, so the partner's voice follows the feedback without a gap
-      const englishVoice = english
-        ? synthesizeSpeechBlob({
-            token: props.token,
-            text: english,
-            targetAccent: props.targetAccent,
-          }).catch(() => null)
-        : null;
-
-      if (speakFeedbackRef.current && a.spoken_feedback_localized) {
-        setPhase('playing_uz');
-        await playFeedback(a.spoken_feedback_localized);
-      }
-      if (englishVoice) {
+    try {
+      await answered;
+      if (answer) {
+        const english: string = answer;
         setPhase('playing_en');
-        const blob = await englishVoice;
-        if (blob) await playAudioBlob(blob);
+        const voice = await synthesizeSpeechBlob({
+          token: props.token,
+          text: english,
+          targetAccent: props.targetAccent,
+        }).catch(() => null);
+        if (!mountedRef.current) return true;
+        if (voice) await playAudioBlob(voice);
         else await speakBrowserText(english, props.targetAccent === 'UK' ? 'en-GB' : 'en-US');
       }
+      if (speakFeedbackRef.current) {
+        await Promise.race([
+          stream,
+          new Promise((resolve) => setTimeout(resolve, FEEDBACK_WAIT_MS)),
+        ]);
+        if (feedback && mountedRef.current) {
+          setPhase('playing_uz');
+          await playFeedback(feedback);
+        }
+      }
+      return true;
     } catch (err) {
-      if (delivered) return true; // Only the voice failed, and it can be played again by hand
+      if (answer) return true; // Only the voice failed, and it can be played again by hand
       setPendingText(null);
       triggerHaptic('warning');
       if (err instanceof ApiError && err.status === 429) {
@@ -382,6 +437,7 @@ export function TalkView(props: TalkViewProps) {
       } else {
         setErrorMsg(errorText(err, t));
       }
+      return false;
     } finally {
       busyRef.current = false;
       if (activeRef.current && vadRef.current) {
@@ -391,7 +447,6 @@ export function TalkView(props: TalkViewProps) {
         setPhase('idle');
       }
     }
-    return delivered;
   };
 
   utteranceHandlerRef.current = async (audioBlob, durationSec) => {
@@ -491,11 +546,13 @@ export function TalkView(props: TalkViewProps) {
   const feedbackFor = (turn: ChatTurnItem) => (
     <Feedback
       key={turn.id}
+      token={props.token}
       turn={turn}
       t={t}
       say={say}
       onReplayFeedback={playFeedback}
       onPlayMine={(url) => void playAudioUrl(url)}
+      onKept={props.onVocabUsedInChat}
     />
   );
 
@@ -507,6 +564,16 @@ export function TalkView(props: TalkViewProps) {
             <span>{ownTopic.trim() || topicLabels[topic]}</span>
             <Icon name="down" size={18} />
           </button>
+          {turns.length > 1 && activeThreadId && (
+            <button
+              type="button"
+              className="btn plain small"
+              disabled={busy}
+              onClick={() => setOpenSheet('summary')}
+            >
+              {t.talkFinish}
+            </button>
+          )}
           {turns.length > 0 && (
             <button
               type="button"
@@ -714,6 +781,22 @@ export function TalkView(props: TalkViewProps) {
         </Sheet>
       )}
 
+      {openSheet === 'summary' && activeThreadId && (
+        <TalkSummarySheet
+          token={props.token}
+          t={t}
+          say={say}
+          threadId={activeThreadId}
+          turns={turns}
+          onKept={props.onVocabUsedInChat}
+          onNewTalk={() => {
+            setOpenSheet(null);
+            resetConversation();
+          }}
+          onClose={() => setOpenSheet(null)}
+        />
+      )}
+
       {openSheet === 'history' && (
         <Sheet title={t.talkHistory} closeLabel={t.close} onClose={() => setOpenSheet(null)}>
           {threads.length === 0 ? (
@@ -821,39 +904,53 @@ function TurnView(props: {
 }) {
   const { turn, t } = props;
   const clarity = clarityOf(turn);
-  /** Spoken just now; a typed answer has been standing there while the partner was thinking. */
-  const fresh = useRef(props.isLast && !turn.typed).current;
   const fix = clarity === null ? undefined : turn.pinpointFixes?.[0];
+  const mistake = turn.mistakes?.[0];
 
   return (
     <>
-      <div
-        className={fresh ? 'learner fresh' : 'learner'}
-        aria-current={props.isShown || undefined}
-      >
+      <div className="learner" aria-current={props.isShown || undefined}>
         <SpokenLine
           text={turn.heardText || turn.intendedEnglish}
           words={clarity === null ? [] : turn.words}
         />
-        {props.isLast && fix && (
+        {props.isLast && mistake ? (
           <p className="learner-fix">
-            <b lang="en">{fix.word}</b>: {fix.how_to_fix_uz}
+            <s lang="en">{mistake.said}</s> <b lang="en">{mistake.correct}</b>
           </p>
+        ) : (
+          props.isLast &&
+          fix && (
+            <p className="learner-fix">
+              <b lang="en">{fix.word}</b>: {fix.how_to_fix_uz}
+            </p>
+          )
         )}
-        {props.isLast && !fix && turn.betterVariant && turn.betterVariant !== turn.heardText && (
-          <p className="learner-fix">
-            {t.betterTitle}: <b lang="en">{turn.betterVariant}</b>
-          </p>
-        )}
+        {props.isLast &&
+          !mistake &&
+          !fix &&
+          turn.betterVariant &&
+          turn.betterVariant !== turn.heardText && (
+            <p className="learner-fix">
+              {t.betterTitle}: <b lang="en">{turn.betterVariant}</b>
+            </p>
+          )}
         <div className="learner-foot">
-          <span className="num">{clarity === null ? '' : t.understood(clarity)}</span>
+          {turn.pending ? (
+            <span className="learner-wait" role="status">
+              <span className="spinner" />
+              {t.analysing}
+            </span>
+          ) : (
+            <span className="num">{clarity === null ? '' : t.understood(clarity)}</span>
+          )}
           <button type="button" onClick={props.onOpen}>
             {t.feedbackOpen}
             <Icon name="right" size={16} />
           </button>
         </div>
       </div>
-      {turn.turnStatus !== 'needs_repair' && turn.aiReply && (
+      {turn.aiReply && (
         <div className={props.isLast ? 'partner' : 'partner past'}>
           <p className="read" lang="en">
             {props.isLast ? <Arriving text={turn.aiReply} /> : turn.aiReply}

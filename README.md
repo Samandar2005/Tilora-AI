@@ -6,6 +6,7 @@
 * **Real-Time Ikki Ovozli Yordamchi (Dual-Voice Live Coach):** Foydalanuvchi inglizcha gapirganda (hands-free VAD), tizim O'zbek-L1 fonetik matritsasi asosida akustik tahlil qiladi va parallel ravishda **O'zbek (Northern Uzbek) ovozli tushuntirish** hamda **to'g'ri US/UK inglizcha talaffuz namunasi**ni qaytaradi (`POST /api/v1/coach/live-voice-turn`).
 * **60 Soniyalik Aksent Rentgeni:** O'zbek tilidan kelib chiqadigan Top-12 fonetik xatolar (`/θ/`, `/ð/`, `/w-v/`, `/h-x/`, `/p-f/`, `/r/`, oxirgi jarangsizlanish, `/ŋ/`, `/æ-e/`, `/ɪ-i:/`, urg'u, `schwa/linking`) bo'yicha so'zma-so'z rangli tahlil va artikulyatsion tavsiyalar.
 * **To'liq Sinov Imtihoni:** Milliy sertifikat (multilevel) va IELTS Speaking rasmiy tuzilishda: taymer, rasmlar, kartochka, yakuniy taxminiy ball, xatolar, gapirish tezligi va pauzalar hisoboti.
+* **Jonli Suhbat:** Suhbatdosh darhol javob beradi, tahlil oqim bilan keyinroq keladi; har bir tuzatishga "Nega?" deb so'rash, suhbat xulosasi va iboralarni lug'atga saqlash.
 * **Shaxsiy Ustoz:** Xatolar daftari (takrorlash jadvali bilan), har kimga alohida kunlik reja, 3 daqiqalik daraja testi, haftalik hisobot va AI eslab qolgan ma'lumotlarni tuzatish yoki o'chirish.
 * **4-Qatlamli O'zbek Aksent AI O'qitish Quvuri (`training/`):** Akustik kalibratsiya matritsasi, rozilik asosidagi (opt-in) anonim dataset yig'ish, `Whisper` LoRA / `wav2vec2` CTC fonema GOP o'qitish skriptlari va Gemini SFT JSONL eksporti.
 * **4 Alifbo va Til Qo'llab-quvvatlashi:** O'zbek (Lotin va Kirill), Rus va Ingliz interfeyslari, US va UK aksent standartlari.

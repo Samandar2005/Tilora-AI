@@ -12,12 +12,14 @@ import type {
   ExamAttempt,
   ExamKind,
   ExamSummary,
+  Explanation,
   LearnerMemoryProfile,
-  LiveVoiceCoachResponse,
   MistakeNotebook,
   PhonemeStat,
   PhoneticRule,
   ScenarioItem,
+  TalkEvent,
+  TalkSummary,
   UiLang,
   UserProfile,
   UserProgressSnapshot,
@@ -118,13 +120,14 @@ export function onSessionEnded(listener: () => void): () => void {
   };
 }
 
-async function apiRequest<T>(
+/** Sends a request and turns a refusal into an `ApiError`. */
+async function send(
   path: string,
   options: RequestInit = {},
   token?: string | null,
   /** An answer that is already on its way; used instead of sending the request. */
   early?: Promise<Response>,
-): Promise<T> {
+): Promise<Response> {
   const headers = new Headers(options.headers);
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
@@ -133,29 +136,35 @@ async function apiRequest<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const send = () => fetch(`${API_BASE}${path}`, { ...options, headers });
-  const res = early ? await early.catch(send) : await send();
+  const request = () => fetch(`${API_BASE}${path}`, { ...options, headers });
+  const res = early ? await early.catch(request) : await request();
+  if (res.ok) return res;
 
-  if (!res.ok) {
-    let errBody: { error?: string; message?: string } = {};
-    try {
-      errBody = (await res.json()) as { error?: string; message?: string };
-    } catch {
-      // Non-JSON response
-    }
-    // Several requests may fail together; only the first still finds the token saved
-    if (res.status === 401 && token && token === readSavedAuthToken()) {
-      saveAuthToken(null);
-      sessionEndedListener?.();
-    }
-    throw new ApiError(
-      res.status,
-      errBody.error ?? 'HTTP_ERROR',
-      errBody.message ?? `Request failed (${res.status})`,
-    );
+  let errBody: { error?: string; message?: string } = {};
+  try {
+    errBody = (await res.json()) as { error?: string; message?: string };
+  } catch {
+    // Non-JSON response
   }
+  // Several requests may fail together; only the first still finds the token saved
+  if (res.status === 401 && token && token === readSavedAuthToken()) {
+    saveAuthToken(null);
+    sessionEndedListener?.();
+  }
+  throw new ApiError(
+    res.status,
+    errBody.error ?? 'HTTP_ERROR',
+    errBody.message ?? `Request failed (${res.status})`,
+  );
+}
 
-  return (await res.json()) as T;
+async function apiRequest<T>(
+  path: string,
+  options: RequestInit = {},
+  token?: string | null,
+  early?: Promise<Response>,
+): Promise<T> {
+  return (await (await send(path, options, token, early)).json()) as T;
 }
 
 export function readDevTierPreference(): boolean {
@@ -495,61 +504,92 @@ export async function deleteChatThread(token: string, threadId: string): Promise
   );
 }
 
-export async function sendLiveVoiceCoachTurn(params: {
-  token: string;
-  audioBlob?: Blob;
-  textInput?: string;
-  threadId?: string;
-  expectedText?: string;
-  conversationContext?: string;
-  repairTarget?: string;
-  history?: Array<{ role: 'user' | 'ai'; text: string }>;
-  activeSpeechSec: number;
-  targetAccent: AccentTarget;
-  uiLang: UiLang;
-  optInDataset: boolean;
-  skipTts?: boolean;
-}): Promise<LiveVoiceCoachResponse> {
-  if (!params.audioBlob && params.textInput?.trim()) {
-    return apiRequest(
-      '/api/v1/coach/live-voice-turn',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          textInput: params.textInput.trim(),
-          threadId: params.threadId ?? '',
-          expectedText: params.expectedText ?? '',
-          conversationContext: params.conversationContext ?? '',
-          repairTarget: params.repairTarget ?? '',
-          history: params.history ?? [],
-          activeSpeechSec: 0,
-          targetAccent: params.targetAccent,
-          uiLang: params.uiLang,
-          optInDataset: false,
-          skipTts: Boolean(params.skipTts),
-        }),
-      },
-      params.token,
-    );
+/** Splits what has arrived into whole lines; the last piece may still be growing. */
+export async function readLines(res: Response, onLine: (line: string) => void): Promise<void> {
+  const reader = res.body?.getReader();
+  if (!reader) {
+    for (const line of (await res.text()).split('\n')) if (line.trim()) onLine(line);
+    return;
   }
+  const decoder = new TextDecoder();
+  let rest = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    rest += done ? decoder.decode() : decoder.decode(value, { stream: true });
+    const lines = rest.split('\n');
+    rest = done ? '' : (lines.pop() ?? '');
+    for (const line of lines) if (line.trim()) onLine(line);
+    if (done) return;
+  }
+}
 
+/**
+ * Sends one message of a talk. The answer comes in pieces, see `TalkEvent`: the partner's words
+ * arrive long before the corrections. Resolves when the last piece is here.
+ */
+export async function sendTalkTurn(
+  params: {
+    token: string;
+    audioBlob?: Blob;
+    textInput?: string;
+    threadId?: string;
+    expectedText?: string;
+    conversationContext?: string;
+    repairTarget?: string;
+    history: Array<{ role: 'user' | 'ai'; text: string }>;
+    activeSpeechSec: number;
+    targetAccent: AccentTarget;
+    uiLang: UiLang;
+    optInDataset: boolean;
+  },
+  onEvent: (event: TalkEvent) => void,
+): Promise<void> {
   const form = new FormData();
-  if (params.audioBlob) form.append('audio', params.audioBlob, 'coach.wav');
-  if (params.textInput?.trim()) form.append('textInput', params.textInput.trim());
-  if (params.threadId) form.append('threadId', params.threadId);
-  if (params.expectedText) form.append('expectedText', params.expectedText);
-  if (params.conversationContext) form.append('conversationContext', params.conversationContext);
-  if (params.repairTarget) form.append('repairTarget', params.repairTarget);
-  if (params.history && params.history.length > 0) {
-    form.append('historyJson', JSON.stringify(params.history));
-  }
-  form.append('activeSpeechSec', String(params.activeSpeechSec));
-  form.append('targetAccent', params.targetAccent);
-  form.append('uiLang', params.uiLang);
-  form.append('optInDataset', String(params.optInDataset));
-  if (params.skipTts) form.append('skipTts', 'true');
+  if (params.audioBlob) form.append('audio', params.audioBlob, 'talk.wav');
+  else form.append('textInput', params.textInput?.trim() ?? '');
+  const fields = {
+    threadId: params.threadId,
+    expectedText: params.expectedText,
+    conversationContext: params.conversationContext,
+    repairTarget: params.repairTarget,
+    historyJson: params.history.length > 0 ? JSON.stringify(params.history) : undefined,
+    activeSpeechSec: String(params.activeSpeechSec),
+    targetAccent: params.targetAccent,
+    uiLang: params.uiLang,
+    optInDataset: String(params.optInDataset),
+  };
+  for (const [name, value] of Object.entries(fields)) if (value) form.append(name, value);
 
-  return apiRequest('/api/v1/coach/live-voice-turn', { method: 'POST', body: form }, params.token);
+  const res = await send('/api/v1/coach/turn', { method: 'POST', body: form }, params.token);
+  await readLines(res, (line) => {
+    const event = JSON.parse(line) as TalkEvent;
+    if (event.type === 'error') throw new ApiError(event.status, event.error, event.message);
+    onEvent(event);
+  });
+}
+
+export async function explainCorrection(
+  token: string,
+  body: { said: string; better: string; question: string },
+): Promise<Explanation> {
+  return apiRequest('/api/v1/coach/explain', { method: 'POST', body: JSON.stringify(body) }, token);
+}
+
+export async function fetchTalkSummary(token: string, threadId: string): Promise<TalkSummary> {
+  const data = await apiRequest<{ summary: TalkSummary }>(
+    `/api/v1/coach/conversations/${encodeURIComponent(threadId)}/summary`,
+    { method: 'POST', body: JSON.stringify({}) },
+    token,
+  );
+  return data.summary;
+}
+
+/** Adds a word or phrase to the learner's own. Its meaning is looked up unless it is known. */
+export async function keepPhrase(
+  token: string,
+  body: { text: string; meaning?: string; context?: string },
+): Promise<{ word: UserVocabWord; added: boolean }> {
+  return apiRequest('/api/v1/vocab/words', { method: 'POST', body: JSON.stringify(body) }, token);
 }
 
 export async function synthesizeUzbekCoachSpeech(params: {

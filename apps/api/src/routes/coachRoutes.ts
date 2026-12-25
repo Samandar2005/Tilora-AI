@@ -32,7 +32,9 @@ export function registerCoachRoutes(app: FastifyInstance, kit: RouteKit): void {
     const isToday = (at: string | null) => at !== null && getTashkentDateKey(new Date(at)) === todayKey;
     return {
       dueWords: words.filter((word) => isVocabWordDueToday(word, todayKey)).length,
-      newWordsToCome: words.some((word) => word.assignedDate === todayKey) ? 0 : NEW_WORDS_A_DAY,
+      newWordsToCome: words.some((word) => word.assignedDate === todayKey && word.source === 'daily')
+        ? 0
+        : NEW_WORDS_A_DAY,
       dueMistakes: notebook.filter((mistake) => mistake.due).length,
       lastMock: finished.find((exam) => exam.kind !== 'LEVEL') ?? null,
       done: {

@@ -47,7 +47,7 @@
 ---
 
 ## 4. Kataloglar va Asosiy Fayllar Xaritasi
-* `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `UserVocabWord`, `UserMemoryProfile`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`, `202612070003_vocab_and_memory`, `202612180001_daily_streak`, `202612250001_daily_usage_metrics`, `202612250002_session_version`, `202612250003_exams`, `202612250004_personal_coach`)
+* `apps/api/prisma/schema.prisma` & `migrations/` — `User` (`username`, `email`, `displayName`, `passwordHash`, `avatarUrl`, `cefrScore`, `sessionsCount`, `avgIntelligibility`), `ChatThread`, `UserVocabWord`, `UserMemoryProfile`, `ConversationSession`, `DailyQuota`, `Subscription`, `PhonemeStat`, `Scenario`, `WaitlistEntry` (`202612070001_init`, `202612070002_accounts_and_threads`, `202612070003_vocab_and_memory`, `202612180001_daily_streak`, `202612250001_daily_usage_metrics`, `202612250002_session_version`, `202612250003_exams`, `202612250004_personal_coach`, `202612250005_talk_summary`)
 * `apps/api/src/config/env.ts` — Zod env validatsiyasi va rol bo'yicha bitta Gemini kalit tanlash
 * `apps/api/src/config/startupGuard.ts` — Ochiq dev sirlar, qisqa sir, webhook sirisiz bot yoki production build ichida `APP_ENV=development` bo'lsa serverni ishga tushirmaydi
 * `apps/api/src/auth/passwordAuth.ts` & `telegramAuth.ts` — `scrypt` parol xeshlash + Telegram `initData` HMAC-SHA256 + 30 kunlik HS256 JWT
@@ -65,6 +65,7 @@
 * `apps/api/src/domain/scenarios.ts` & `seedScenarios.ts` — 14 ta mahalliylashtirilgan ssenariy
 * `apps/api/src/prompts/tiloraPrompts.ts` — 4 ta System Prompt (Roleplay, DTM/IELTS, Azure Coach, Gemini Native Audio)
 * `apps/api/src/integrations/zeroBudgetRouter.ts`, `smartCostRouter.ts`, `providerCooldown.ts` & `jsonExtractor.ts` — 18 ta provayderli 4-qatorli Task-Aware LLM fallback router, `402`/`400` himoya, `<think>`/JSON tozalovchi, Cerebras RPM va Cloudflare neuron limiterlari, Redis-gibrid cooldown va `/api/v1/internal/providers/status` telemetriyasi
+* `apps/api/src/routes/talkRoutes.ts`, `integrations/talkPartner.ts` & `services/talkThread.ts` — Suhbat navbati: `/api/v1/coach/turn` oqim bilan (NDJSON: `heard`, `reply`, `analysis`), "Nega?" (`/coach/explain`), suhbat xulosasi (`/coach/conversations/:id/summary`), iborani saqlash (`POST /vocab/words`). Bitta suhbatdagi yozuvlar `inThreadOrder` orqali navbat bilan saqlanadi
 * `apps/api/src/integrations/liveVoiceCoach.ts` — Variant B Real-Time Ikki Ovozli Yordamchi va Suhbatdosh (`better_native_variant`, `alternative_variants`, `pinpoint_fixes`, `turn_status`, `ai_partner_reply`, `next_reply_ideas` + `MadinaNeural`/`Kore` o'zbekcha ayol ovozi va `AriaNeural`/`SoniaNeural`/`Kore` inglizcha ayol ovozi)
 * `apps/api/src/training/datasetCollector.ts` — Rozilik asosidagi (`optInDataset`) PII-tozalangan WAV + `manifest.jsonl` o'quv dataset yig'uvchisi
 * `apps/api/src/audio/ramTranscoder.ts` — WebM/OGG/MP4 -> 16kHz PCM WAV RAM-pipe transkoderi (`0 MB` disk)
@@ -241,4 +242,12 @@ flutter build appbundle --release --dart-define=API_BASE_URL=https://<API_DOMENI
   * AI xotirasi: har bir fakt tuzatiladi yoki o'chiriladi, hammasini tozalash ham bor. O'chirilgan fakt `forgottenJson` da qoladi, AI uni boshqa so'zlar bilan ham qayta yoza olmaydi.
   * O'zbekcha sana va hafta kunlari ilovaning o'zida (`profileHelpers.ts`): Chrome'da o'zbekcha kalendar yo'q.
   * Tekshiruvlar: API `286/286` (12 tasi Postgres 16 da), TMA `70/70`; brauzerda yangi foydalanuvchining bir kuni telefon va kompyuterda, kunduzgi/tungi mavzuda o'tildi (soxta AI server bilan).
+* **[Yakunlandi] 27-Bosqich (Suhbat: Tez Javob, "Nega?", Xulosa, Iborani Saqlash):**
+  * Suhbatdosh va murabbiy ajratildi. Suhbatdosh qisqa so'rov bilan darhol javob beradi, xatolar tahlili parallel ketadi va keyin keladi (`/api/v1/coach/turn`). Navbatdagi gap oldingi tahlil tugashini kutmaydi, ikkalasi ham saqlanadi.
+  * Zaxira: ovozni matnga o'girish ishlamasa, so'zlar tahlildan olinadi; tez suhbatdosh ishlamasa, eski usul javob beradi; faqat tahlil ishlamasa, suhbat davom etadi. Hech kim javob bera olmasa, soniyalar qaytariladi.
+  * "Nega?": har bir tuzatish ostida sababi, ikkita misol va qo'shimcha savol berish. "Yakunlash": suhbat xulosasi, 3 ta asosiy xato (daftarga ham tushadi), foydali iboralar, keyingi qadam. Yangi gap aytilmaguncha xulosa qayta yozilmaydi.
+  * Istalgan ibora bir bosishda "So'zlar"ga tushadi (`UserVocabWord.source = own`), ma'nosini AI topadi. O'quvchi qo'shgan so'zlar kunlik 10 ta so'z o'rnini egallamaydi.
+  * Izohni ovozda aytish endi sukut bo'yicha o'chiq va suhbatdosh javobidan keyin keladi: oldin u javobni kechiktirardi. Mobil ilova eski `/coach/live-voice-turn` dan foydalanadi, u ham ishlaydi.
+  * O'lchov (soxta AI, matn 0,5 s, ovoz tahlili 2,6 s): yozma javob 0,6 s da chiqadi, ovozli navbatda javob tahlildan 1,3-1,7 s oldin keladi. Haqiqiy AI bilan hali o'lchanmagan.
+  * Tekshiruvlar: API `300/300` (12 tasi Postgres 16 da), TMA `76/76`; brauzerda telefon va kompyuterda sinaldi.
 * **[Kutilmoqda — Server va Yuridik bosqich]** Oracle/Toshkent VPS (`DATABASE_URL`/`REDIS_URL` ulash), Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

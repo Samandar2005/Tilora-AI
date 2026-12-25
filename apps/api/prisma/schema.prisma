@@ -88,6 +88,7 @@ model UserVocabWord {
   cefrLevel        String    @default("B1")
   topic            String    @default("general")
   meaningLocalized String
+  source           String    @default("daily") // daily: kunlik to'plam | own: o'quvchi qo'shgan
   examplesJson     Json      @default("[]") // Array<{ english, localized }> (up to 10 sentences)
   status           String    @default("new") // new | learning | mastered
   usageCountInChat Int       @default(0)
@@ -137,6 +138,7 @@ model ChatThread {
   latestCefr         String       @default("A2")
   turnsJson          Json         @default("[]")
   historyJson        Json         @default("[]")
+  summaryJson        Json?        // Suhbat oxiridagi xulosa
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
 

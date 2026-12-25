@@ -18,6 +18,7 @@ import { SCENARIO_SEEDS } from '../domain/scenarios.js';
 import { addSoundScore } from '../domain/sounds.js';
 import type { Activity } from '../domain/weekReport.js';
 import type { ExamAnswer, ExamReport } from '../integrations/examGrader.js';
+import type { TalkSummary } from '../integrations/talkPartner.js';
 import {
   EMPTY_DAILY_USAGE,
   QUOTA_METRICS,
@@ -68,6 +69,7 @@ export interface ChatTurnRecord {
   upgradeReasonUz: string;
   alternativeVariants?: Array<{ style: string; english: string }>;
   pinpointFixes?: Array<{ word: string; wrong_part: string; how_to_fix_uz: string }>;
+  mistakes?: SpottedMistake[];
   words?: Array<{
     word: string;
     score: number;
@@ -104,6 +106,7 @@ export interface ChatThreadRecord {
   latestCefr: string;
   turnsJson: ChatTurnRecord[];
   historyJson: Array<{ role: 'user' | 'ai'; text: string }>;
+  summary: TalkSummary | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -123,6 +126,7 @@ export interface UpsertChatThreadInput {
   latestCefr?: string;
   turnsJson?: ChatTurnRecord[];
   historyJson?: Array<{ role: 'user' | 'ai'; text: string }>;
+  summary?: TalkSummary;
 }
 
 export interface CreateLocalAccountParams {
@@ -198,6 +202,8 @@ export interface UserVocabWordRecord {
   cefrLevel: string;
   topic: string;
   meaningLocalized: string;
+  /** From the daily set, or added by the learner. */
+  source: 'daily' | 'own';
   examplesJson: VocabExampleSentence[];
   status: 'new' | 'learning' | 'mastered';
   usageCountInChat: number;
@@ -219,6 +225,7 @@ export interface UpsertVocabWordInput {
   cefrLevel?: string;
   topic?: string;
   meaningLocalized: string;
+  source?: 'daily' | 'own';
   examplesJson?: VocabExampleSentence[];
   status?: 'new' | 'learning' | 'mastered';
   usageCountInChat?: number;
@@ -308,6 +315,12 @@ export type MistakeReviewPatch = Pick<
   LearnerMistakeRecord,
   'easeFactor' | 'intervalDays' | 'lastUsedAt' | 'status'
 >;
+
+/** Single words are kept in lower case; a phrase stays as it is written ("I'm afraid not"). */
+const vocabKey = (word: string): string => {
+  const clean = word.trim().replace(/\s+/g, ' ');
+  return clean.includes(' ') ? clean : clean.toLowerCase();
+};
 
 export interface TiloraStore extends QuotaPersistenceAdapter {
   upsertTelegramUser(params: {
@@ -486,6 +499,7 @@ export class PrismaTiloraStore implements TiloraStore {
     cefrLevel: string;
     topic: string;
     meaningLocalized: string;
+    source: string;
     examplesJson: Prisma.JsonValue;
     status: string;
     usageCountInChat: number;
@@ -508,6 +522,7 @@ export class PrismaTiloraStore implements TiloraStore {
       cefrLevel: row.cefrLevel,
       topic: row.topic,
       meaningLocalized: row.meaningLocalized,
+      source: row.source === 'own' ? 'own' : 'daily',
       examplesJson: Array.isArray(row.examplesJson)
         ? (row.examplesJson as unknown as VocabExampleSentence[])
         : [],
@@ -571,6 +586,7 @@ export class PrismaTiloraStore implements TiloraStore {
     latestCefr: string;
     turnsJson: Prisma.JsonValue;
     historyJson: Prisma.JsonValue;
+    summaryJson: Prisma.JsonValue;
     createdAt: Date;
     updatedAt: Date;
   }): ChatThreadRecord {
@@ -591,6 +607,7 @@ export class PrismaTiloraStore implements TiloraStore {
       historyJson: Array.isArray(row.historyJson)
         ? (row.historyJson as unknown as Array<{ role: 'user' | 'ai'; text: string }>)
         : [],
+      summary: row.summaryJson as unknown as TalkSummary | null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -938,6 +955,7 @@ export class PrismaTiloraStore implements TiloraStore {
             turnsJson: (input.turnsJson ?? existing.turnsJson) as unknown as Prisma.InputJsonValue,
             historyJson: (input.historyJson ??
               existing.historyJson) as unknown as Prisma.InputJsonValue,
+            summaryJson: input.summary as unknown as Prisma.InputJsonValue | undefined,
           },
         });
         return this.mapThread(updated);
@@ -1249,7 +1267,7 @@ export class PrismaTiloraStore implements TiloraStore {
   }
 
   public async upsertVocabWord(input: UpsertVocabWordInput): Promise<UserVocabWordRecord> {
-    const normWord = input.word.trim().toLowerCase();
+    const normWord = vocabKey(input.word);
     const row = await this.prisma.userVocabWord.upsert({
       where: { userId_word: { userId: input.userId, word: normWord } },
       create: {
@@ -1261,6 +1279,7 @@ export class PrismaTiloraStore implements TiloraStore {
         cefrLevel: input.cefrLevel ?? 'B1',
         topic: input.topic ?? 'general',
         meaningLocalized: input.meaningLocalized,
+        source: input.source ?? 'daily',
         examplesJson: (input.examplesJson ?? []) as unknown as Prisma.InputJsonValue,
         status: input.status ?? 'new',
         usageCountInChat: input.usageCountInChat ?? 0,
@@ -1757,6 +1776,7 @@ export class InMemoryTiloraStore implements TiloraStore {
         latestCefr: input.latestCefr ?? existing.latestCefr,
         turnsJson: input.turnsJson ?? existing.turnsJson,
         historyJson: input.historyJson ?? existing.historyJson,
+        summary: input.summary ?? existing.summary ?? null,
         updatedAt: now,
       };
       this.chatThreads.set(updated.id, updated);
@@ -1779,6 +1799,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       latestCefr: input.latestCefr ?? 'A2',
       turnsJson: input.turnsJson ?? [],
       historyJson: input.historyJson ?? [],
+      summary: input.summary ?? null,
       createdAt: now,
       updatedAt: now,
     };
@@ -1856,7 +1877,7 @@ export class InMemoryTiloraStore implements TiloraStore {
 
   public async upsertVocabWord(input: UpsertVocabWordInput): Promise<UserVocabWordRecord> {
     const now = new Date().toISOString();
-    const normWord = input.word.trim().toLowerCase();
+    const normWord = vocabKey(input.word);
     const existing = Array.from(this.vocabWords.values()).find(
       (w) => w.userId === input.userId && w.word === normWord,
     );
@@ -1894,6 +1915,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       cefrLevel: input.cefrLevel ?? 'B1',
       topic: input.topic ?? 'general',
       meaningLocalized: input.meaningLocalized,
+      source: input.source ?? 'daily',
       examplesJson: input.examplesJson ?? [],
       status: input.status ?? 'new',
       usageCountInChat: input.usageCountInChat ?? 0,

@@ -13,6 +13,7 @@ export function errorText(err: unknown, t: TranslationPack): string {
     RESET_LINK_INVALID: t.errResetLink,
     MAIL_NOT_CONFIGURED: t.errMailOff,
     PRONUNCIATION_UNAVAILABLE: t.errNotRated,
+    TALK_TOO_SHORT: t.summaryShort,
   };
   if (known[err.code]) return known[err.code];
   if (err.status === 409) return t.errTaken;

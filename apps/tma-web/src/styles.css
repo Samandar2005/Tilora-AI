@@ -1607,6 +1607,124 @@ button.row:active {
   color: var(--weak);
 }
 
+.why {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.why > div {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+}
+
+.why > div:empty {
+  display: none;
+}
+
+.why-answer {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border-radius: 16px;
+  background: var(--brand-soft);
+  line-height: 1.5;
+  animation: settle 0.3s var(--ease) both;
+}
+
+.why-example {
+  display: grid;
+}
+
+.why form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+  gap: 6px;
+}
+
+.icon-btn.kept {
+  color: var(--strong);
+}
+
+.mistake {
+  padding: 12px 0 14px;
+}
+
+.mistake + .mistake {
+  border-top: 1px solid var(--line);
+}
+
+.mistake-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.mistake .read {
+  font-size: 18.5px;
+  line-height: 1.35;
+}
+
+.mistake s,
+.learner-fix s {
+  text-decoration-color: var(--weak);
+  text-decoration-thickness: 2px;
+}
+
+.learner-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.learner-wait .spinner {
+  width: 13px;
+  height: 13px;
+}
+
+.summary-top {
+  display: flex;
+  gap: 30px;
+}
+
+.summary-top p {
+  display: grid;
+}
+
+.summary-top strong {
+  font-size: 38px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+  color: var(--brand-text);
+}
+
+.summary-top span {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.summary-text {
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+.summary-next {
+  padding: 15px 18px 18px;
+  border-radius: 20px;
+  background: var(--window);
+  color: #ffffff;
+}
+
+.summary-next h3 {
+  margin-bottom: 4px;
+  color: #d5dbff;
+}
+
 .phrase {
   display: flex;
   align-items: flex-start;

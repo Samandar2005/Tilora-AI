@@ -205,6 +205,29 @@ describe.each([
       const [used] = await store.incrementVocabUsageInChat(user.id, [word.id]);
       expect(used.usageCountInChat).toBe(1);
       expect((await store.listVocabWords(user.id, DAY)).map((w) => w.word)).toEqual(['figure out']);
+      const own = await store.upsertVocabWord({
+        userId: user.id,
+        assignedDate: DAY,
+        word: "I'm  afraid not",
+        meaningLocalized: 'afsuski yo‘q',
+        source: 'own',
+      });
+      expect(own).toMatchObject({ word: "I'm afraid not", source: 'own' });
+      const again = await store.upsertVocabWord({
+        userId: user.id,
+        assignedDate: DAY,
+        word: "I'm afraid not",
+        meaningLocalized: 'afsuski yo‘q',
+        status: 'learning',
+      });
+      expect(again).toMatchObject({ id: own.id, source: 'own', status: 'learning' });
+      expect(word.source).toBe('daily');
+
+      expect(saved?.summary).toBeNull();
+      const summary = { summary: 'Yaxshi', mistakes: [], phrases: [], nextStep: 'Gapiring', turnsCount: 1 };
+      await store.upsertChatThread({ id: thread.id, userId: user.id, summary });
+      await store.upsertChatThread({ id: thread.id, userId: user.id, title: 'Talk' });
+      expect((await opened.reopen().getChatThread(user.id, thread.id))?.summary).toEqual(summary);
 
       await store.upsertPhonemeStat(user.id, 3, 60);
       await store.upsertPhonemeStat(user.id, 3, 80);

@@ -128,6 +128,25 @@ export interface ChatTurnResponse {
   userProgress?: UserProgressSnapshot | null;
 }
 
+export interface SpottedMistake {
+  said: string;
+  correct: string;
+  why: string;
+  kind: 'grammar' | 'word';
+}
+
+export interface TalkSummary {
+  summary: string;
+  mistakes: SpottedMistake[];
+  phrases: Array<{ english: string; meaning: string }>;
+  nextStep: string;
+}
+
+export interface Explanation {
+  answer: string;
+  examples: Array<{ english: string; meaning: string }>;
+}
+
 export interface ChatTurnItem {
   id: string;
   createdAt?: string;
@@ -137,6 +156,7 @@ export interface ChatTurnItem {
   upgradeReasonUz: string;
   alternativeVariants?: AlternativeVariant[];
   pinpointFixes?: PinpointFix[];
+  mistakes?: SpottedMistake[];
   words?: WordAssessment[];
   spokenFeedbackLocalized?: string;
   nativeDemoPhrase?: string;
@@ -150,6 +170,8 @@ export interface ChatTurnItem {
   latencyMs?: number;
   /** The learner typed this turn, so it has no pronunciation to score. */
   typed?: boolean;
+  /** The partner has answered; the corrections are still on their way. */
+  pending?: boolean;
   /** Transient browser RAM blob URL for self-comparison playback; never persisted. */
   userAudioUrl?: string;
 }
@@ -222,6 +244,7 @@ export interface UserVocabWord {
   cefrLevel: string;
   topic: string;
   meaningLocalized: string;
+  source?: 'daily' | 'own';
   examplesJson: VocabExampleSentence[];
   status: 'new' | 'learning' | 'mastered';
   usageCountInChat: number;
@@ -398,51 +421,45 @@ export interface UsedLearnedWordChip {
   usageCountInChat: number;
 }
 
-export interface LiveVoiceCoachResponse {
-  analysis: {
-    heard_transcript: string;
-    intended_english: string;
-    better_native_variant: string;
-    upgrade_reason_uz: string;
-    alternative_variants: AlternativeVariant[];
-    pinpoint_fixes: PinpointFix[];
-    /** `null` when nobody listened to the voice. */
-    intelligibility_pct: number | null;
-    accent_influence: string;
-    estimated_cefr: 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2' | null;
-    words: WordAssessment[];
-    turn_status: LiveTurnStatus;
-    retry_target: string;
-    ai_partner_reply: string;
-    next_reply_ideas: NextReplyIdea[];
-    spoken_feedback_localized: string;
-    native_demo_phrase: string;
-    followup_question_en: string;
-  };
-  uzbekFeedbackAudioBase64: string;
-  uzbekFeedbackMimeType: string;
-  englishDemoAudioBase64: string;
-  englishDemoMimeType: string;
-  providers: {
-    analyzer: string;
-    feedbackTts: string;
-    englishDemoTts: string;
-  };
-  quota: DailyQuota;
-  latencyMs: number;
-  userProgress?: UserProgressSnapshot | null;
-  usedLearnedWords?: UsedLearnedWordChip[];
-  targetVocabWords?: Array<{
-    id: string;
-    word: string;
-    meaningLocalized: string;
-    usageCountInChat: number;
-  }>;
-  memorySummary?: string;
-  thread?: {
-    id: string;
-    title: string;
-    turnsCount: number;
-    updatedAt: string;
-  };
+export interface LiveVoiceAnalysis {
+  heard_transcript: string;
+  intended_english: string;
+  better_native_variant: string;
+  upgrade_reason_uz: string;
+  alternative_variants: AlternativeVariant[];
+  pinpoint_fixes: PinpointFix[];
+  /** `null` when nobody listened to the voice. */
+  intelligibility_pct: number | null;
+  accent_influence: string;
+  estimated_cefr: 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2' | null;
+  words: WordAssessment[];
+  turn_status: LiveTurnStatus;
+  retry_target: string;
+  ai_partner_reply: string;
+  next_reply_ideas: NextReplyIdea[];
+  spoken_feedback_localized: string;
+  native_demo_phrase: string;
+  followup_question_en: string;
+  mistakes: SpottedMistake[];
 }
+
+/** One line of the answer to a turn, in the order they are sent. */
+export type TalkEvent =
+  | { type: 'heard'; text: string }
+  | {
+      type: 'reply';
+      turnId: string;
+      text: string;
+      ideas: NextReplyIdea[];
+      thread: { id: string; title: string; turnsCount: number; updatedAt: string };
+      quota: DailyQuota;
+    }
+  | {
+      type: 'analysis';
+      turnId: string;
+      /** `null` when it could not be made; the talk goes on without it. */
+      analysis: LiveVoiceAnalysis | null;
+      userProgress: UserProgressSnapshot | null;
+      usedLearnedWords: UsedLearnedWordChip[];
+    }
+  | { type: 'error'; status: number; error: string; message: string };

@@ -209,6 +209,8 @@ export async function runDualVoiceCoachTurn(params: {
   targetAccent: AccentTarget;
   uiLang: UiLang;
   skipTts?: boolean;
+  /** The partner answers elsewhere: only the language of this message is looked at. */
+  analysisOnly?: boolean;
   sessionUuid?: string;
   analyzeAudioFn?: (input: {
     promptText: string;
@@ -240,6 +242,7 @@ export async function runDualVoiceCoachTurn(params: {
     targetVocab: params.targetVocab,
     targetAccent: params.targetAccent,
     uiLang: params.uiLang,
+    analysisOnly: params.analysisOnly,
   };
 
   const rawTextInput = params.textInput?.trim() ?? '';
@@ -444,8 +447,9 @@ export async function runDualVoiceCoachTurn(params: {
   const analysis: LiveVoiceAnalysis = {
     ...parsed,
     better_native_variant: parsed.better_native_variant || parsed.intended_english,
-    ai_partner_reply:
-      parsed.ai_partner_reply || parsed.followup_question_en || parsed.native_demo_phrase,
+    ai_partner_reply: params.analysisOnly
+      ? ''
+      : parsed.ai_partner_reply || parsed.followup_question_en || parsed.native_demo_phrase,
     retry_target: parsed.turn_status === 'needs_repair' ? parsed.retry_target : '',
     words: normalizedWords,
   };
