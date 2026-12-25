@@ -51,7 +51,12 @@ function copied() {
 
 /** So that the key is not pasted somewhere by accident. */
 function forgetCopied() {
-  if (process.platform === 'win32') execFileSync('cmd.exe', ['/c', 'type nul | clip']);
+  if (process.platform !== 'win32') return;
+  try {
+    execFileSync('cmd.exe', ['/c', 'type nul | clip'], { stdio: 'ignore' });
+  } catch {
+    // The key is on the server already, and that is what counts
+  }
 }
 
 /** The server tells Telegram its address once it has started with the token. */
