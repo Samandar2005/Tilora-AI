@@ -7,6 +7,7 @@ export interface DailyQuotaState {
   voiceSecUsed: number;
   accentTestsRemaining: number;
   voiceSecRemaining: number;
+  examsRemaining: number;
   isPro: boolean;
 }
 
@@ -17,6 +18,7 @@ export const QUOTA_METRICS = [
   'ttsRequestsUsed',
   'vocabAiUsed',
   'memoryAnalysesUsed',
+  'examsUsed',
   'refundsUsed',
 ] as const;
 
@@ -30,6 +32,7 @@ export const EMPTY_DAILY_USAGE: DailyUsage = {
   ttsRequestsUsed: 0,
   vocabAiUsed: 0,
   memoryAnalysesUsed: 0,
+  examsUsed: 0,
   refundsUsed: 0,
 };
 
@@ -63,7 +66,8 @@ export type QuotaType =
   | 'text_turns'
   | 'tts_requests'
   | 'vocab_ai'
-  | 'memory_analyses';
+  | 'memory_analyses'
+  | 'exams';
 
 export class QuotaExceededError extends Error {
   public readonly statusCode = 429;
@@ -83,6 +87,7 @@ export interface FreeDailyLimits {
   freeTtsRequests: number;
   freeVocabAi: number;
   freeMemoryAnalyses: number;
+  freeExams: number;
 }
 
 type MeteredMetric = Exclude<QuotaMetric, 'refundsUsed'>;
@@ -122,6 +127,11 @@ const METRIC_RULES: Record<
     quotaType: 'memory_analyses',
     message: 'Kunlik bepul AI xotira tahlili limiti tugadi.',
   },
+  examsUsed: {
+    limitKey: 'freeExams',
+    quotaType: 'exams',
+    message: 'Bugungi bepul imtihon ishlatib bo‘lingan. Ertaga yangisi ochiladi.',
+  },
 };
 
 /** Failed AI calls are given back, but only this often: broken audio must not become free calls. */
@@ -147,6 +157,7 @@ export class QuotaGuard {
       freeTtsRequests: env.FREE_DAILY_TTS_REQUESTS,
       freeVocabAi: env.FREE_DAILY_VOCAB_AI,
       freeMemoryAnalyses: env.FREE_DAILY_MEMORY_ANALYSES,
+      freeExams: env.FREE_DAILY_EXAMS,
       ...limits,
     };
   }
@@ -234,6 +245,7 @@ export class QuotaGuard {
       voiceSecUsed,
       accentTestsRemaining: isPro ? 999 : Math.max(0, this.limits.freeAccentTests - accentTestsUsed),
       voiceSecRemaining: isPro ? 999_999 : Math.max(0, this.limits.freeVoiceSec - voiceSecUsed),
+      examsRemaining: isPro ? 999 : Math.max(0, this.limits.freeExams - usage.examsUsed),
       isPro,
     };
   }

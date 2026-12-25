@@ -90,6 +90,7 @@ const EnvSchema = z.object({
   FREE_DAILY_TTS_REQUESTS: z.coerce.number().int().positive().default(300),
   FREE_DAILY_VOCAB_AI: z.coerce.number().int().positive().default(40),
   FREE_DAILY_MEMORY_ANALYSES: z.coerce.number().int().positive().default(5),
+  FREE_DAILY_EXAMS: z.coerce.number().int().positive().default(1),
 
   // --- Row 1 & Row 3: Daily / Weekly Recurring Free Providers ---
   GROQ_API_KEY: z.string().optional().default(''),

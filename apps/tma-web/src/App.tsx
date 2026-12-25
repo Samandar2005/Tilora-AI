@@ -476,6 +476,7 @@ export function App() {
               uiLang={uiLang}
               targetAccent={targetAccent}
               scenarios={scenarios}
+              quota={quota}
               accountButton={accountButton}
               onQuotaUpdated={setQuota}
               onProgressUpdated={applyProgress}

@@ -10,9 +10,11 @@ import {
   verifyPassword,
 } from '../auth/passwordAuth.js';
 import { cefrLevelToDefaultScore } from '../domain/cefrProgress.js';
+import type { ExamKind, ExamTask } from '../domain/exams.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { SCENARIO_SEEDS } from '../domain/scenarios.js';
 import { addSoundScore } from '../domain/sounds.js';
+import type { ExamAnswer, ExamReport } from '../integrations/examGrader.js';
 import {
   EMPTY_DAILY_USAGE,
   QUOTA_METRICS,
@@ -259,6 +261,24 @@ export interface ConversationSessionInput {
   feedbackJson?: unknown;
 }
 
+export interface ExamAttemptSummary {
+  id: string;
+  userId: string;
+  kind: ExamKind;
+  setId: string;
+  score: number | null;
+  cefr: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface ExamAttemptRecord extends ExamAttemptSummary {
+  /** The questions as they were asked: sets may change later. */
+  tasks: ExamTask[];
+  answers: ExamAnswer[];
+  report: ExamReport | null;
+}
+
 export interface TiloraStore extends QuotaPersistenceAdapter {
   upsertTelegramUser(params: {
     telegramId: bigint;
@@ -312,6 +332,22 @@ export interface TiloraStore extends QuotaPersistenceAdapter {
     desiredPlan: string;
     note?: string;
   }): Promise<{ id: string; totalCount: number }>;
+  createExamAttempt(input: {
+    userId: string;
+    kind: ExamKind;
+    setId: string;
+    tasks: ExamTask[];
+  }): Promise<ExamAttemptRecord>;
+  getExamAttempt(userId: string, id: string): Promise<ExamAttemptRecord | null>;
+  /** Newest first. */
+  listExamAttempts(userId: string, limit?: number): Promise<ExamAttemptSummary[]>;
+  /** Answers arrive side by side: each is a row of its own, and a repeated one replaces itself. */
+  saveExamAnswer(userId: string, attemptId: string, answer: ExamAnswer): Promise<void>;
+  finishExamAttempt(
+    userId: string,
+    id: string,
+    result: { report: ExamReport; score: number; cefr: string },
+  ): Promise<ExamAttemptRecord | null>;
   getWaitlistCount(): Promise<number>;
 }
 
@@ -868,6 +904,106 @@ export class PrismaTiloraStore implements TiloraStore {
     return res.count > 0;
   }
 
+  private mapExam(row: Prisma.ExamAttemptGetPayload<{ include: { answers: true } }>): ExamAttemptRecord {
+    return {
+      id: row.id,
+      userId: row.userId,
+      kind: row.kind as ExamKind,
+      setId: row.setId,
+      tasks: row.tasksJson as unknown as ExamTask[],
+      answers: row.answers.map((answer) => ({
+        taskId: answer.taskId,
+        transcript: answer.transcript,
+        seconds: answer.seconds,
+        rhythm: answer.rhythmJson as unknown as ExamAnswer['rhythm'],
+        clarityPct: answer.clarityPct,
+      })),
+      report: row.reportJson as unknown as ExamReport | null,
+      score: row.score,
+      cefr: row.cefr,
+      startedAt: row.startedAt.toISOString(),
+      finishedAt: row.finishedAt?.toISOString() ?? null,
+    };
+  }
+
+  public async createExamAttempt(input: {
+    userId: string;
+    kind: ExamKind;
+    setId: string;
+    tasks: ExamTask[];
+  }): Promise<ExamAttemptRecord> {
+    return this.mapExam(
+      await this.prisma.examAttempt.create({
+        data: {
+          userId: input.userId,
+          kind: input.kind,
+          setId: input.setId,
+          tasksJson: input.tasks as unknown as Prisma.InputJsonValue,
+        },
+        include: { answers: true },
+      }),
+    );
+  }
+
+  public async getExamAttempt(userId: string, id: string): Promise<ExamAttemptRecord | null> {
+    const row = await this.prisma.examAttempt.findFirst({
+      where: { id, userId },
+      include: { answers: { orderBy: { createdAt: 'asc' } } },
+    });
+    return row && this.mapExam(row);
+  }
+
+  public async listExamAttempts(userId: string, limit = 40): Promise<ExamAttemptSummary[]> {
+    const rows = await this.prisma.examAttempt.findMany({
+      where: { userId },
+      orderBy: { startedAt: 'desc' },
+      take: limit,
+      omit: { tasksJson: true, reportJson: true },
+    });
+    return rows.map((row) => ({
+      ...row,
+      kind: row.kind as ExamKind,
+      startedAt: row.startedAt.toISOString(),
+      finishedAt: row.finishedAt?.toISOString() ?? null,
+    }));
+  }
+
+  public async saveExamAnswer(
+    userId: string,
+    attemptId: string,
+    answer: ExamAnswer,
+  ): Promise<void> {
+    if (!(await this.prisma.examAttempt.count({ where: { id: attemptId, userId } }))) return;
+    const data = {
+      transcript: answer.transcript,
+      seconds: answer.seconds,
+      rhythmJson: (answer.rhythm ?? undefined) as Prisma.InputJsonValue | undefined,
+      clarityPct: answer.clarityPct,
+    };
+    await this.prisma.examAnswer.upsert({
+      where: { attemptId_taskId: { attemptId, taskId: answer.taskId } },
+      create: { attemptId, taskId: answer.taskId, ...data },
+      update: data,
+    });
+  }
+
+  public async finishExamAttempt(
+    userId: string,
+    id: string,
+    result: { report: ExamReport; score: number; cefr: string },
+  ): Promise<ExamAttemptRecord | null> {
+    await this.prisma.examAttempt.updateMany({
+      where: { id, userId, finishedAt: null },
+      data: {
+        reportJson: result.report as unknown as Prisma.InputJsonValue,
+        score: result.score,
+        cefr: result.cefr,
+        finishedAt: new Date(),
+      },
+    });
+    return this.getExamAttempt(userId, id);
+  }
+
   private toDailyUsage(row: DailyUsage | null): DailyUsage {
     const usage = { ...EMPTY_DAILY_USAGE };
     if (row) for (const metric of QUOTA_METRICS) usage[metric] = row[metric];
@@ -1070,6 +1206,7 @@ export class InMemoryTiloraStore implements TiloraStore {
   protected readonly chatThreads = new Map<string, ChatThreadRecord>();
   protected readonly vocabWords = new Map<string, UserVocabWordRecord>();
   protected readonly memoryProfiles = new Map<string, UserMemoryProfileRecord>();
+  protected readonly exams = new Map<string, ExamAttemptRecord>();
   protected readonly waitlist = new Map<
     string,
     { id: string; desiredPlan: string; note?: string }
@@ -1323,6 +1460,9 @@ export class InMemoryTiloraStore implements TiloraStore {
     }
     for (const [id, word] of this.vocabWords) {
       if (word.userId === userId) this.vocabWords.delete(id);
+    }
+    for (const [id, exam] of this.exams) {
+      if (exam.userId === userId) this.exams.delete(id);
     }
     for (const key of this.quotas.keys()) {
       if (key.startsWith(`${userId}:`)) this.quotas.delete(key);
@@ -1638,6 +1778,65 @@ export class InMemoryTiloraStore implements TiloraStore {
     this.onMutated();
     return record;
   }
+
+  public async createExamAttempt(input: {
+    userId: string;
+    kind: ExamKind;
+    setId: string;
+    tasks: ExamTask[];
+  }): Promise<ExamAttemptRecord> {
+    const exam: ExamAttemptRecord = {
+      ...structuredClone(input),
+      id: `exm_${randomUUID().slice(0, 12)}`,
+      answers: [],
+      report: null,
+      score: null,
+      cefr: null,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+    };
+    this.exams.set(exam.id, exam);
+    this.onMutated();
+    return structuredClone(exam);
+  }
+
+  public async getExamAttempt(userId: string, id: string): Promise<ExamAttemptRecord | null> {
+    const exam = this.exams.get(id);
+    return exam?.userId === userId ? structuredClone(exam) : null;
+  }
+
+  public async listExamAttempts(userId: string, limit = 40): Promise<ExamAttemptSummary[]> {
+    return [...this.exams.values()]
+      .filter((exam) => exam.userId === userId)
+      .reverse() // added in the order they were started
+      .slice(0, limit)
+      .map(({ tasks: _tasks, answers: _answers, report: _report, ...summary }) => summary);
+  }
+
+  public async saveExamAnswer(
+    userId: string,
+    attemptId: string,
+    answer: ExamAnswer,
+  ): Promise<void> {
+    const exam = this.exams.get(attemptId);
+    if (exam?.userId !== userId) return;
+    exam.answers = [...exam.answers.filter((a) => a.taskId !== answer.taskId), { ...answer }];
+    this.onMutated();
+  }
+
+  public async finishExamAttempt(
+    userId: string,
+    id: string,
+    result: { report: ExamReport; score: number; cefr: string },
+  ): Promise<ExamAttemptRecord | null> {
+    const exam = this.exams.get(id);
+    if (exam?.userId !== userId) return null;
+    if (!exam.finishedAt) {
+      Object.assign(exam, structuredClone(result), { finishedAt: new Date().toISOString() });
+      this.onMutated();
+    }
+    return structuredClone(exam);
+  }
 }
 
 interface PersistedSnapshot {
@@ -1649,6 +1848,7 @@ interface PersistedSnapshot {
   chatThreads: ChatThreadRecord[];
   vocabWords?: UserVocabWordRecord[];
   memoryProfiles?: UserMemoryProfileRecord[];
+  exams?: ExamAttemptRecord[];
   waitlist: Array<[string, { id: string; desiredPlan: string; note?: string }]>;
 }
 
@@ -1715,6 +1915,9 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
       for (const m of data.memoryProfiles ?? []) {
         this.memoryProfiles.set(m.userId, m);
       }
+      for (const exam of data.exams ?? []) {
+        this.exams.set(exam.id, exam);
+      }
       for (const [uid, wl] of data.waitlist ?? []) {
         this.waitlist.set(uid, wl);
       }
@@ -1737,6 +1940,7 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
       chatThreads: Array.from(this.chatThreads.values()),
       vocabWords: Array.from(this.vocabWords.values()),
       memoryProfiles: Array.from(this.memoryProfiles.values()),
+      exams: Array.from(this.exams.values()),
       waitlist: Array.from(this.waitlist.entries()),
     };
 

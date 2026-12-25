@@ -51,6 +51,7 @@ export interface DailyQuota {
   voiceSecUsed: number;
   accentTestsRemaining: number;
   voiceSecRemaining: number;
+  examsRemaining: number;
   isPro: boolean;
 }
 
@@ -269,6 +270,74 @@ export interface LearnerMemoryProfile {
   analyzedTurnsCount: number;
   lastAnalyzedAt: string | null;
   updatedAt: string;
+}
+
+export type ExamKind = 'MULTILEVEL' | 'IELTS';
+
+export interface ExamTask {
+  id: string;
+  part: string;
+  question: string;
+  points?: string[];
+  arguments?: { for: string[]; against: string[] };
+  pictures?: Array<{ id: string; shows: string }>;
+  prepSec: number;
+  answerSec: number;
+}
+
+export interface ExamAnswer {
+  taskId: string;
+  transcript: string;
+  seconds: number;
+  rhythm: { talkSec: number; longPauses: number; wordsPerMin: number | null } | null;
+  clarityPct: number | null;
+}
+
+export interface ExamReport {
+  score: number;
+  certificate: 'B1' | 'B2' | 'C1' | null;
+  cefr: string;
+  marks: Record<string, number> | null;
+  criteria: {
+    fluency: number;
+    vocabulary: number;
+    grammar: number;
+    pronunciation: number | null;
+  } | null;
+  clarityPct: number | null;
+  pace: {
+    talkSec: number;
+    allowedSec: number;
+    longPauses: number;
+    longestPauseSec: number;
+    wordsPerMin: number | null;
+  };
+  summary: string;
+  strong: string[];
+  improve: Array<{ title: string; advice: string }>;
+  mistakes: Array<{
+    taskId: string;
+    said: string;
+    correct: string;
+    why: string;
+    kind: 'grammar' | 'word';
+  }>;
+  better: { taskId: string; text: string } | null;
+}
+
+export interface ExamSummary {
+  id: string;
+  kind: ExamKind;
+  score: number | null;
+  cefr: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface ExamAttempt extends ExamSummary {
+  tasks: ExamTask[];
+  answers: ExamAnswer[];
+  report: ExamReport | null;
 }
 
 export interface UsedLearnedWordChip {

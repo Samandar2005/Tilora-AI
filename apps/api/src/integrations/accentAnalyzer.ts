@@ -438,6 +438,62 @@ export async function analyzeAccent(params: {
   });
 }
 
+export interface VoiceRating {
+  /** 0-100: how clear the speech was. */
+  score: number;
+  sounds: RuleScore[];
+  provider: string;
+}
+
+/**
+ * Rates the pronunciation of a free answer of up to 30 seconds. Throws
+ * `PronunciationUnavailableError` when nothing can listen to it.
+ */
+export async function rateVoice(params: {
+  wav: Buffer;
+  /** What was said in the clip, from speech recognition. */
+  said: string;
+  question: string;
+  targetAccent: AccentTarget;
+  uiLang: UiLang;
+  sessionUuid: string;
+}): Promise<VoiceRating> {
+  if (isAzureF0Configured() && !azureQuotaTracker.isNearMonthlyLimit()) {
+    try {
+      const measured = await assessPronunciationWithAzureF0({
+        wavBuffer: params.wav,
+        referenceText: params.said,
+        isTranscript: true,
+        targetAccent: params.targetAccent,
+      });
+      if (!measured) throw new NoSpeechError();
+      return {
+        score: measured.score,
+        sounds: measured.words.flatMap((w) =>
+          w.sounds.flatMap((s) => (s.ruleId ? [{ ruleId: s.ruleId, score: s.score }] : [])),
+        ),
+        provider: 'azure-f0',
+      };
+    } catch (err) {
+      if (err instanceof NoSpeechError) throw err;
+      console.warn('[AccentAnalyzer] Azure F0 ishlamadi:', err instanceof Error ? err.message : err);
+    }
+  }
+  const heard = await analyzeAccentWithGeminiNativeAudio({
+    audioBuffer: params.wav,
+    mimeType: 'audio/wav',
+    expectedTextOrPrompt: params.question,
+    targetAccent: params.targetAccent,
+    uiLang: params.uiLang,
+    sessionUuid: params.sessionUuid,
+  });
+  return {
+    score: Math.round(heard.intelligibility_pct),
+    sounds: heard.sounds,
+    provider: heard.accentProvider,
+  };
+}
+
 /** Sends the clip to Azure as WAV and wipes the converted copy right after. */
 async function measureWithAzure(
   params: Parameters<typeof analyzeAccent>[0],

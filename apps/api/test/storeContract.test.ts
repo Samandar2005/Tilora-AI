@@ -4,8 +4,10 @@ import { join } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { handleTelegramUpdate } from '../src/bot/telegramBot.js';
+import { EXAM_SETS } from '../src/domain/exams.js';
 import { SCENARIO_SEEDS } from '../src/domain/scenarios.js';
 import { seedScenarios } from '../src/domain/seedScenarios.js';
+import type { ExamAnswer, ExamReport } from '../src/integrations/examGrader.js';
 import { QuotaGuard } from '../src/services/quotaGuard.js';
 import {
   FileBackedTiloraStore,
@@ -235,6 +237,58 @@ describe.each([
       });
     });
 
+    it('keeps an exam with answers that arrive side by side', async () => {
+      const [user, other] = [await createAccount(), await createAccount()];
+      const [set] = EXAM_SETS;
+      const exam = await store.createExamAttempt({
+        userId: user.id,
+        kind: set.kind,
+        setId: set.id,
+        tasks: set.tasks,
+      });
+      const answer = (taskId: string, transcript: string): ExamAnswer => ({
+        taskId,
+        transcript,
+        seconds: 12,
+        rhythm: {
+          talkSec: 10,
+          startSec: 1,
+          longPauses: 0,
+          longestPauseSec: 0.4,
+          silencePct: 8,
+          wordsPerMin: 110,
+        },
+        clarityPct: taskId === '2-1' ? 81 : null,
+      });
+      await Promise.all(
+        set.tasks.map((task) => store.saveExamAnswer(user.id, exam.id, answer(task.id, 'first'))),
+      );
+      await store.saveExamAnswer(user.id, exam.id, answer('2-1', 'second'));
+      await store.saveExamAnswer(other.id, exam.id, answer('3-1', 'not mine'));
+
+      const running = await opened.reopen().getExamAttempt(user.id, exam.id);
+      expect(running?.tasks).toEqual(set.tasks);
+      expect(running?.answers).toHaveLength(set.tasks.length);
+      expect(running?.answers.find((a) => a.taskId === '2-1')).toEqual(answer('2-1', 'second'));
+      expect(running?.answers.find((a) => a.taskId === '3-1')?.transcript).toBe('first');
+      expect(running).toMatchObject({ report: null, score: null, finishedAt: null });
+      expect(await store.getExamAttempt(other.id, exam.id)).toBeNull();
+
+      const report = { score: 57, summary: 'Yaxshi' } as ExamReport;
+      const done = await store.finishExamAttempt(user.id, exam.id, { report, score: 57, cefr: 'B2' });
+      expect(done).toMatchObject({ report, score: 57, cefr: 'B2' });
+      expect(done?.finishedAt).toBeTruthy();
+      // The first result stays
+      await store.finishExamAttempt(user.id, exam.id, { report, score: 1, cefr: 'A1' });
+      await store.createExamAttempt({ userId: user.id, kind: 'IELTS', setId: 'x', tasks: [] });
+      const list = await opened.reopen().listExamAttempts(user.id);
+      expect(list.map((item) => [item.kind, item.score])).toEqual([
+        ['IELTS', null],
+        ['MULTILEVEL', 57],
+      ]);
+      expect(await store.listExamAttempts(other.id)).toEqual([]);
+    });
+
     it('turns the Pro plan on and off', async () => {
       const user = await createAccount({ isPro: true });
       expect((await store.getUserById(user.id))?.isPro).toBe(true);
@@ -260,6 +314,7 @@ describe.each([
           meaningLocalized: 'ishonchli',
         });
         await store.upsertPhonemeStat(id, 1, 50);
+        await store.createExamAttempt({ userId: id, kind: 'IELTS', setId: 'x', tasks: [] });
         await store.incrementDailyUsage(id, DAY, 'textTurnsUsed', 1);
         await store.addWaitlistEntry({ userId: id, desiredPlan: 'UZ_MONTHLY' });
         await store.createConversationSession({
@@ -280,10 +335,12 @@ describe.each([
       expect(await after.listChatThreads(gone.id)).toEqual([]);
       expect(await after.listVocabWords(gone.id)).toEqual([]);
       expect(await after.listPhonemeStats(gone.id)).toEqual([]);
+      expect(await after.listExamAttempts(gone.id)).toEqual([]);
       expect((await after.getDailyQuota(gone.id, DAY)).textTurnsUsed).toBe(0);
       expect(await after.getWaitlistCount()).toBe(waiting - 1);
       expect(await after.listChatThreads(stays.id)).toHaveLength(1);
       expect(await after.listVocabWords(stays.id)).toHaveLength(1);
+      expect(await after.listExamAttempts(stays.id)).toHaveLength(1);
       expect((await after.getUserById(stays.id))?.id).toBe(stays.id);
     });
 

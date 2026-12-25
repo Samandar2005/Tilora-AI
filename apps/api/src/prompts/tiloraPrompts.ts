@@ -3,7 +3,7 @@ import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 
 export type ExamType = 'DTM_CEFR' | 'IELTS';
 
-const UI_LANG_LABELS: Record<UiLang, string> = {
+export const UI_LANG_LABELS: Record<UiLang, string> = {
   uz_latn: "O'zbek tili (Lotin alifbosida)",
   uz_cyrl: 'Ўзбек тили (Кирилл алифбосида)',
   ru: 'Русский язык',

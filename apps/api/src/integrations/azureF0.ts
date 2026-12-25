@@ -134,6 +134,8 @@ export const AZURE_PRONUNCIATION_MAX_SEC = 30;
 export async function assessPronunciationWithAzureF0(params: {
   wavBuffer: Buffer;
   referenceText: string;
+  /** The text is what was heard, not a sentence to read: words cannot be missing from it. */
+  isTranscript?: boolean;
   targetAccent: AccentTarget;
   timeoutMs?: number;
 }): Promise<MeasuredPronunciation | null> {
@@ -147,7 +149,7 @@ export async function assessPronunciationWithAzureF0(params: {
     GradingSystem: 'HundredMark',
     Granularity: 'Phoneme',
     Dimension: 'Comprehensive',
-    EnableMiscue: true,
+    EnableMiscue: !params.isTranscript,
     // Azure tells which sound was said instead only in American English
     ...(locale === 'en-US' ? { NBestPhonemeCount: 5 } : {}),
   };

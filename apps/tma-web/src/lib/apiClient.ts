@@ -8,6 +8,9 @@ import type {
   DailyQuota,
   DailyVocabPayload,
   DiagnosticSentence,
+  ExamAttempt,
+  ExamKind,
+  ExamSummary,
   LearnerMemoryProfile,
   LiveVoiceCoachResponse,
   PhonemeStat,
@@ -15,6 +18,7 @@ import type {
   ScenarioItem,
   UiLang,
   UserProfile,
+  UserProgressSnapshot,
   UserVocabWord,
   VocabReviewGrade,
   VocabReviewMeta,
@@ -682,4 +686,54 @@ export async function refreshLearnerMemory(
   token: string,
 ): Promise<{ memory: LearnerMemoryProfile | null }> {
   return apiRequest('/api/v1/memory/analyze', { method: 'POST', body: JSON.stringify({}) }, token);
+}
+
+export async function fetchExams(
+  token: string,
+): Promise<{ results: ExamSummary[]; unfinished: ExamSummary[] }> {
+  return apiRequest('/api/v1/exams', { method: 'GET' }, token);
+}
+
+export async function fetchExam(token: string, id: string): Promise<ExamAttempt> {
+  const data = await apiRequest<{ exam: ExamAttempt }>(
+    `/api/v1/exams/${encodeURIComponent(id)}`,
+    { method: 'GET' },
+    token,
+  );
+  return data.exam;
+}
+
+/** Opens a new exam, or the interrupted one of the same kind. */
+export async function startExam(
+  token: string,
+  kind: ExamKind,
+): Promise<{ exam: ExamAttempt; quota: DailyQuota }> {
+  return apiRequest('/api/v1/exams', { method: 'POST', body: JSON.stringify({ kind }) }, token);
+}
+
+export async function sendExamAnswer(
+  token: string,
+  examId: string,
+  taskId: string,
+  clip: Blob,
+): Promise<{ heard: boolean }> {
+  const form = new FormData();
+  form.append('taskId', taskId);
+  form.append('audio', clip, 'answer.wav');
+  return apiRequest(
+    `/api/v1/exams/${encodeURIComponent(examId)}/answers`,
+    { method: 'POST', body: form },
+    token,
+  );
+}
+
+export async function finishExam(
+  token: string,
+  examId: string,
+): Promise<{ exam: ExamAttempt; userProgress: UserProgressSnapshot | null }> {
+  return apiRequest(
+    `/api/v1/exams/${encodeURIComponent(examId)}/finish`,
+    { method: 'POST', body: JSON.stringify({}) },
+    token,
+  );
 }

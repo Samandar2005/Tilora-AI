@@ -208,6 +208,7 @@ describe('Practice screens', () => {
           ...common,
           user: { ...user, isPro },
           uiLang: 'en',
+          quota,
           scenarios: [scene('free', true), scene('paid', false)],
           onQuotaUpdated: nothing,
           onProgressUpdated: nothing,

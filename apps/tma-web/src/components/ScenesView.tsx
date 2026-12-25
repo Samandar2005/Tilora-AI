@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import {
   ApiError,
   fetchChatThreadDetail,
   fetchChatThreads,
+  fetchExam,
+  fetchExams,
   saveChatThread,
   sendRoleplayTurn,
   sendRoleplayVoiceTurn,
@@ -11,6 +13,8 @@ import {
 } from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
 import { moveTo } from '../lib/motion.ts';
+import { dayText } from '../lib/profileHelpers.ts';
+import { split } from '../lib/split.tsx';
 import type { SolidName } from '../lib/solids.ts';
 import { startMicRecording, type ActiveMicSession } from '../lib/audioRecorder.ts';
 import {
@@ -27,6 +31,9 @@ import type {
   AccentTarget,
   ChatThreadSummary,
   DailyQuota,
+  ExamAttempt,
+  ExamKind,
+  ExamSummary,
   ScenarioItem,
   SessionMode,
   UiLang,
@@ -39,12 +46,16 @@ import { useSilkSignal } from './Silk.tsx';
 import { ListenButton } from './ui.tsx';
 import { VoiceDock } from './VoiceDock.tsx';
 
+const ExamView = split(() => import('./ExamView.tsx').then((m) => m.ExamView));
+const ExamReportView = split(() => import('./ExamReport.tsx').then((m) => m.ExamReportView));
+
 interface ScenesViewProps {
   token: string;
   user: UserProfile;
   uiLang: UiLang;
   targetAccent: AccentTarget;
   scenarios: ScenarioItem[];
+  quota: DailyQuota | null;
   accountButton: ReactNode;
   onQuotaUpdated: (q: DailyQuota) => void;
   onProgressUpdated: (p: UserProgressSnapshot) => void;
@@ -75,12 +86,48 @@ export function ScenesView(props: ScenesViewProps) {
   const [active, setActive] = useState<ScenarioItem | null>(null);
   /** The one card whose thing moves: there is one 3D canvas, and one place to look at. */
   const [liveSlug, setLiveSlug] = useState<string | null>(null);
+  const [examKind, setExamKind] = useState<ExamKind | null>(null);
+  const [report, setReport] = useState<ExamAttempt | null>(null);
+  const [exams, setExams] = useState<{ results: ExamSummary[]; unfinished: ExamSummary[] }>({
+    results: [],
+    unfinished: [],
+  });
 
+  const refreshExams = () => fetchExams(props.token).then(setExams, () => undefined);
   const refreshSaved = () =>
     fetchChatThreads(props.token, 'roleplay').then(setSaved, () => undefined);
   useEffect(() => {
     void refreshSaved();
+    void refreshExams();
   }, [props.token, props.user.id]);
+
+  if (examKind || report) {
+    const leave = () => {
+      void refreshExams();
+      moveTo(() => {
+        setExamKind(null);
+        setReport(null);
+      });
+    };
+    const common = { token: props.token, uiLang: props.uiLang, targetAccent: props.targetAccent };
+    return (
+      <Suspense>
+        {examKind ? (
+          <ExamView
+            {...common}
+            kind={examKind}
+            isContinued={exams.unfinished.some((exam) => exam.kind === examKind)}
+            onQuotaUpdated={props.onQuotaUpdated}
+            onProgressUpdated={props.onProgressUpdated}
+            onOpenWaitlist={props.onOpenWaitlist}
+            onBack={leave}
+          />
+        ) : (
+          report && <ExamReportView {...common} exam={report} onBack={leave} />
+        )}
+      </Suspense>
+    );
+  }
 
   if (active) {
     return (
@@ -96,7 +143,7 @@ export function ScenesView(props: ScenesViewProps) {
   }
 
   const groups: Array<{ title: string; modes: SessionMode[] }> = [
-    { title: t.groupExam, modes: ['IELTS', 'DTM_CEFR'] },
+    { title: t.examPractice, modes: ['IELTS', 'DTM_CEFR'] },
     { title: t.groupDispatch, modes: ['DISPATCH'] },
     { title: t.groupVisa, modes: ['VISA'] },
     { title: t.groupOther, modes: ['ROLEPLAY', 'FREE_TALK'] },
@@ -111,6 +158,23 @@ export function ScenesView(props: ScenesViewProps) {
         </div>
         {props.accountButton}
       </header>
+
+      <ExamHall
+        t={t}
+        uiLang={props.uiLang}
+        onLocked={props.onOpenWaitlist}
+        quota={props.quota}
+        exams={exams}
+        onStart={(kind) => {
+          void ExamView.preload().then(() => moveTo(() => setExamKind(kind)));
+        }}
+        onOpen={(id) => {
+          void Promise.all([fetchExam(props.token, id), ExamReportView.preload()]).then(
+            ([exam]) => moveTo(() => setReport(exam)),
+            () => undefined,
+          );
+        }}
+      />
 
       {props.scenarios.length === 0 && (
         <div className="stack" role="status" aria-label={t.loading}>
@@ -139,6 +203,80 @@ export function ScenesView(props: ScenesViewProps) {
         );
       })}
     </div>
+  );
+}
+
+/** The two full exams, and what came out of the earlier ones. */
+function ExamHall(props: {
+  t: TranslationPack;
+  uiLang: UiLang;
+  quota: DailyQuota | null;
+  exams: { results: ExamSummary[]; unfinished: ExamSummary[] };
+  onStart: (kind: ExamKind) => void;
+  onOpen: (id: string) => void;
+  onLocked: () => void;
+}) {
+  const { t, exams } = props;
+  const [showAll, setShowAll] = useState(false);
+  const kinds = [
+    ['MULTILEVEL', t.examCertificate, t.examCertificateSub, 'diploma'],
+    ['IELTS', t.examIelts, t.examIeltsSub, 'headset'],
+  ] as const;
+  const usedUp = props.quota?.examsRemaining === 0;
+  return (
+    <section className="section">
+      <h2>{t.examHall}</h2>
+      <div className="exam-hall">
+        {kinds.map(([kind, title, sub, solid]) => {
+          const isOpen = exams.unfinished.some((exam) => exam.kind === kind);
+          return (
+            <button
+              key={kind}
+              type="button"
+              onClick={() => (usedUp && !isOpen ? props.onLocked() : props.onStart(kind))}
+            >
+              <span className="exam-hall-thing">
+                <Model subject={{ solid }} />
+              </span>
+              <strong>{title}</strong>
+              <span>{sub}</span>
+              <em>{isOpen ? t.examContinue : usedUp ? t.examTomorrow : t.examStart}</em>
+            </button>
+          );
+        })}
+      </div>
+      {exams.results.length > 0 && (
+        <div className="exam-results">
+          <h3>{t.examResults}</h3>
+          <div className="rows">
+            {exams.results.slice(0, showAll ? 40 : 3).map((exam) => (
+              <button
+                key={exam.id}
+                type="button"
+                className="row"
+                onClick={() => props.onOpen(exam.id)}
+              >
+                <b className="exam-result num">
+                  {exam.kind === 'IELTS' ? exam.score?.toFixed(1) : exam.score}
+                </b>
+                <span className="row-main">
+                  <strong>{exam.kind === 'IELTS' ? t.examIelts : t.examCertificate}</strong>
+                  <span>
+                    {exam.cefr} · {dayText(exam.finishedAt ?? exam.startedAt, props.uiLang)}
+                  </span>
+                </span>
+                <Icon name="right" />
+              </button>
+            ))}
+          </div>
+          {exams.results.length > 3 && !showAll && (
+            <button type="button" className="btn plain small" onClick={() => setShowAll(true)}>
+              {t.filterAll}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 

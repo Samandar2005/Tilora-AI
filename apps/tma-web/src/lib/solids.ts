@@ -13,8 +13,8 @@ import {
   type Program,
 } from './gpu.ts';
 
-type Triple = [number, number, number];
-interface Part {
+export type Triple = [number, number, number];
+export interface Part {
   at: Triple;
   size: Triple;
   /** Roundness up and around (0.15 is a block, 1 a ball), and how wide the top is. */
@@ -27,32 +27,32 @@ interface Part {
 }
 type Extra = Partial<Pick<Part, 'form' | 'turn' | 'dye' | 'gloss' | 'size'>>;
 
-const LAPIS = '#2c42dc';
-const NIGHT = '#141d6b';
-const IVORY = '#fff8ea';
-const SAFFRON = '#ffb01c';
-const POMEGRANATE = '#e2234f';
-const SKY = '#a9b8ff';
-const INK = '#1a2050';
-const STEEL = '#cdd5ff';
-const TURQUOISE = '#16b1b4';
-const SAND = '#f0cd96';
-const WOOD = '#b9743a';
+export const LAPIS = '#2c42dc';
+export const NIGHT = '#141d6b';
+export const IVORY = '#fff8ea';
+export const SAFFRON = '#ffb01c';
+export const POMEGRANATE = '#e2234f';
+export const SKY = '#a9b8ff';
+export const INK = '#1a2050';
+export const STEEL = '#cdd5ff';
+export const TURQUOISE = '#16b1b4';
+export const SAND = '#f0cd96';
+export const WOOD = '#b9743a';
 
-const box = (x: number, y: number, z: number, w: number, h: number, d: number, color: string, more: Extra = {}): Part => ({
+export const box = (x: number, y: number, z: number, w: number, h: number, d: number, color: string, more: Extra = {}): Part => ({
   at: [x, y, z], size: [w, h, d], form: [0.16, 0.16, 1], color, ...more,
 }); // prettier-ignore
 /** Upright cylinder; a third number of `form` below 1 makes it a cone. */
-const tube = (x: number, y: number, z: number, r: number, h: number, color: string, more: Extra = {}): Part => ({
+export const tube = (x: number, y: number, z: number, r: number, h: number, color: string, more: Extra = {}): Part => ({
   at: [x, y, z], size: [r, h, r], form: [0.14, 1, 1], color, ...more,
 }); // prettier-ignore
 /** Cylinder that faces the viewer. */
-const disc = (x: number, y: number, z: number, r: number, d: number, color: string, more: Extra = {}): Part =>
+export const disc = (x: number, y: number, z: number, r: number, d: number, color: string, more: Extra = {}): Part =>
   tube(x, y, z, r, d, color, { turn: [Math.PI / 2, 0, 0], ...more }); // prettier-ignore
-const ball = (x: number, y: number, z: number, r: number, color: string, more: Extra = {}): Part => ({
+export const ball = (x: number, y: number, z: number, r: number, color: string, more: Extra = {}): Part => ({
   at: [x, y, z], size: [r, r, r], form: [1, 1, 1], color, gloss: 0.7, ...more,
 }); // prettier-ignore
-const each = <T>(list: T[], make: (item: T, i: number) => Part | Part[]): Part[] =>
+export const each = <T>(list: T[], make: (item: T, i: number) => Part | Part[]): Part[] =>
   list.flatMap(make);
 
 export const SOLIDS = {
@@ -290,6 +290,57 @@ export const SOLIDS = {
     box(0.21, -0.14, 0.15, 0.24, 0.035, 0.014, INK, { turn: [0, 0, -0.18] }),
     box(0.17, -0.27, 0.15, 0.17, 0.026, 0.014, SKY, { turn: [0, 0, -0.18] }),
   ],
+  diploma: [
+    box(0, 0.04, -0.02, 0.74, 0.52, 0.03, IVORY, { turn: [0, 0.14, 0.07] }),
+    ...each([0.43, -0.35], (y) =>
+      box(-0.02 - y * 0.07, y, 0.02, 0.7, 0.055, 0.016, IVORY, { turn: [0, 0.14, 0.07], dye: 7 }),
+    ),
+    box(-0.03, 0.24, 0.03, 0.34, 0.045, 0.012, LAPIS, { turn: [0, 0.14, 0.07] }),
+    box(-0.02, 0.09, 0.03, 0.5, 0.02, 0.012, SKY, { turn: [0, 0.14, 0.07] }),
+    box(-0.01, 0.0, 0.03, 0.42, 0.02, 0.012, SKY, { turn: [0, 0.14, 0.07] }),
+    box(0.38, -0.42, 0.08, 0.05, 0.16, 0.014, POMEGRANATE, { turn: [0, 0.14, 0.32] }),
+    box(0.54, -0.42, 0.08, 0.05, 0.16, 0.014, POMEGRANATE, { turn: [0, 0.14, -0.28] }),
+    ...each([0, 1, 2, 3, 4, 5, 6, 7], (i) =>
+      ball(
+        0.46 + 0.14 * Math.cos(i * 0.785),
+        -0.24 + 0.14 * Math.sin(i * 0.785),
+        0.1,
+        0.055,
+        SAFFRON,
+        {
+          size: [0.055, 0.055, 0.03],
+        },
+      ),
+    ),
+    disc(0.46, -0.24, 0.11, 0.15, 0.035, SAFFRON, { gloss: 1 }),
+    disc(0.46, -0.24, 0.15, 0.095, 0.02, POMEGRANATE, { gloss: 0.9 }),
+  ],
+  headset: [
+    ...each([-4, -3, -2, -1, 0, 1, 2, 3, 4], (i) =>
+      box(
+        0.58 * Math.sin(i * 0.36),
+        0.02 + 0.58 * Math.cos(i * 0.36),
+        0,
+        0.135,
+        0.05,
+        0.1,
+        i % 4 === 0 && i !== 0 ? SAFFRON : LAPIS,
+        {
+          form: [0.4, 0.4, 1],
+          turn: [0, 0, -i * 0.36],
+          gloss: 0.9,
+        },
+      ),
+    ),
+    ...each([-1, 1], (side) => [
+      disc(side * 0.6, -0.16, 0, 0.27, 0.09, LAPIS, { turn: [0, 0, Math.PI / 2], gloss: 0.9 }),
+      disc(side * 0.5, -0.16, 0, 0.25, 0.07, INK, { turn: [0, 0, Math.PI / 2], form: [0.5, 1, 1] }),
+      disc(side * 0.69, -0.16, 0, 0.17, 0.03, IVORY, { turn: [0, 0, Math.PI / 2], gloss: 0.8 }),
+    ]),
+    tube(-0.56, -0.42, 0.16, 0.026, 0.12, STEEL, { turn: [0.9, 0.2, 0], gloss: 1 }),
+    tube(-0.4, -0.52, 0.32, 0.026, 0.16, STEEL, { turn: [1.57, 1.1, 0], gloss: 1 }),
+    ball(-0.22, -0.52, 0.41, 0.085, POMEGRANATE, { size: [0.11, 0.075, 0.075], gloss: 0.8 }),
+  ],
 } satisfies Record<string, Part[]>;
 
 export type SolidName = keyof typeof SOLIDS;
@@ -380,9 +431,9 @@ void main() {
 }`;
 
 const UNIFORMS = ['uParts', 'uTurn', 'uAspect', 'uGrow'] as const;
-type Kit = Program<(typeof UNIFORMS)[number]>;
+export type SolidKit = Program<(typeof UNIFORMS)[number]>;
 
-export const prepareSolids = oncePerGpu<Kit>(({ gl }) =>
+export const prepareSolids = oncePerGpu<SolidKit>(({ gl }) =>
   compile(gl, { vertex: VERTEX, fragment: FRAGMENT, uniforms: UNIFORMS }, [48, 20]),
 );
 
@@ -392,21 +443,27 @@ function paintOf(hex: string): Triple {
   return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
+const NUMBERS = 20; // for one part: five vectors of four
+
+/** Parts as the shader reads them. The first one is only a shadow, as dark as `shadow` says. */
+export function packParts(parts: Part[], shadow: number): Float32Array {
+  return new Float32Array(
+    parts.flatMap((part, i) => [
+      ...part.at, part.gloss ?? 0.35,
+      ...part.size, part.dye ?? 0,
+      ...part.form, i === 0 ? shadow : 0,
+      ...(part.turn ?? [0, 0, 0]), 0,
+      ...paintOf(part.color), 0,
+    ]),
+  ); // prettier-ignore
+}
+
 const packed = new Map<SolidName, Float32Array>();
-/** A thing as the shader reads it, its shadow on the ground first. */
 function pack(name: SolidName): Float32Array {
   let numbers = packed.get(name);
   if (!numbers) {
     const ground = tube(0, -0.62, 0.05, 1, 0.002, INK, { size: [1.18, 0.002, 0.86] });
-    numbers = new Float32Array(
-      [ground, ...(SOLIDS[name] as Part[])].flatMap((part, i) => [
-        ...part.at, part.gloss ?? 0.35,
-        ...part.size, part.dye ?? 0,
-        ...part.form, i === 0 ? 0.42 : 0,
-        ...(part.turn ?? [0, 0, 0]), 0,
-        ...paintOf(part.color), 0,
-      ]),
-    ); // prettier-ignore
+    numbers = packParts([ground, ...(SOLIDS[name] as Part[])], 0.42);
     packed.set(name, numbers);
   }
   return numbers;
@@ -416,10 +473,11 @@ function pack(name: SolidName): Float32Array {
 const YAW = -0.46;
 const PITCH = 0.24;
 
-function draw(
+/** Draws packed parts. More than fit into one drawing are drawn in several. */
+export function drawParts(
   gl: WebGL2RenderingContext,
-  kit: Kit,
-  name: SolidName,
+  kit: SolidKit,
+  parts: Float32Array,
   view: { yaw: number; pitch: number; grow: number; aspect: number },
 ): void {
   const { at } = kit;
@@ -428,15 +486,17 @@ function draw(
   gl.uniform1f(at.uAspect, view.aspect);
   gl.uniform1f(at.uGrow, view.grow);
   gl.enable(gl.DEPTH_TEST);
-  const parts = pack(name);
-  gl.uniform4fv(at.uParts, parts);
-  kit.draw(parts.length / 20);
+  for (let from = 0; from < parts.length; from += MAX_PARTS * NUMBERS) {
+    const some = parts.subarray(from, from + MAX_PARTS * NUMBERS);
+    gl.uniform4fv(at.uParts, some);
+    kit.draw(some.length / NUMBERS);
+  }
 }
 
 /** Lets a thing turn slowly in `host`; the finger can turn it too. */
 export function showSolid(
   host: HTMLElement,
-  kit: Kit,
+  kit: SolidKit,
   name: SolidName,
   options: { still: boolean; onLost: () => void },
 ): (() => void) | null {
@@ -461,7 +521,12 @@ export function showSolid(
       pitch += (toPitch - pitch) * follow;
       // A small hop when it comes alive
       const grow = 1 + 0.09 * Math.exp(-seconds * 4) * Math.sin(seconds * 13);
-      draw(gpu.gl, kit, name, { yaw, pitch, grow: options.still ? 1 : grow, aspect });
+      drawParts(gpu.gl, kit, pack(name), {
+        yaw,
+        pitch,
+        grow: options.still ? 1 : grow,
+        aspect,
+      });
     },
   });
   if (!takeDown) {
@@ -474,10 +539,10 @@ export function showSolid(
   };
 }
 
-export function photographSolid(target: HTMLCanvasElement, kit: Kit, name: SolidName): void {
+export function photographSolid(target: HTMLCanvasElement, kit: SolidKit, name: SolidName): void {
   const gpu = openGpu();
   if (!gpu) return;
   photograph(gpu, target, ({ aspect }) =>
-    draw(gpu.gl, kit, name, { yaw: YAW, pitch: PITCH, grow: 1, aspect }),
+    drawParts(gpu.gl, kit, pack(name), { yaw: YAW, pitch: PITCH, grow: 1, aspect }),
   );
 }

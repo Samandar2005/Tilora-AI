@@ -32,7 +32,11 @@ import {
 } from './domain/phonetics.js';
 import { averageByRule, type RuleScore } from './domain/sounds.js';
 import { recallTalk, RECENT_TALK_LINES } from './domain/talkMemory.js';
-import { analyzeAccent, type AccentAnalysisResult } from './integrations/accentAnalyzer.js';
+import {
+  analyzeAccent,
+  rateVoice,
+  type AccentAnalysisResult,
+} from './integrations/accentAnalyzer.js';
 import { isAzureF0Configured } from './integrations/azureF0.js';
 import { parseJsonClean } from './integrations/jsonExtractor.js';
 import {
@@ -61,6 +65,8 @@ import {
 } from './integrations/zeroBudgetRouter.js';
 import { audioProviderCooldown, llmProviderCooldown } from './integrations/providerCooldown.js';
 import { buildExamExaminerPrompt, buildRoleplayPrompt } from './prompts/tiloraPrompts.js';
+import { registerExamRoutes } from './routes/examRoutes.js';
+import type { RouteKit } from './routes/routeKit.js';
 import {
   createAnonymousSessionUuid,
   registerPiiIdentity,
@@ -101,6 +107,7 @@ export interface ServerDeps {
   generateLlmFn?: typeof generateWithFallback;
   analyzeMemoryFn?: typeof analyzeAndUpdateLearnerMemory;
   measureAudioFn?: typeof measureAudioSeconds;
+  rateVoiceFn?: typeof rateVoice;
   /** `null` turns password recovery by email off. */
   sendMail?: SendMail | null;
 }
@@ -2037,6 +2044,24 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const memory = await memoryFn(deps.store, claims.sub, { generateFn: llmFn });
     return { memory };
   });
+
+  const kit: RouteKit = {
+    store: deps.store,
+    quotaGuard: deps.quotaGuard,
+    requireAuth,
+    requireUser: async (req) => {
+      const claims = await requireAuth(req);
+      const user = await loadUser(claims.sub);
+      if (!user) throw unauthorized('Akkaunt topilmadi, iltimos qayta kiring.');
+      return user;
+    },
+    measureTurnAudio,
+    recordSounds,
+    transcribe: sttFn,
+    generate: llmFn,
+    rateVoice: deps.rateVoiceFn ?? rateVoice,
+  };
+  registerExamRoutes(app, kit);
 
   return app;
 }

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { prefersFlat, reducesMotion } from '../lib/motion.ts';
+import type { PictureName } from '../lib/pictures.ts';
 import type { SolidName } from '../lib/solids.ts';
 
 export type Subject =
   | { solid: SolidName }
+  /** A whole scene, for exam questions about pictures. It is only ever photographed. */
+  | { picture: PictureName }
   /** `pose` picks one position of a pair such as /w/ and /v/; without it both are shown in turn. */
   | { mouth: number; pose?: number | null; /** Fills small places. */ close?: boolean };
 
@@ -43,6 +46,13 @@ async function takePhoto(target: HTMLCanvasElement, subject: Subject): Promise<b
     const { photographSolid, prepareSolids } = await import('../lib/solids.ts');
     const kit = await prepareSolids();
     if (kit) develop = (picture) => photographSolid(picture, kit, subject.solid);
+  } else if ('picture' in subject) {
+    const [{ photographPicture }, { prepareSolids }] = await Promise.all([
+      import('../lib/pictures.ts'),
+      import('../lib/solids.ts'),
+    ]);
+    const kit = await prepareSolids();
+    if (kit) develop = (picture) => photographPicture(picture, kit, subject.picture);
   } else {
     const { photographMouth, prepareMouth } = await import('../lib/mouth.ts');
     const cast = await prepareMouth();
@@ -108,7 +118,7 @@ export function Model({
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !live || losses > 2 || prefersFlat()) return;
+    if (!host || !live || losses > 2 || prefersFlat() || 'picture' in subject) return;
     let takeDown: (() => void) | null = null;
     let left = false;
     const options = { still: reducesMotion(), onLost: () => setLosses((n) => n + 1) };

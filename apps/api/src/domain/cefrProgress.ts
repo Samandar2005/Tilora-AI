@@ -232,8 +232,15 @@ export function describeCefrProgress(params: {
   };
 }
 
-const CEFR_STEP_WEIGHT = 0.2; // the score is roughly an average of the last 5-10 rated turns
-const CEFR_MAX_STEP = 6;
+/**
+ * How far one sample moves the score towards the level it showed. After single turns the score is
+ * roughly an average of the last 5-10; a whole exam says as much as many of them.
+ */
+const CEFR_SAMPLES = {
+  turn: { weight: 0.2, maxStep: 6 },
+  exam: { weight: 0.6, maxStep: 20 },
+} as const;
+export type CefrSample = keyof typeof CEFR_SAMPLES;
 
 /**
  * Moves the score toward the level this turn was rated at. Clear pronunciation, repairs and new
@@ -242,7 +249,12 @@ const CEFR_MAX_STEP = 6;
 function nextCefrScore(
   prevScore: number,
   level: CefrLevel,
-  turn: { clarityPct: number | null; repaired: boolean; vocabBonusCount: number },
+  turn: {
+    clarityPct: number | null;
+    repaired: boolean;
+    vocabBonusCount: number;
+    sample: CefrSample;
+  },
 ): number {
   const band = CEFR_BANDS.find((b) => b.level === level) ?? CEFR_BANDS[1];
   const clarity =
@@ -252,8 +264,9 @@ function nextCefrScore(
     band.maxScore,
     band.minScore + (band.maxScore - band.minScore) * (0.2 + 0.7 * clarity) + bonus,
   );
-  const step = (target - prevScore) * CEFR_STEP_WEIGHT;
-  return prevScore + Math.max(-CEFR_MAX_STEP, Math.min(CEFR_MAX_STEP, step));
+  const { weight, maxStep } = CEFR_SAMPLES[turn.sample];
+  const step = (target - prevScore) * weight;
+  return prevScore + Math.max(-maxStep, Math.min(maxStep, step));
 }
 
 /**
@@ -277,6 +290,7 @@ export function computeNextUserProgress(
     activeSpeechSec?: number;
     turnStatus?: 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
     vocabBonusCount?: number;
+    sample?: CefrSample;
   },
   now: Date = new Date(),
 ): UserProgressSnapshot {
@@ -299,6 +313,7 @@ export function computeNextUserProgress(
           clarityPct,
           repaired: turn.turnStatus === 'fixed_and_continue',
           vocabBonusCount,
+          sample: turn.sample ?? 'turn',
         }) * 10,
       ) / 10
     : prevScore;

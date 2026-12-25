@@ -1,3 +1,5 @@
+import type { UiLang } from '../types.ts';
+
 export const LEARNING_GOALS = [
   { id: 'IELTS', label: 'IELTS Speaking' },
   { id: 'DTM_C1', label: 'DTM B2 / C1' },
@@ -34,3 +36,19 @@ export async function resizeImageToDataUrl(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
+
+const DATE_LOCALES: Record<UiLang, string> = {
+  uz_latn: 'uz-Latn-UZ',
+  uz_cyrl: 'uz-Cyrl-UZ',
+  ru: 'ru-RU',
+  en: 'en-GB',
+};
+
+/** "25-dekabr, 2026" in the language of the interface. */
+export const dayText = (iso: string, uiLang: UiLang): string =>
+  new Intl.DateTimeFormat(DATE_LOCALES[uiLang], {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Tashkent',
+  }).format(new Date(iso));

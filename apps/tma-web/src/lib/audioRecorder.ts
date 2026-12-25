@@ -42,12 +42,43 @@ export interface ActiveMicSession {
   stop: () => Promise<{ blob: Blob; durationSec: number }>;
 }
 
-function createCompatibleAudioContext(): AudioContext {
+const SPEECH_RATE = 16_000;
+
+/**
+ * The microphone at the rate speech is sent in. Browsers that cannot open it like that (Firefox
+ * refuses to connect a microphone of another rate) get their own rate, see `toSpeechRate`.
+ */
+function connectMicrophone(stream: MediaStream): {
+  audioCtx: AudioContext;
+  source: MediaStreamAudioSourceNode;
+} {
   try {
-    return new AudioContext({ sampleRate: 16_000 });
+    const audioCtx = new AudioContext({ sampleRate: SPEECH_RATE });
+    try {
+      return { audioCtx, source: audioCtx.createMediaStreamSource(stream) };
+    } catch (err) {
+      void audioCtx.close();
+      throw err;
+    }
   } catch {
-    return new AudioContext();
+    const audioCtx = new AudioContext();
+    return { audioCtx, source: audioCtx.createMediaStreamSource(stream) };
   }
+}
+
+/** Averages samples down to 16 kHz: a minute at 48 kHz would be three times as long to send. */
+export function toSpeechRate(samples: Float32Array, rate: number): Float32Array {
+  if (rate <= SPEECH_RATE) return new Float32Array(samples);
+  const step = rate / SPEECH_RATE;
+  const out = new Float32Array(Math.floor(samples.length / step));
+  for (let i = 0; i < out.length; i += 1) {
+    const from = Math.floor(i * step);
+    const to = Math.max(from + 1, Math.floor((i + 1) * step));
+    let sum = 0;
+    for (let j = from; j < to; j += 1) sum += samples[j];
+    out[i] = sum / (to - from);
+  }
+  return out;
 }
 
 function computeRms(samples: Float32Array): number {
@@ -58,12 +89,19 @@ function computeRms(samples: Float32Array): number {
   return Math.sqrt(sum / Math.max(1, samples.length));
 }
 
-/**
- * Starts capturing 16kHz mono PCM audio from the user's microphone inside Telegram WebView / Browser.
- */
-export async function startMicRecording(
-  onLevel?: (level: number) => void,
-): Promise<ActiveMicSession> {
+/** An open microphone. It is asked for once and can then record any number of clips. */
+export interface Microphone {
+  /** Loudness from 0 to 1, about eight times a second, also between clips. */
+  onLevel: ((level: number) => void) | null;
+  start: () => void;
+  /** The clip since `start`, or `null` when nothing was recorded. */
+  stop: () => Blob | null;
+  close: () => Promise<void>;
+}
+
+export async function openMicrophone(
+  onLevel: ((level: number) => void) | null = null,
+): Promise<Microphone> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
       channelCount: 1,
@@ -71,36 +109,55 @@ export async function startMicRecording(
       noiseSuppression: true,
     },
   });
-
-  const audioCtx = createCompatibleAudioContext();
-  const source = audioCtx.createMediaStreamSource(stream);
+  const { audioCtx, source } = connectMicrophone(stream);
+  const rate = Math.min(SPEECH_RATE, audioCtx.sampleRate);
   const processor = audioCtx.createScriptProcessor(2048, 1, 1);
-  const chunks: Float32Array[] = [];
-  const startedAt = performance.now();
+  let chunks: Float32Array[] | null = null;
+  let closed = false;
 
-  processor.onaudioprocess = (event) => {
-    const channel = event.inputBuffer.getChannelData(0);
-    chunks.push(new Float32Array(channel));
-    if (onLevel) {
-      onLevel(Math.min(1, computeRms(channel) * 5));
-    }
-  };
-
-  source.connect(processor);
-  processor.connect(audioCtx.destination);
-
-  return {
-    stop: async () => {
+  const mic: Microphone = {
+    onLevel,
+    start: () => {
+      chunks = [];
+    },
+    stop: () => {
+      const recorded = chunks;
+      chunks = null;
+      if (!recorded || recorded.length === 0) return null;
+      const wav = encodePcmWavBytes(recorded, rate);
+      return new Blob([wav.buffer as ArrayBuffer], { type: 'audio/wav' });
+    },
+    close: async () => {
+      if (closed) return;
+      closed = true;
       processor.disconnect();
       source.disconnect();
       stream.getTracks().forEach((track) => track.stop());
-      const wavBytes = encodePcmWavBytes(chunks, audioCtx.sampleRate);
       await audioCtx.close();
-      const durationSec = Math.max(1, Math.round((performance.now() - startedAt) / 1000));
-      return {
-        blob: new Blob([wavBytes.buffer as ArrayBuffer], { type: 'audio/wav' }),
-        durationSec,
-      };
+    },
+  };
+  processor.onaudioprocess = (event) => {
+    const channel = event.inputBuffer.getChannelData(0);
+    chunks?.push(toSpeechRate(channel, audioCtx.sampleRate));
+    mic.onLevel?.(Math.min(1, computeRms(channel) * 5));
+  };
+  source.connect(processor);
+  processor.connect(audioCtx.destination);
+  return mic;
+}
+
+/** Records one clip and closes the microphone after it. */
+export async function startMicRecording(
+  onLevel?: (level: number) => void,
+): Promise<ActiveMicSession> {
+  const mic = await openMicrophone(onLevel);
+  const startedAt = performance.now();
+  mic.start();
+  return {
+    stop: async () => {
+      const blob = mic.stop() ?? new Blob([], { type: 'audio/wav' });
+      await mic.close();
+      return { blob, durationSec: Math.max(1, Math.round((performance.now() - startedAt) / 1000)) };
     },
   };
 }
@@ -133,8 +190,8 @@ export async function startHandsFreeVadCapture(params: {
     },
   });
 
-  const audioCtx = createCompatibleAudioContext();
-  const source = audioCtx.createMediaStreamSource(stream);
+  const { audioCtx, source } = connectMicrophone(stream);
+  const rate = Math.min(SPEECH_RATE, audioCtx.sampleRate);
   const processor = audioCtx.createScriptProcessor(2048, 1, 1);
 
   const threshold = params.rmsThreshold ?? 0.022;
@@ -156,7 +213,7 @@ export async function startHandsFreeVadCapture(params: {
     params.onSpeechStateChange?.(false);
 
     if (durMs >= minSpeech) {
-      const wav = encodePcmWavBytes(captured, audioCtx.sampleRate);
+      const wav = encodePcmWavBytes(captured, rate);
       params.onUtteranceReady(
         new Blob([wav.buffer as ArrayBuffer], { type: 'audio/wav' }),
         Math.max(1, Math.round(durMs / 1000)),
@@ -178,9 +235,9 @@ export async function startHandsFreeVadCapture(params: {
         params.onSpeechStateChange?.(true);
       }
       lastVoiceMs = now;
-      chunks.push(new Float32Array(channel));
+      chunks.push(toSpeechRate(channel, audioCtx.sampleRate));
     } else if (speaking) {
-      chunks.push(new Float32Array(channel));
+      chunks.push(toSpeechRate(channel, audioCtx.sampleRate));
       if (now - lastVoiceMs >= silenceLimit) {
         emitBuffer();
       }

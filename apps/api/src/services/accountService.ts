@@ -5,6 +5,7 @@ import {
   computeNextUserProgress,
   describeCefrProgress,
   resolveEffectiveDailyStreak,
+  type CefrSample,
   type UserProgressSnapshot,
 } from '../domain/cefrProgress.js';
 import type { AccentTarget } from '../domain/phonetics.js';
@@ -151,6 +152,7 @@ export async function applyUserTurnProgression(
     activeSpeechSec?: number;
     turnStatus?: 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
     vocabBonusCount?: number;
+    sample?: CefrSample;
   },
   now: Date = new Date(),
 ): Promise<UserProgressSnapshot | null> {
