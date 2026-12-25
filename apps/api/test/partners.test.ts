@@ -332,6 +332,19 @@ describe('A talk the partner begins', () => {
     expect(prompt).toContain('- Hi! My dog ate my breakfast');
   });
 
+  it('does not begin twice the same way, even when the AI repeats itself', async () => {
+    const { open, say, state } = await setup();
+    state.opening = 'I went for a very cold run this morning before work. What did you do yesterday?';
+    const first = await open({ partner: 'jack' });
+    expect(first.text).toBe(state.opening);
+    await say('I went to the cinema with my friends', { threadId: first.thread.id });
+    const second = await open({ partner: 'jack' });
+    expect(second.text).toMatch(/^Hi again! /);
+    expect(partnerOf('jack').starters.some(({ tell }) => second.text.includes(tell))).toBe(true);
+    // Somebody else may say it for the first time
+    expect((await open({ partner: 'grace' })).text).toBe(state.opening);
+  });
+
   it('is still itself after it has said its name', async () => {
     const { open, say, state, sent } = await setup();
     state.opening = 'Hi, I’m Leo! It rained all the way from Kansas.';

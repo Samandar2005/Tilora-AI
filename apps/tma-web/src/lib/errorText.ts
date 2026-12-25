@@ -2,8 +2,8 @@ import type { TranslationPack } from '../i18n/translations.ts';
 import { ApiError } from './apiClient.ts';
 
 /**
- * Why there is no microphone. Telegram's web version shows apps in a frame that may never use it, so
- * there is nothing the learner could turn on.
+ * Why there is no microphone. Telegram's web version shows apps in a frame and asks the learner itself,
+ * but the frame gets the microphone only when the app is opened again.
  */
 export function micText(t: TranslationPack): string {
   const { featurePolicy } = document as Document & {
@@ -11,7 +11,7 @@ export function micText(t: TranslationPack): string {
   };
   const isFramed = window.self !== window.top;
   return isFramed && featurePolicy?.allowsFeature('microphone') === false
-    ? t.micNotHere
+    ? t.micReopen
     : t.micDenied;
 }
 

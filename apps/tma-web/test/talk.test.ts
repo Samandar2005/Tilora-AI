@@ -445,11 +445,11 @@ describe('A microphone that cannot be used', () => {
       isAllowed === undefined ? {} : { featurePolicy: { allowsFeature: () => isAllowed } },
     );
   };
-  const t = { micDenied: 'turn it on', micNotHere: 'open it on the phone' } as TranslationPack;
+  const t = { micDenied: 'turn it on', micReopen: 'open it again' } as TranslationPack;
 
   it('is explained by what the learner can do about it', () => {
-    page(true, false); // Telegram Web: the frame may never use it
-    expect(micText(t)).toBe('open it on the phone');
+    page(true, false); // Telegram Web, before the frame has been opened again
+    expect(micText(t)).toBe('open it again');
     page(true, true);
     expect(micText(t)).toBe('turn it on');
     page(false, false); // switched off in the browser

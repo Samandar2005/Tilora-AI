@@ -5,6 +5,7 @@ import {
   whenIs,
   type LearnerEvent,
 } from '../domain/learnerEvents.js';
+import { plainWords } from '../domain/mistakes.js';
 import { partnerOf, type Partner, type Starter } from '../domain/partners.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { asIdeas, beginAsPartner, type PartnerReply } from '../integrations/talkPartner.js';
@@ -18,6 +19,15 @@ import type {
 } from '../store/tiloraStore.js';
 import { getTashkentDateKey, QuotaExceededError, type DailyQuotaState } from './quotaGuard.js';
 import { saveOpening, splitContext } from './talkThread.js';
+
+/** Whether a line has been said before. The AI seldom keeps a prepared one word for word. */
+function wasUsed(line: string, usedOpenings: readonly string[]): boolean {
+  const words = plainWords(line).split(' ');
+  return usedOpenings.some((used) => {
+    const said = new Set(plainWords(used).split(' '));
+    return words.filter((word) => said.has(word)).length >= words.length * 0.6;
+  });
+}
 
 /** What the learner said last time, enough to go on from. */
 const LAST_LINES = 5;
@@ -148,9 +158,7 @@ export async function openTalk(
   const isOpenTalk = preset === 'daily_life' && !own;
   const event = isOpenTalk ? eventToAskAbout(memory?.events ?? [], today) : null;
   const question = event && questionAbout(event, today);
-  const fresh = partner.starters.filter(
-    (it) => !usedOpenings.some((line) => line.includes(it.tell)),
-  );
+  const fresh = partner.starters.filter((it) => !wasUsed(it.tell, usedOpenings));
   const choices = fresh.length > 0 ? fresh : partner.starters;
   const starter = isOpenTalk
     ? choices[Math.floor(random() * choices.length)]
@@ -200,12 +208,16 @@ export async function openTalk(
       }),
     );
   };
-  const answer = await ask().catch((err: unknown) => {
-    if (!(err instanceof QuotaExceededError)) {
-      console.warn('[Talk] Suhbatni AI boshlay olmadi:', err instanceof Error ? err.message : err);
-    }
-    return prepared();
-  });
+  const answer = await ask().then(
+    // Asked for something else, it now and then says the same again
+    (reply) => (wasUsed(reply.reply, usedOpenings) ? prepared() : reply),
+    (err: unknown) => {
+      if (!(err instanceof QuotaExceededError)) {
+        console.warn('[Talk] Suhbatni AI boshlay olmadi:', err instanceof Error ? err.message : err);
+      }
+      return prepared();
+    },
+  );
 
   if (event) await markAsked(store, user.id, event, now);
   const { thread, turnId } = await saveOpening(store, {

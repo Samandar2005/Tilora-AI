@@ -616,7 +616,7 @@ export const uz_latn = {
   copied: 'Nusxalandi',
 
   micDenied: 'Mikrofonga ruxsat yo‘q. Brauzer yoki Telegram sozlamalarida mikrofonni yoqing.',
-  micNotHere: 'Telegram veb versiyasida mikrofon ishlamaydi. Ilovani telefoningizdagi Telegram orqali oching.',
+  micReopen: 'Telegram so‘raganda mikrofonga ruxsat bering, keyin ilovani yopib qayta oching.',
 };
 
 export type TranslationPack = typeof uz_latn;
