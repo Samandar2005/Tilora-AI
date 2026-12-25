@@ -178,6 +178,17 @@ describe('Deployment files', () => {
     }
   });
 
+  it('gives every build of the app that is handed out a higher number', async () => {
+    const { nextVersion } = (await import(
+      new URL('../../../infra/server/release-app.mjs', import.meta.url).href
+    )) as { nextVersion: (pubspec: string) => { version: string; number: number; pubspec: string } };
+    const now = readFileSync(new URL('../../mobile/pubspec.yaml', import.meta.url), 'utf8');
+    const next = nextVersion(now);
+    expect(next.pubspec).toContain(`version: ${next.version}+${next.number}`);
+    expect(nextVersion(next.pubspec).number).toBe(next.number + 1);
+    expect(next.pubspec.replace(/^version:.*$/m, '')).toBe(now.replace(/^version:.*$/m, ''));
+  });
+
   it('send the server its keys, and nothing of this computer', async () => {
     const { keysFor } = (await import(
       new URL('../../../infra/server/send-keys.mjs', import.meta.url).href

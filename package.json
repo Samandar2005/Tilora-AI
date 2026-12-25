@@ -18,6 +18,7 @@
     "poc:keys": "npm --workspace @tilora/api run poc:keys --",
     "server:keys": "node infra/server/send-keys.mjs",
     "server:paste": "node infra/server/paste-key.mjs",
+    "app:release": "node infra/server/release-app.mjs",
     "stress:50": "npm --workspace @tilora/api run stress:50",
     "test": "npm --workspace @tilora/api run test && npm --workspace @tilora/tma-web run test",
     "training:export-sft": "tsx training/export_gemini_sft.ts",

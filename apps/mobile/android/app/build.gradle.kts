@@ -27,9 +27,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = "uz.tilora.tilora_mobile"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        // The name of the app for Google Play and for phones. It can never be changed again.
+        applicationId = "uz.tilora.app"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION

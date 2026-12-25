@@ -757,6 +757,18 @@ enum Tr {
   ),
 
   // Signing in
+  newerApp(
+    'Ilovaning yangi versiyasi bor',
+    'Илованинг янги версияси бор',
+    'Есть новая версия приложения',
+    'There is a newer version of the app',
+  ),
+  newerAppAbout(
+    'Bosing va yuklab, ustidan o‘rnating. Hech narsa yo‘qolmaydi.',
+    'Босинг ва юклаб, устидан ўрнатинг. Ҳеч нарса йўқолмайди.',
+    'Нажмите, скачайте и установите поверх. Ничего не пропадёт.',
+    'Tap, download and install it over this one. Nothing is lost.',
+  ),
   signInTitle('Akkauntga kirish', 'Аккаунтга кириш', 'Вход в аккаунт', 'Sign in'),
   offlineHint(
     'Tovushlar, imtihon mashqlari va bir nechta so‘z akkauntsiz ham ishlaydi.',

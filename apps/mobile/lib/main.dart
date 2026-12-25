@@ -42,6 +42,7 @@ Future<void> main() async {
     player: SpeakerPlayer(),
   );
   unawaited(viewModel.session.restore());
+  unawaited(viewModel.lookForNewerApp());
   runApp(TiloraMobileApp(viewModel: viewModel));
 }
 
@@ -89,7 +90,7 @@ class _TiloraMobileAppState extends State<TiloraMobileApp> {
     return ListenableBuilder(
       listenable: viewModel,
       builder: (context, _) => MaterialApp(
-        title: 'Tilora AI',
+        title: 'Tilora',
         debugShowCheckedModeBanner: false,
         navigatorKey: _navigator,
         theme: abrTheme(Brightness.light),

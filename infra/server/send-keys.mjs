@@ -34,7 +34,15 @@ export function serverAddress() {
 }
 
 /** Hands NAME=value lines to the server, which starts the API again with them. */
-export function sendToServer(server, lines) {
+export const sendToServer = (server, lines) =>
+  runOnServer(
+    server,
+    'sudo bash /opt/tilora/app/infra/server/take-keys.sh',
+    `${[...lines].join('\n')}\n`,
+  );
+
+/** Runs a command on the server with `input`, and tells whether it went well. */
+export function runOnServer(server, command, input) {
   const ssh = spawn(
     'ssh',
     [
@@ -42,11 +50,12 @@ export function sendToServer(server, lines) {
       '-o', 'StrictHostKeyChecking=accept-new',
       '-o', 'ConnectTimeout=15',
       server,
-      'sudo bash /opt/tilora/app/infra/server/take-keys.sh',
+      command,
     ], // prettier-ignore
     { stdio: ['pipe', 'ignore', 'inherit'] },
   );
-  ssh.stdin.end(`${[...lines].join('\n')}\n`);
+  ssh.stdin.on('error', () => undefined); // the connection broke: the exit code tells
+  ssh.stdin.end(input);
   return new Promise((resolve) => {
     ssh.on('close', (code) => {
       if (code === 255) {

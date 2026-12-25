@@ -553,6 +553,7 @@ class TestApp {
   final List<Uri> openedLinks;
 
   static Future<TestApp> start({
+    int build = 0,
     String? token,
     Map<String, Object> preferences = const {},
     FakeServer? server,
@@ -560,7 +561,7 @@ class TestApp {
   }) async {
     SharedPreferences.setMockInitialValues(preferences);
     FlutterSecureStorage.setMockInitialValues({TokenStore.key: ?token});
-    return _open(server ?? FakeServer(), baseUrl);
+    return _open(server ?? FakeServer(), baseUrl, build);
   }
 
   /// Forgets what was asked so far, so that a test sees only what it causes itself.
@@ -571,10 +572,10 @@ class TestApp {
 
   Future<TestApp> restart() async {
     SharedPreferences.resetStatic(); // read from the "phone" again, not from the plugin's cache
-    return _open(server, api.baseUrl);
+    return _open(server, api.baseUrl, 0);
   }
 
-  static Future<TestApp> _open(FakeServer server, String? baseUrl) async {
+  static Future<TestApp> _open(FakeServer server, String? baseUrl, int build) async {
     final log = <String>[];
     final recorder = FakeRecorder(log);
     final player = FakePlayer(log);
@@ -586,6 +587,7 @@ class TestApp {
       tokens: const TokenStore(),
       recorder: recorder,
       player: player,
+      build: build,
       openLink: (link) async {
         openedLinks.add(link);
         return true;

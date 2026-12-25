@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark of the project, as in apps/tma-web/src/components/BrandMark.tsx -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36.66,35.64h34.68a3.06,3.06 0 0 1 3.06,3.06v0a3.06,3.06 0 0 1 -3.06,3.06h-34.68a3.06,3.06 0 0 1 -3.06,-3.06v-0a3.06,3.06 0 0 1 3.06,-3.06z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37.85,45.16h0a2.21,2.21 0 0 1 2.21,2.21v4.08a2.21,2.21 0 0 1 -2.21,2.21h-0a2.21,2.21 0 0 1 -2.21,-2.21v-4.08a2.21,2.21 0 0 1 2.21,-2.21z" />
+    <path
+        android:fillColor="#FF6B8A"
+        android:pathData="M44.31,45.16h0a2.21,2.21 0 0 1 2.21,2.21v12.58a2.21,2.21 0 0 1 -2.21,2.21h-0a2.21,2.21 0 0 1 -2.21,-2.21v-12.58a2.21,2.21 0 0 1 2.21,-2.21z" />
+    <path
+        android:fillColor="#FFB51F"
+        android:pathData="M50.77,45.16h0a2.21,2.21 0 0 1 2.21,2.21v22.78a2.21,2.21 0 0 1 -2.21,2.21h-0a2.21,2.21 0 0 1 -2.21,-2.21v-22.78a2.21,2.21 0 0 1 2.21,-2.21z" />
+    <path
+        android:fillColor="#FFB51F"
+        android:pathData="M57.23,45.16h0a2.21,2.21 0 0 1 2.21,2.21v22.78a2.21,2.21 0 0 1 -2.21,2.21h-0a2.21,2.21 0 0 1 -2.21,-2.21v-22.78a2.21,2.21 0 0 1 2.21,-2.21z" />
+    <path
+        android:fillColor="#FF6B8A"
+        android:pathData="M63.69,45.16h0a2.21,2.21 0 0 1 2.21,2.21v12.58a2.21,2.21 0 0 1 -2.21,2.21h-0a2.21,2.21 0 0 1 -2.21,-2.21v-12.58a2.21,2.21 0 0 1 2.21,-2.21z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M70.15,45.16h0a2.21,2.21 0 0 1 2.21,2.21v4.08a2.21,2.21 0 0 1 -2.21,2.21h-0a2.21,2.21 0 0 1 -2.21,-2.21v-4.08a2.21,2.21 0 0 1 2.21,-2.21z" />
+</vector>

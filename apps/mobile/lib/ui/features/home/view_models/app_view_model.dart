@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 
 import '../../../../config/api_address.dart';
+import '../../../../config/app_build.dart';
 import '../../../../data/app_settings.dart';
 import '../../../../data/local_store.dart';
 import '../../../../data/repositories/offline_cache_repository.dart';
@@ -40,6 +41,7 @@ class AppViewModel extends ChangeNotifier {
     required this._recorder,
     required this._player,
     this.openLink = _openOutside,
+    this._build = AppBuild.number,
   }) : settings = AppSettings(store),
        _practice = OfflineCacheRepository(store: store),
        session = SessionViewModel(api: api, tokens: tokens),
@@ -57,6 +59,13 @@ class AppViewModel extends ChangeNotifier {
   final Future<bool> Function(Uri link) openLink;
   static Future<bool> _openOutside(Uri link) =>
       launchUrl(link, mode: LaunchMode.externalApplication);
+
+  /// The number of this build; 0 when it was not made to be handed out.
+  final int _build;
+  Uri? _newerApp;
+
+  /// Where a newer version of the app can be had, if there is one.
+  Uri? get newerApp => _newerApp;
 
   final VoiceRecorder _recorder;
   final VoicePlayer _player;
@@ -105,6 +114,17 @@ class AppViewModel extends ChangeNotifier {
       coach.giveVoice(partner.id, voice);
     }
     return null;
+  }
+
+  /// Asks whether the app has a newer version. It does not come from a store that would say so.
+  Future<void> lookForNewerApp() async {
+    if (_build == 0 || api.baseUrl == null) return;
+    try {
+      _newerApp = await api.findNewerApp(_build);
+      notifyListeners();
+    } on ApiException {
+      // It is asked again at the next start
+    }
   }
 
   void setTab(AppTab tab) {

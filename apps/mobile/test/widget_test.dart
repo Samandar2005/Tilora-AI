@@ -28,6 +28,7 @@ void main() {
     String? token,
     FakeServer? server,
     String? baseUrl = testServer,
+    int build = 0,
   }) async {
     tester.view
       ..physicalSize = const Size(390, 844) * 3
@@ -38,7 +39,7 @@ void main() {
       disableAnimations: true,
     );
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    app = await TestApp.start(token: token, server: server, baseUrl: baseUrl);
+    app = await TestApp.start(token: token, server: server, baseUrl: baseUrl, build: build);
     await tester.pumpWidget(TiloraMobileApp(viewModel: app.viewModel));
     await tester.pumpAndSettle();
   }
@@ -540,6 +541,38 @@ void main() {
 
       await tap(tester, text(Tr.planTalk));
       expect(app.viewModel.tab, AppTab.talk);
+    });
+
+    testWidgets('begins with news of a newer version, when there is one', (tester) async {
+      final server = FakeServer();
+      server.answers['GET /app.json'] = (_) =>
+          jsonAnswer({'build': 4, 'version': '1.0.3', 'url': '$testServer/tilora.apk'});
+      await open(tester, token: 'saved', server: server, build: 4);
+      await app.viewModel.lookForNewerApp();
+      await pumps(tester);
+      expect(text(Tr.newerApp), findsNothing);
+
+      await open(tester, token: 'saved', server: server, build: 3);
+      await app.viewModel.lookForNewerApp();
+      await pumps(tester);
+      await tap(tester, text(Tr.newerApp));
+      expect(app.openedLinks.single.toString(), '$testServer/tilora.apk');
+
+      // A link that is not safe is no news, and neither is a server that cannot be reached
+      for (final answer in [
+        (_) => jsonAnswer({'build': 9, 'url': 'http://api.test/tilora.apk'}),
+        (_) => offline(),
+      ]) {
+        server.answers['GET /app.json'] = answer;
+        await open(tester, token: 'saved', server: server, build: 3);
+        await app.viewModel.lookForNewerApp();
+        await pumps(tester);
+        expect(text(Tr.newerApp), findsNothing);
+      }
+      server.requests.clear();
+      await open(tester, token: 'saved', server: server); // made by hand: it has no number
+      await app.viewModel.lookForNewerApp();
+      expect(server.to('GET /app.json'), isEmpty);
     });
 
     testWidgets('homework is answered and marked on the spot', (tester) async {

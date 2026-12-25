@@ -178,6 +178,13 @@ class TiloraApiService {
     );
   }
 
+  /// Where a build newer than [build] can be had, or `null` when there is none.
+  Future<Uri?> findNewerApp(int build) async {
+    final json = await _json('GET', '/app.json', signedIn: false);
+    final url = Uri.tryParse(json.text('url'));
+    return json.count('build') > build && url != null && url.isScheme('https') ? url : null;
+  }
+
   /// Begins a sign-in with Telegram or, for a signed-in account, gives it its Telegram.
   Future<TelegramDoor> openTelegramDoor({required bool forAccount}) async {
     final json = await _json(

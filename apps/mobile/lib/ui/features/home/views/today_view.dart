@@ -103,6 +103,18 @@ class _Today extends StatelessWidget {
           trailing: accountButton,
           onRefresh: vm.refreshToday,
           children: [
+            if (vm.newerApp case final link?) ...[
+              RowsCard(
+                children: [
+                  LinkRow(
+                    title: s(Tr.newerApp),
+                    text: s(Tr.newerAppAbout),
+                    onTap: () => vm.openLink(link),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+            ],
             _Hero(viewModel: vm, s: s),
             if (homework.isNotEmpty) ...[
               SectionTitle(s(Tr.homeworkTitle)),

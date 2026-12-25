@@ -28,6 +28,20 @@
 		reverse_proxy voice-gateway:8080
 	}
 
+	# The Android app and what is known about it, put here by `npm run app:release`
+	handle /tilora.apk {
+		root * /public
+		header Content-Type application/vnd.android.package-archive
+		header Content-Disposition `attachment; filename="tilora.apk"`
+		header Cache-Control no-cache
+		file_server
+	}
+	handle /app.json {
+		root * /public
+		header Cache-Control no-store
+		file_server
+	}
+
 	# The commit that is running here
 	handle /version.txt {
 		root * /public
