@@ -10,9 +10,11 @@ import {
   authenticateDevAccount,
   authenticateSession,
   fetchDailyVocab,
+  fetchDayPlan,
   fetchLearnerMemory,
   fetchPhoneticsAndRules,
   fetchScenarios,
+  fetchWeekReport,
   getTelegramWebApp,
   onSessionEnded,
   saveAuthToken,
@@ -26,7 +28,9 @@ import type {
   AccentTarget,
   DailyQuota,
   DailyVocabPayload,
+  DayPlan,
   DiagnosticSentence,
+  ExamKind,
   LearnerMemoryProfile,
   PhonemeStat,
   PhoneticRule,
@@ -34,6 +38,7 @@ import type {
   UiLang,
   UserProfile,
   UserProgressSnapshot,
+  WeekReport,
 } from './types.ts';
 
 type Tab = 'today' | 'talk' | 'words' | 'sound' | 'scenes';
@@ -103,7 +108,10 @@ export function App() {
   const [practicePrompt, setPracticePrompt] = useState<{ sentence: string; word: string } | null>(
     null,
   );
-  const [startReview, setStartReview] = useState(false);
+  const [startReview, setStartReview] = useState<'words' | 'mistakes' | null>(null);
+  const [startExam, setStartExam] = useState<ExamKind | null>(null);
+  const [plan, setPlan] = useState<DayPlan | null | undefined>(undefined);
+  const [week, setWeek] = useState<WeekReport | null>(null);
   const [focusRuleId, setFocusRuleId] = useState<number | null>(null);
   const [storyResult, setStoryResult] = useState<AccentAnalysisResult | null>(null);
   const [sheet, setSheet] = useState<'account' | 'pro' | null>(null);
@@ -143,6 +151,11 @@ export function App() {
       () => undefined,
     );
 
+  const refreshToday = (activeToken: string) => {
+    void fetchDayPlan(activeToken).then(setPlan, () => setPlan((prev) => prev ?? null));
+    void fetchWeekReport(activeToken).then(setWeek, () => undefined);
+  };
+
   const opened = useRef(false);
   const enter = useCallback(
     async (session: { token: string; user: UserProfile; quota: DailyQuota; mode: AuthMode }) => {
@@ -155,6 +168,8 @@ export function App() {
         setTargetAccent(session.user.targetAccent);
         setVocab(null);
         setMemory(null);
+        setPlan(undefined);
+        setWeek(null);
         setBooting(false);
       };
       // After signing in, the curtain turns into the ribbon; the first screen just appears
@@ -277,7 +292,16 @@ export function App() {
     if (next.uiLang) void changeLanguage(next.uiLang).catch(() => undefined);
     if (next.targetAccent) setTargetAccent(next.targetAccent);
     setUser((prev) => prev && { ...prev, ...next });
-    if (token) void updateAccountProfile(token, next).catch(() => undefined);
+    if (!token) return;
+    void updateAccountProfile(token, next).then(
+      () => next.examDate !== undefined && refreshToday(token),
+      () => undefined,
+    );
+  };
+  const openExam = (kind: ExamKind) => {
+    setSheet(null);
+    setStartExam(kind);
+    if (tab !== 'scenes') void go('scenes');
   };
 
   const toggleDevTier = async () => {
@@ -403,16 +427,20 @@ export function App() {
               token={token}
               user={user}
               uiLang={uiLang}
-              quota={quota}
+              plan={plan}
+              week={week}
               vocab={vocab}
               rules={rules}
               stats={stats}
               accountButton={accountButton}
+              onShown={() => refreshToday(token)}
               onTalk={() => void go('talk')}
-              onReviewWords={() => {
-                setStartReview(true);
+              onReview={(deck) => {
+                setStartReview(deck);
                 void go('words');
               }}
+              onOpenExam={openExam}
+              onPickDay={(examDate) => savePreferences({ examDate })}
               onOpenSounds={(ruleId) => void go('sound', ruleId)}
               onPickGoal={(learningGoal) => savePreferences({ learningGoal })}
             />
@@ -442,7 +470,7 @@ export function App() {
               targetAccent={targetAccent}
               vocab={vocab}
               startReview={startReview}
-              onReviewStarted={() => setStartReview(false)}
+              onReviewStarted={() => setStartReview(null)}
               accountButton={accountButton}
               onVocabUpdated={setVocab}
               onPractise={(sentence, word) => {
@@ -477,6 +505,8 @@ export function App() {
               targetAccent={targetAccent}
               scenarios={scenarios}
               quota={quota}
+              startExam={startExam}
+              onExamOpened={() => setStartExam(null)}
               accountButton={accountButton}
               onQuotaUpdated={setQuota}
               onProgressUpdated={applyProgress}
@@ -536,6 +566,7 @@ export function App() {
             }}
             onMemoryUpdated={setMemory}
             onOpenWaitlist={openWaitlist}
+            onTestLevel={() => openExam('LEVEL')}
             onLogout={logout}
             onSessionReplaced={(session) => {
               setToken(session.token);

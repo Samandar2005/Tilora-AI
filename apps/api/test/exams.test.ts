@@ -48,7 +48,7 @@ describe('Exam sets', () => {
   it('follow the published formats', () => {
     for (const set of EXAM_SETS) {
       expect(new Set(set.tasks.map((task) => task.id)).size).toBe(set.tasks.length);
-      expect(set.tasks.filter((task) => task.rateVoice)).toHaveLength(3);
+      expect(set.tasks.filter((task) => task.rateVoice)).toHaveLength(set.kind === 'LEVEL' ? 2 : 3);
       const plan = set.tasks.map((task) => [task.part, task.prepSec, task.answerSec]);
       if (set.kind === 'MULTILEVEL') {
         expect(plan).toEqual([
@@ -64,6 +64,9 @@ describe('Exam sets', () => {
         const pictures = set.tasks.map((task) => task.pictures?.length ?? 0);
         expect(pictures).toEqual([0, 0, 0, 2, 2, 2, 1, 0]);
         expect(set.tasks.at(-1)?.arguments).toMatchObject({ for: { length: 3 }, against: { length: 3 } });
+      } else if (set.kind === 'LEVEL') {
+        expect(set.tasks.map((task) => task.part)).toEqual(Array(5).fill('level'));
+        expect(set.tasks.reduce((sum, task) => sum + task.answerSec, 0)).toBe(180);
       } else {
         const minutes = (part: string) =>
           set.tasks

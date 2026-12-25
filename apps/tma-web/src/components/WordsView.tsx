@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import {
   fetchTenWordSentences,
@@ -7,19 +7,13 @@ import {
   updateVocabWordStatus,
 } from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
-import { celebrate, flightOf, heldAt, throwCard, type Flight } from '../lib/motion.ts';
 import { useSay, type Say } from '../lib/useSay.ts';
-import { isVocabWordDueOnDate, previewSm2NextIntervals } from '../lib/vocabSm2.ts';
-import type {
-  AccentTarget,
-  DailyVocabPayload,
-  UiLang,
-  UserVocabWord,
-  VocabReviewGrade,
-} from '../types.ts';
+import { isVocabWordDueOnDate } from '../lib/vocabSm2.ts';
+import type { AccentTarget, DailyVocabPayload, UiLang, UserVocabWord } from '../types.ts';
+import { CardReview } from './CardReview.tsx';
 import { Icon } from './Icon.tsx';
+import { MistakesPanel } from './MistakesPanel.tsx';
 import { Model } from './Model.tsx';
-import { Silk } from './Silk.tsx';
 import { ListenButton, Segmented } from './ui.tsx';
 
 type Filter = 'today' | 'due' | 'all' | 'mastered';
@@ -52,7 +46,8 @@ export function WordsView(props: {
   uiLang: UiLang;
   targetAccent: AccentTarget;
   vocab: DailyVocabPayload | null;
-  startReview: boolean;
+  /** Opens this deck as soon as it has arrived. */
+  startReview: 'words' | 'mistakes' | null;
   onReviewStarted: () => void;
   accountButton: ReactNode;
   onVocabUpdated: (next: DailyVocabPayload) => void;
@@ -62,6 +57,8 @@ export function WordsView(props: {
   const t = TRANSLATIONS[props.uiLang];
   const say = useSay(props.token, props.targetAccent);
   const { vocab } = props;
+  const [tab, setTab] = useState<'words' | 'mistakes'>(props.startReview ?? 'words');
+  const [reviewingMistakes, setReviewingMistakes] = useState(false);
   const [filter, setFilter] = useState<Filter>('today');
   const [openId, setOpenId] = useState<string | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
@@ -82,24 +79,71 @@ export function WordsView(props: {
     : (vocab.dueWords ?? vocab.allWords.filter((w) => isVocabWordDueOnDate(w, vocab.dateKey)));
 
   useEffect(() => {
-    if (!props.startReview || !vocab) return;
+    if (props.startReview !== 'words' || !vocab) return;
     if (dueWords.length > 0) setDeck(dueWords);
     props.onReviewStarted();
   }, [props.startReview, vocab]);
 
   if (deck) {
     return (
-      <Review
-        deck={deck}
-        token={props.token}
+      <CardReview
         t={t}
-        say={say}
-        onGraded={saveWord}
+        revealLabel={t.reviewReveal}
+        cards={deck.map((word) => {
+          const example = word.examplesJson[0]?.english;
+          return {
+            id: word.id,
+            schedule: word,
+            front: (
+              <>
+                <p className="flash-word" lang="en">
+                  {word.word}
+                </p>
+                <p className="flash-ipa">{word.ipa}</p>
+                <ListenButton text={word.word} say={say} t={t} />
+              </>
+            ),
+            back: (
+              <>
+                <p className="flash-ipa" lang="en">
+                  {word.word}
+                </p>
+                <p className="flash-answer">{word.meaningLocalized}</p>
+                {example && (
+                  <p className="read" lang="en">
+                    {example}
+                  </p>
+                )}
+                <ListenButton text={example ?? word.word} say={say} t={t} />
+              </>
+            ),
+          };
+        })}
+        onGrade={async (id, grade) => {
+          saveWord((await reviewVocabWordSm2(props.token, id, grade)).word);
+        }}
         onClose={() => setDeck(null)}
-        onTalk={props.onTalk}
+        done={{
+          title: t.reviewDoneTitle(deck.length),
+          text: t.reviewDoneSub,
+          action: t.reviewDoneCta,
+          onAction: props.onTalk,
+        }}
       />
     );
   }
+
+  const mistakes = (
+    <MistakesPanel
+      token={props.token}
+      t={t}
+      say={say}
+      startReview={props.startReview === 'mistakes'}
+      onReviewStarted={props.onReviewStarted}
+      onReviewing={setReviewingMistakes}
+      onTalk={props.onTalk}
+    />
+  );
 
   const lists: Record<Filter, UserVocabWord[]> = {
     today: vocab?.todayWords ?? [],
@@ -145,12 +189,37 @@ export function WordsView(props: {
     }
   };
 
-  return (
-    <div className="page">
+  const head = !reviewingMistakes && (
+    <>
       <header className="page-head">
         <h1>{t.wordsTitle}</h1>
         {props.accountButton}
       </header>
+      <div className="words-tabs">
+        <Segmented
+          label={t.wordsTitle}
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'words', label: t.tabWords },
+            { value: 'mistakes', label: t.tabMistakes },
+          ]}
+        />
+      </div>
+    </>
+  );
+  if (tab === 'mistakes') {
+    return (
+      <div className={reviewingMistakes ? undefined : 'page'}>
+        {head}
+        {mistakes}
+      </div>
+    );
+  }
+
+  return (
+    <div className="page">
+      {head}
 
       {dueWords.length > 0 && (
         <div className="review-call">
@@ -333,229 +402,5 @@ function WordRow(props: {
         </div>
       )}
     </li>
-  );
-}
-
-const GRADES: VocabReviewGrade[] = ['hard', 'good', 'easy'];
-const FLIGHT_OF = { hard: 'left', good: 'up', easy: 'right' } as const;
-const GRADE_OF: Record<Flight, VocabReviewGrade> = { left: 'hard', up: 'good', right: 'easy' };
-
-/**
- * One word at a time: recall, check, grade. A tap turns the card; a turned card can be thrown left,
- * up or right instead of pressing a grade. Keys: Space shows the answer, 1-3 grade it.
- */
-function Review(props: {
-  deck: UserVocabWord[];
-  token: string;
-  t: TranslationPack;
-  say: Say;
-  onGraded: (word: UserVocabWord) => void;
-  onClose: () => void;
-  onTalk: () => void;
-}) {
-  const { deck, t, say } = props;
-  const cardRef = useRef<HTMLDivElement | null>(null);
-  const [index, setIndex] = useState(0);
-  const [revealed, setRevealed] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const word = deck[index];
-  const hold = useRef<{ x: number; y: number; dx: number; dy: number } | null>(null);
-  const doneRef = useRef<HTMLHeadingElement | null>(null);
-  const finished = !word;
-  useEffect(() => {
-    if (finished) celebrate(doneRef.current);
-  }, [finished]);
-
-  /** Moves the card with the finger and shows which grade letting go would give. */
-  const carry = (dx: number, dy: number) => {
-    const card = cardRef.current;
-    if (!card) return;
-    if (revealed) {
-      const to = flightOf(dx, dy);
-      card.style.transform = `${heldAt(dx, dy)} rotateY(180deg)`;
-      card.dataset.to = to ? GRADE_OF[to] : '';
-    } else {
-      // Before the answer is seen the card only leans towards the finger
-      card.style.transform = `rotateY(${dx / 9}deg) rotateX(${-dy / 12}deg)`;
-    }
-  };
-  const letGo = () => {
-    const card = cardRef.current;
-    const held = hold.current;
-    hold.current = null;
-    if (!card || !held) return;
-    card.classList.remove('held');
-    const to = revealed ? flightOf(held.dx, held.dy) : null;
-    if (to) void grade(GRADE_OF[to], heldAt(held.dx, held.dy));
-    card.style.transform = '';
-    card.dataset.to = '';
-    if (!revealed && Math.hypot(held.dx, held.dy) < 6) setRevealed(true);
-  };
-
-  const grade = async (value: VocabReviewGrade, from?: string) => {
-    if (!word || saving) return;
-    setSaving(true);
-    setErrorMsg(null);
-    // The card leaves while the grade is being saved, so nobody waits for the network
-    const flight = throwCard(cardRef.current, FLIGHT_OF[value], from);
-    try {
-      const [saved] = await Promise.all([
-        reviewVocabWordSm2(props.token, word.id, value),
-        flight.gone,
-      ]);
-      props.onGraded(saved.word);
-      setRevealed(false);
-      setIndex((i) => i + 1);
-    } catch (err) {
-      flight.back();
-      setErrorMsg(errorText(err, t));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
-  keyRef.current = (e) => {
-    // Space on a focused button already presses that button
-    if (e.code === 'Space' && e.target instanceof Element && e.target.closest('button')) return;
-    if (!revealed && word && e.code === 'Space') {
-      e.preventDefault();
-      setRevealed(true);
-    } else if (revealed && ['1', '2', '3'].includes(e.key)) {
-      void grade(GRADES[Number(e.key) - 1]);
-    }
-  };
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => keyRef.current(e);
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-
-  if (!word) {
-    return (
-      <div className="page cardview">
-        <div />
-        <div className="flash done">
-          <div className="hero-cloth">
-            <Silk pose="ribbon" unroll />
-          </div>
-          <h1 ref={doneRef}>{t.reviewDoneTitle(deck.length)}</h1>
-          <p className="muted">{t.reviewDoneSub}</p>
-        </div>
-        <div className="stack">
-          <button type="button" className="btn primary block" onClick={props.onTalk}>
-            <Icon name="mic" />
-            {t.reviewDoneCta}
-          </button>
-          <button type="button" className="btn block" onClick={props.onClose}>
-            {t.close}
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const next = previewSm2NextIntervals(word);
-  const example = word.examplesJson[0]?.english;
-  const labels = { hard: t.hard, good: t.good, easy: t.easy };
-
-  return (
-    <div className="page cardview">
-      <div className="cardview-top">
-        <button type="button" className="icon-btn" aria-label={t.close} onClick={props.onClose}>
-          <Icon name="close" />
-        </button>
-        <div className="progress" aria-hidden="true">
-          <div style={{ width: `${(index / deck.length) * 100}%` }} />
-        </div>
-        <span className="small muted num">{t.reviewLeft(index + 1, deck.length)}</span>
-      </div>
-
-      <div
-        className="deck"
-        style={{ '--under': Math.min(3, deck.length - index - 1) } as CSSProperties}
-      >
-        <i className="under" />
-        <div
-          key={word.id}
-          ref={cardRef}
-          className={revealed ? 'card turned' : 'card'}
-          onPointerDown={(e) => {
-            if (saving || (e.target instanceof Element && e.target.closest('button'))) return;
-            hold.current = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
-            e.currentTarget.setPointerCapture(e.pointerId);
-            e.currentTarget.classList.add('held');
-          }}
-          onPointerMove={(e) => {
-            const held = hold.current;
-            if (!held) return;
-            held.dx = e.clientX - held.x;
-            held.dy = e.clientY - held.y;
-            carry(held.dx, held.dy);
-          }}
-          onPointerUp={letGo}
-          onPointerCancel={letGo}
-        >
-          <div className="flash" inert={revealed}>
-            <p className="flash-word" lang="en">
-              {word.word}
-            </p>
-            <p className="flash-ipa">{word.ipa}</p>
-            <ListenButton text={word.word} say={say} t={t} />
-          </div>
-          <div className="flash back" inert={!revealed} aria-live="polite">
-            {revealed && (
-              <>
-                {GRADES.map((value) => (
-                  <span key={value} className={`stamp ${value}`} aria-hidden="true">
-                    {labels[value]}
-                  </span>
-                ))}
-                <p className="flash-ipa" lang="en">
-                  {word.word}
-                </p>
-                <p className="flash-answer">{word.meaningLocalized}</p>
-                {example && (
-                  <p className="read" lang="en">
-                    {example}
-                  </p>
-                )}
-                <ListenButton text={example ?? word.word} say={say} t={t} />
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div>
-        {errorMsg && (
-          <p className="note bad" role="alert" style={{ marginBottom: 10 }}>
-            {errorMsg}
-          </p>
-        )}
-        {revealed ? (
-          <div className="grades">
-            <p>{t.gradeAsk}</p>
-            {GRADES.map((value) => (
-              <button
-                key={value}
-                type="button"
-                className="btn"
-                disabled={saving}
-                onClick={() => void grade(value)}
-              >
-                {labels[value]}
-                <small>{t.days(next[value])}</small>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <button type="button" className="btn primary block" onClick={() => setRevealed(true)}>
-            {t.reviewReveal}
-          </button>
-        )}
-      </div>
-    </div>
   );
 }

@@ -734,6 +734,10 @@ svg {
   margin-bottom: 12px;
 }
 
+.words-tabs {
+  margin-bottom: 16px;
+}
+
 /* A list of things on one surface, split by hairlines instead of a card per row */
 .rows {
   background: var(--surface);
@@ -898,7 +902,7 @@ svg {
   }
 }
 
-.weak-sound {
+.block.weak-sound {
   position: relative;
   overflow: hidden;
   padding-right: 158px;
@@ -930,6 +934,11 @@ button.row:active {
   margin-top: 30px;
 }
 
+/* The week is tall: two smaller blocks stand beside it */
+.today-pair > .week {
+  grid-row: span 2;
+}
+
 .today-pair > :only-child {
   grid-column: 1 / -1;
 }
@@ -953,10 +962,166 @@ button.row:active {
   font-weight: 600;
 }
 
+.mistakes li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px;
+  padding: 13px 8px 14px 16px;
+}
+
+.mistakes .read {
+  font-size: 18.5px;
+  line-height: 1.35;
+}
+
+.mistakes .read:not(.muted) {
+  font-weight: 700;
+}
+
+.mistakes s,
+.flash s {
+  text-decoration-color: var(--weak);
+  text-decoration-thickness: 2px;
+}
+
+.mistakes .tag {
+  margin-top: 6px;
+}
+
+/* The day of the exam: a number to look at every morning */
+.day-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.day-left strong {
+  font-size: 46px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: var(--brand-text);
+}
+
+.day-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.day-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.week-sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 7px;
+  margin-top: 8px;
+}
+
+.week-sum strong {
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.week-sum .small {
+  flex-basis: 100%;
+}
+
+/* One series, one colour. The number stands on every bar that is touched, and on today's */
+.week-bars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  height: 132px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.week-bars li {
+  display: grid;
+  grid-template-rows: 18px minmax(0, 1fr) 22px;
+  justify-items: center;
+  border-radius: 8px;
+  cursor: default;
+}
+
+.week-bars i {
+  grid-row: 2;
+  align-self: end;
+  width: min(22px, 62%);
+  border-radius: 4px 4px 0 0;
+  background: var(--brand);
+  opacity: 0.42;
+  transform-origin: 50% 100%;
+  animation: week-grow 0.7s var(--ease) both;
+}
+
+.week-bars li.today i,
+.week-bars li:is(:hover, :focus-visible) i {
+  opacity: 1;
+}
+
+@keyframes week-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+.week-bars b {
+  grid-row: 1;
+  font-size: 13px;
+  opacity: 0;
+}
+
+.week-bars li.today b,
+.week-bars li:is(:hover, :focus-visible) b {
+  opacity: 1;
+}
+
+.week-bars span {
+  grid-row: 3;
+  align-self: end;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.week-bars li.today span {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.week-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+  margin: 16px 0 0;
+}
+
+.week-facts dt {
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.week-facts dd {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
 .sound-focus {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 2px 16px;
   margin: 10px 0 14px;
 }
 
@@ -965,6 +1130,11 @@ button.row:active {
   font-size: 40px;
   line-height: 1.1;
   color: var(--brand-text);
+}
+
+/* Beside the picture there is no room for a pair of sounds in the large size */
+.weak-sound .ipa {
+  font-size: 31px;
 }
 
 .scale {
@@ -1796,6 +1966,30 @@ button.row:active {
   color: var(--muted);
 }
 
+/* A sentence instead of a word: smaller, but still the largest thing on the card */
+.flash-phrase {
+  font-size: clamp(24px, 7vw, 32px);
+  font-weight: 700;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.flash.back .flash-phrase {
+  font-size: clamp(24px, 7vw, 32px);
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.flash-why {
+  max-width: 34ch;
+  line-height: 1.45;
+}
+
+.flash-ipa.ui {
+  font-family: var(--ui);
+  font-size: 16px;
+}
+
 .flash-answer {
   font-size: clamp(26px, 7.4vw, 38px);
   line-height: 1.2;
@@ -2491,6 +2685,38 @@ button.row:active {
   height: 0.7em;
   border-radius: 2px;
   background: var(--brand-text);
+}
+
+.memory .memory-facts {
+  gap: 0;
+}
+
+.memory .memory-facts li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  min-height: 44px;
+}
+
+.memory-facts li::before {
+  top: calc(50% - 0.35em);
+}
+
+.memory-facts li:has(form)::before {
+  display: none;
+}
+
+.memory-facts form {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  margin-left: -16px;
+  padding: 4px 0;
+}
+
+.memory-facts input {
+  flex: 1;
+  min-width: 0;
 }
 
 .plans {

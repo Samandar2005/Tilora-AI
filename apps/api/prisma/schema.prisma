@@ -59,6 +59,8 @@ model User {
   lastActiveDate     String? // "2026-12-18" (Toshkent UTC+5)
   totalXp            Int          @default(0)
   sessionsCount      Int          @default(0)
+  examDate           String? // "2027-03-14": imtihon yoki suhbat sanasi, reja shunga moslanadi
+  levelTestedAt      DateTime? // Oxirgi daraja testi
   avgIntelligibility Float        @default(0)
   createdAt          DateTime     @default(now())
 
@@ -71,6 +73,8 @@ model User {
   dailyQuotas     DailyQuota[]
   waitlistEntries WaitlistEntry[]
   examAttempts    ExamAttempt[]
+  mistakes        LearnerMistake[]
+  dailyPlans      DailyPlan[]
 }
 
 model UserVocabWord {
@@ -108,6 +112,7 @@ model UserMemoryProfile {
   weaknessesJson         Json      @default("[]")
   recurringInterestsJson Json      @default("[]")
   recommendedFocusJson   Json      @default("[]")
+  forgottenJson          Json      @default("[]") // Foydalanuvchi o'chirgan faktlar, AI ularni qayta yozmaydi
   coachDirective         String    @default("")
   summaryLocalized       String    @default("")
   analyzedTurnsCount     Int       @default(0)
@@ -247,6 +252,40 @@ model ExamAnswer {
   createdAt  DateTime    @default(now())
 
   @@unique([attemptId, taskId])
+}
+
+/// Xatolar daftari: grammatika va so'z tanlash xatolari, so'zlar kabi takrorlanadi
+model LearnerMistake {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key          String // "i go yesterday > i went yesterday"
+  said         String
+  correct      String
+  why          String    @default("")
+  kind         String    @default("grammar") // grammar | word
+  source       String    @default("talk") // talk | exam | scene | sentence
+  seenCount    Int       @default(1)
+  status       String    @default("new") // new | learning | mastered
+  easeFactor   Float     @default(2.5)
+  intervalDays Int       @default(1)
+  lastUsedAt   DateTime? // Oxirgi takrorlash
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([userId, key])
+}
+
+/// Kun boshida tuzilgan reja; bajarilgani hisoblagichlardan ko'riladi
+model DailyPlan {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dateKey   String // "2026-12-25" (Toshkent UTC+5)
+  stepsJson Json
+  createdAt DateTime @default(now())
+
+  @@unique([userId, dateKey])
 }
 
 model WaitlistEntry {

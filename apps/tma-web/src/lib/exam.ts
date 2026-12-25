@@ -5,6 +5,7 @@ import { playAudioBlob, speakBrowserText } from './speechFallback.ts';
 
 /** What to expect in a part, shown before it begins. */
 export function partIntro(kind: ExamKind, part: string, t: TranslationPack): string {
+  if (kind === 'LEVEL') return t.levelIntro;
   const texts: Record<string, string> =
     kind === 'MULTILEVEL'
       ? { '1.1': t.examMl11, '1.2': t.examMl12, '2': t.examMl2, '3': t.examMl3 }
@@ -41,7 +42,10 @@ export function nextCertificate(score: number): { level: string; points: number 
 }
 
 /** Highest result of an exam: the scale its marks are drawn on. */
-export const TOP_SCORE: Record<ExamKind, number> = { MULTILEVEL: 75, IELTS: 9 };
+export const TOP_SCORE: Record<ExamKind, number> = { MULTILEVEL: 75, IELTS: 9, LEVEL: 100 };
+
+export const examTitle = (kind: ExamKind, t: TranslationPack): string =>
+  ({ MULTILEVEL: t.examCertificate, IELTS: t.examIelts, LEVEL: t.levelTest })[kind];
 
 /** Marks of a report as bars: the four parts of the certificate, or the four IELTS criteria. */
 export function marksOf(

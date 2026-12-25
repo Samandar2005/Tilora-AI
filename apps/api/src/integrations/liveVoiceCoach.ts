@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { detectAudioContainer } from '../audio/ramTranscoder.js';
 import { env, getActiveGeminiKey } from '../config/env.js';
+import { MistakeListSchema } from '../domain/mistakes.js';
 import { getRuleById, type AccentTarget, type UiLang } from '../domain/phonetics.js';
 import {
   buildCalibratedLiveVoiceCoachPrompt,
@@ -78,6 +79,7 @@ export const LiveVoiceAnalysisSchema = z.object({
     .optional()
     .default([])
     .catch([]),
+  mistakes: MistakeListSchema.default([]),
   /** `null` when nobody listened to the voice: the turn was typed, or the AI only got its words. */
   intelligibility_pct: PercentSchema.nullable().catch(null),
   accent_influence: z.string().catch(''),

@@ -106,6 +106,7 @@ describe('Daily 10-Word Vocabulary, 10 Sentences per Word & Cross-App Learner Me
         return {
           analysis: {
             heard_transcript: 'I build scalable backend systems and deploy apps fast.',
+            mistakes: [],
             intended_english: 'I build scalable backend systems and deploy apps fast.',
             better_native_variant: 'I architect scalable backends and deploy apps rapidly.',
             upgrade_reason_uz: 'Yanada kuchli B2/C1 texnik uslub.',

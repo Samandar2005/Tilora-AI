@@ -7,12 +7,14 @@ import type {
   ChatTurnResponse,
   DailyQuota,
   DailyVocabPayload,
+  DayPlan,
   DiagnosticSentence,
   ExamAttempt,
   ExamKind,
   ExamSummary,
   LearnerMemoryProfile,
   LiveVoiceCoachResponse,
+  MistakeNotebook,
   PhonemeStat,
   PhoneticRule,
   ScenarioItem,
@@ -23,6 +25,7 @@ import type {
   VocabReviewGrade,
   VocabReviewMeta,
   WaitlistResult,
+  WeekReport,
 } from '../types.ts';
 
 interface TelegramWebApp {
@@ -272,6 +275,7 @@ export async function updateAccountProfile(
     uiLang?: UiLang;
     targetAccent?: AccentTarget;
     learningGoal?: string;
+    examDate?: string | null;
   },
 ): Promise<{ user: UserProfile; quota: DailyQuota }> {
   return apiRequest(
@@ -734,6 +738,50 @@ export async function finishExam(
   return apiRequest(
     `/api/v1/exams/${encodeURIComponent(examId)}/finish`,
     { method: 'POST', body: JSON.stringify({}) },
+    token,
+  );
+}
+
+export async function fetchDayPlan(token: string): Promise<DayPlan> {
+  return apiRequest('/api/v1/plan/today', { method: 'GET' }, token);
+}
+
+export async function fetchWeekReport(token: string): Promise<WeekReport> {
+  return (await apiRequest<{ week: WeekReport }>('/api/v1/report/week', { method: 'GET' }, token))
+    .week;
+}
+
+export async function fetchMistakes(token: string): Promise<MistakeNotebook> {
+  return apiRequest('/api/v1/mistakes', { method: 'GET' }, token);
+}
+
+export async function reviewMistake(
+  token: string,
+  id: string,
+  grade: VocabReviewGrade,
+): Promise<void> {
+  await apiRequest(
+    `/api/v1/mistakes/${encodeURIComponent(id)}/review`,
+    { method: 'POST', body: JSON.stringify({ grade }) },
+    token,
+  );
+}
+
+export async function deleteMistake(token: string, id: string): Promise<void> {
+  await apiRequest(`/api/v1/mistakes/${encodeURIComponent(id)}`, { method: 'DELETE' }, token);
+}
+
+export type MemoryCorrection =
+  { forget: string } | { replace: string; by: string } | { clear: true };
+
+/** Tells the AI what it got wrong about the learner. It does not write that again. */
+export async function correctMemory(
+  token: string,
+  change: MemoryCorrection,
+): Promise<{ memory: LearnerMemoryProfile | null }> {
+  return apiRequest(
+    '/api/v1/memory/profile',
+    { method: 'PATCH', body: JSON.stringify(change) },
     token,
   );
 }

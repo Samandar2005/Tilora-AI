@@ -45,6 +45,8 @@ export interface PublicUserPayload {
   avgIntelligibility: number;
   isPro: boolean;
   hasPassword: boolean;
+  examDate: string | null;
+  levelTestedAt: string | null;
   progress: UserProgressSnapshot;
 }
 
@@ -90,6 +92,8 @@ export function serializePublicUser(
     avgIntelligibility: Math.round(user.avgIntelligibility * 10) / 10,
     isPro: user.isPro,
     hasPassword: user.hasPassword,
+    examDate: user.examDate,
+    levelTestedAt: user.levelTestedAt,
     progress,
   };
 }
@@ -153,6 +157,7 @@ export async function applyUserTurnProgression(
     turnStatus?: 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
     vocabBonusCount?: number;
     sample?: CefrSample;
+    measuredScore?: number;
   },
   now: Date = new Date(),
 ): Promise<UserProgressSnapshot | null> {

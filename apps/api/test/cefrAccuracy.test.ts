@@ -103,6 +103,7 @@ describe('API turns', () => {
         ({
           analysis: {
             heard_transcript: textInput ?? '',
+            mistakes: [],
             intended_english: textInput ?? '',
             better_native_variant: '',
             upgrade_reason_uz: '',

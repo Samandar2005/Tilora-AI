@@ -25,6 +25,7 @@ afterEach(() => vi.unstubAllGlobals());
 const LANGS: UiLang[] = ['uz_latn', 'uz_cyrl', 'ru', 'en'];
 const [certificate] = EXAM_SETS;
 const ielts = EXAM_SETS.find((set) => set.kind === 'IELTS')!;
+const level = EXAM_SETS.find((set) => set.kind === 'LEVEL')!;
 
 const report: ExamReport = {
   score: 57,
@@ -86,7 +87,7 @@ describe('Exam room', () => {
   it('explains every part of both exams in all languages', () => {
     for (const lang of LANGS) {
       const t = TRANSLATIONS[lang];
-      for (const set of [certificate, ielts]) {
+      for (const set of [certificate, ielts, level]) {
         for (const part of new Set(set.tasks.map((task) => task.part))) {
           expect(partIntro(set.kind, part, t), `${lang} ${set.kind} ${part}`).not.toBe('');
         }
@@ -224,6 +225,17 @@ describe('Exam report', () => {
       expect(html).not.toContain(t.examPronNotRated);
       expect(html.match(/<details/g)).toHaveLength(8);
       expect(html).toContain(t.examNoAnswer);
+    }
+  });
+
+  it('shows a level instead of a score after a level test', () => {
+    for (const lang of LANGS) {
+      const t = TRANSLATIONS[lang];
+      const html = render({ score: 59, certificate: null, cefr: 'B1', marks: null }, lang, 'LEVEL');
+      expect(html).toContain('<strong class="exam-score">B1</strong>');
+      expect(html).toContain(t.levelNote);
+      expect(html).not.toContain(t.examCriteriaTitle);
+      expect(html).not.toContain(t.examEstimateIelts);
     }
   });
 

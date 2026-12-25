@@ -1,6 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { LANG_LABELS, TRANSLATIONS } from '../i18n/translations.ts';
-import { refreshLearnerMemory, updateAccountProfile } from '../lib/apiClient.ts';
+import { updateAccountProfile } from '../lib/apiClient.ts';
 import { errorText } from '../lib/errorText.ts';
 import { LEARNING_GOALS, resizeImageToDataUrl } from '../lib/profileHelpers.ts';
 import type {
@@ -12,6 +12,7 @@ import type {
 } from '../types.ts';
 import { LoginForm, RegisterForm, type AuthSession } from './AuthForms.tsx';
 import { Icon } from './Icon.tsx';
+import { MemorySection } from './MemorySection.tsx';
 import { SecuritySection } from './SecuritySection.tsx';
 import { LevelScale } from './TodayView.tsx';
 import { Avatar, Segmented, Sheet } from './ui.tsx';
@@ -21,6 +22,7 @@ export interface Preferences {
   uiLang?: UiLang;
   targetAccent?: AccentTarget;
   learningGoal?: string;
+  examDate?: string | null;
 }
 
 export function AccountSheet(props: {
@@ -38,18 +40,18 @@ export function AccountSheet(props: {
   onProfileUpdated: (payload: { user: UserProfile; quota: DailyQuota }) => void;
   onMemoryUpdated: (memory: LearnerMemoryProfile | null) => void;
   onOpenWaitlist: () => void;
+  onTestLevel: () => void;
   onLogout: () => void;
   onSessionReplaced: (session: AuthSession) => void;
   onDeleted: () => void;
   onToggleDevTier: () => void;
 }) {
   const t = TRANSLATIONS[props.uiLang];
-  const { user, memory } = props;
+  const { user } = props;
   const { progress } = user;
   const [view, setView] = useState<'profile' | 'login' | 'register'>('profile');
   const [name, setName] = useState(user.displayName);
   const [saving, setSaving] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -77,18 +79,6 @@ export function AccountSheet(props: {
       await saveProfile({ avatarUrl: await resizeImageToDataUrl(file) });
     } catch (err) {
       setErrorMsg(errorText(err, t));
-    }
-  };
-
-  const refreshMemory = async () => {
-    setRefreshing(true);
-    setErrorMsg(null);
-    try {
-      props.onMemoryUpdated((await refreshLearnerMemory(props.token)).memory);
-    } catch (err) {
-      setErrorMsg(errorText(err, t));
-    } finally {
-      setRefreshing(false);
     }
   };
 
@@ -125,14 +115,6 @@ export function AccountSheet(props: {
     );
   }
 
-  const memoryGroups: Array<[string, string[]]> = memory
-    ? [
-        [t.memoryFacts, memory.knownFacts],
-        [t.memoryWeak, memory.weaknesses],
-        [t.memoryFocus, memory.recommendedFocus.slice(0, 3)],
-      ]
-    : [];
-
   return (
     <Sheet title={t.accountTitle} closeLabel={t.close} onClose={props.onClose} wide columns>
       <div className="stack" style={{ gap: 24, alignContent: 'start' }}>
@@ -144,7 +126,13 @@ export function AccountSheet(props: {
               {user.username ? `@${user.username} · ` : ''}
               {user.isPro ? t.planPro : t.planFree}
             </p>
-            <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => void pickAvatar(e)} />
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(e) => void pickAvatar(e)}
+            />
             <button
               type="button"
               className="btn plain small"
@@ -177,10 +165,15 @@ export function AccountSheet(props: {
             </span>
           </div>
           <LevelScale level={progress.currentCefr} score={progress.cefrScore} />
+          <button type="button" className="btn small" onClick={props.onTestLevel}>
+            {user.levelTestedAt ? t.levelAgain : t.levelStart}
+          </button>
           <div className="stats">
             <div>
               <strong className="num">
-                {progress.avgIntelligibility > 0 ? `${Math.round(progress.avgIntelligibility)}%` : '–'}
+                {progress.avgIntelligibility > 0
+                  ? `${Math.round(progress.avgIntelligibility)}%`
+                  : '–'}
               </strong>
               <span>{t.statClarity}</span>
             </div>
@@ -195,34 +188,12 @@ export function AccountSheet(props: {
           </div>
         </section>
 
-        <section className="memory stack">
-          <div className="block-top" style={{ alignItems: 'center' }}>
-            <h3>{t.memoryTitle}</h3>
-            <button
-              type="button"
-              className="btn plain small"
-              disabled={refreshing}
-              onClick={() => void refreshMemory()}
-            >
-              {refreshing && <span className="spinner" />}
-              {t.memoryRefresh}
-            </button>
-          </div>
-          <p>{memory ? memory.summaryLocalized || memory.personaSummary : t.memoryEmpty}</p>
-          {memoryGroups.map(
-            ([title, items]) =>
-              items.length > 0 && (
-                <div key={title}>
-                  <h3 className="muted">{title}</h3>
-                  <ul>
-                    {items.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-              ),
-          )}
-        </section>
+        <MemorySection
+          token={props.token}
+          t={t}
+          memory={props.memory}
+          onMemoryUpdated={props.onMemoryUpdated}
+        />
       </div>
 
       <div className="stack" style={{ gap: 18, alignContent: 'start' }}>

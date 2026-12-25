@@ -1,3 +1,4 @@
+import { withoutForgotten } from '../domain/learnerFacts.js';
 import { UZBEK_L1_RULES, type UiLang } from '../domain/phonetics.js';
 import {
   createAnonymousSessionUuid,
@@ -168,12 +169,17 @@ async function runMemoryAnalysis(
     6,
   );
 
+  const forgotten = existing?.forgotten ?? [];
   const genFn = options.generateFn ?? generateWithFallback;
   const prompt = `You are Tilora's dedicated Long-Term Learner Profiler AI (NO PII allowed).
 Analyze this anonymous English learner profile across all chats, phonemes, and vocabulary to help future AI partners remember who they are, their interests, strengths, and focus areas.
 Learner stats: CEFR ${user.cefrLevel} (${user.cefrScore}/100), Goal: ${user.learningGoal}, Accent: ${user.targetAccent}, Sessions: ${user.sessionsCount}, Avg Clarity: ${Math.round(user.avgIntelligibility)}%.
 Previous memory facts: ${JSON.stringify(existing?.knownFacts ?? [])}
-Previous summary: ${existing?.personaSummary || 'none'}
+Previous summary: ${existing?.personaSummary || 'none'}${
+    forgotten.length > 0
+      ? `\nThe learner said these are wrong or private. Never write or hint at them again: ${JSON.stringify(forgotten.map((fact) => sanitizeTextForFreeAi(fact, sessionUuid).sanitizedText))}`
+      : ''
+  }
 Weak phonemes: ${weakPhonemes.join(', ') || 'none yet'}
 Strong phonemes: ${strongPhonemes.join(', ') || 'none yet'}
 Active vocabulary: ${recentVocab.join(', ') || 'none yet'}
@@ -218,12 +224,13 @@ Output ONLY valid JSON:
 
   const knownFacts = mergeUniqueStrings(
     [
-      aiData.known_facts,
+      withoutForgotten(aiData.known_facts ?? [], forgotten),
       existing?.knownFacts,
       sanitizedUtterances
         .slice(0, 3)
         .map((u) => u.topic)
-        .filter((topic) => /\s/.test(topic)), // typed by the learner; presets are ids like "daily_life"
+        .filter((topic) => /\s/.test(topic)) // typed by the learner; presets are ids like "daily_life"
+        .filter((topic) => withoutForgotten([topic], forgotten).length > 0),
     ],
     10,
   );

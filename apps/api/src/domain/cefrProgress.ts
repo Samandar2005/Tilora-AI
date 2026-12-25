@@ -291,6 +291,8 @@ export function computeNextUserProgress(
     turnStatus?: 'needs_repair' | 'fixed_and_continue' | 'continue_chat';
     vocabBonusCount?: number;
     sample?: CefrSample;
+    /** Result of a level test: the score becomes this, instead of moving towards it. */
+    measuredScore?: number;
   },
   now: Date = new Date(),
 ): UserProgressSnapshot {
@@ -307,7 +309,7 @@ export function computeNextUserProgress(
   const vocabBonusCount = turn.vocabBonusCount ?? 0;
 
   const ratedLevel = parseCefrEstimate(turn.estimatedCefr);
-  const nextScore = ratedLevel
+  const movedScore = ratedLevel
     ? Math.round(
         nextCefrScore(prevScore, ratedLevel, {
           clarityPct,
@@ -317,6 +319,7 @@ export function computeNextUserProgress(
         }) * 10,
       ) / 10
     : prevScore;
+  const nextScore = turn.measuredScore ?? movedScore;
   const levelDelta = Math.round((nextScore - prevScore) * 10) / 10;
 
   const xpEarned =

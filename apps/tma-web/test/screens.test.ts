@@ -1,15 +1,19 @@
 import { createElement, Suspense, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CardReview } from '../src/components/CardReview.tsx';
 import { Feedback } from '../src/components/Feedback.tsx';
+import { MemorySection } from '../src/components/MemorySection.tsx';
 import { ScenesView } from '../src/components/ScenesView.tsx';
 import { SoundsView } from '../src/components/SoundsView.tsx';
 import { openQuestion, TodayView } from '../src/components/TodayView.tsx';
+import { WeekCard } from '../src/components/WeekCard.tsx';
 import { WordsView } from '../src/components/WordsView.tsx';
 import { loadLanguage, TRANSLATIONS } from '../src/i18n/translations.ts';
 import { threadOpening, type WaveMode } from '../src/lib/abr.ts';
 import { markWords } from '../src/lib/markWords.ts';
 import { moveTo, throwCard } from '../src/lib/motion.ts';
+import { dayText, weekdayText } from '../src/lib/profileHelpers.ts';
 import { voiceFor } from '../src/lib/silk.ts';
 import { soundName } from '../src/lib/soundName.ts';
 import { split } from '../src/lib/split.tsx';
@@ -17,11 +21,15 @@ import type {
   ChatTurnItem,
   DailyQuota,
   DailyVocabPayload,
+  DayPlan,
+  LearnerMemoryProfile,
   PhoneticRule,
+  PlanStep,
   ScenarioItem,
   UiLang,
   UserProfile,
   UserVocabWord,
+  WeekReport,
   WordAssessment,
 } from '../src/types.ts';
 
@@ -83,21 +91,38 @@ const vocab = (dueTodayCount: number): DailyVocabPayload =>
     stats: { dueTodayCount },
   }) as unknown as DailyVocabPayload;
 
+const plan = (steps: PlanStep[], exam: DayPlan['exam'] = null): DayPlan => ({
+  dateKey: '2026-12-25',
+  steps,
+  dueMistakes: 0,
+  exam,
+});
+const STEPS: PlanStep[] = [
+  { kind: 'mistakes', count: 3, done: false },
+  { kind: 'words', count: 4, done: false },
+  { kind: 'sound', ruleId: 1, done: false },
+  { kind: 'talk', done: false },
+];
+
 function today(uiLang: UiLang, over: Partial<ComponentProps<typeof TodayView>> = {}): string {
   return renderToStaticMarkup(
     createElement(TodayView, {
       token: 't',
       user,
       uiLang,
-      quota,
+      plan: plan(STEPS),
+      week: null,
       vocab: vocab(4),
       rules: [rule],
       stats: [{ ruleId: 1, attempts: 3, avgScore: 58 }],
       accountButton: null,
+      onShown: nothing,
       onTalk: nothing,
-      onReviewWords: nothing,
+      onReview: nothing,
       onOpenSounds: nothing,
+      onOpenExam: nothing,
       onPickGoal: nothing,
+      onPickDay: nothing,
       ...over,
     } as ComponentProps<typeof TodayView>),
   );
@@ -110,7 +135,8 @@ describe('Today screen', () => {
       const html = today(uiLang);
       expect(html).toContain(t.planWordsTodo(4));
       expect(html).toContain(t.planTalkTodo);
-      expect(html).toContain(t.planSoundTodo);
+      expect(html).toContain(t.planMistakesTodo(3));
+      expect(html).toContain(t.planSoundWeak('Jarangsiz th'));
       expect(html).toContain('/θ/');
       expect(html).toContain('58%');
       expect(html).not.toContain('is-done');
@@ -120,17 +146,47 @@ describe('Today screen', () => {
 
   it('ticks off finished steps', () => {
     const t = TRANSLATIONS.uz_latn;
-    const html = today('uz_latn', {
-      user: { ...user, practicedToday: true },
-      quota: { ...quota, accentTestsUsed: 1 },
-      vocab: vocab(0),
-    });
-    expect(html.match(/row is-done/g)).toHaveLength(3);
-    expect(html).toContain(t.planTalkDone);
+    const html = today('uz_latn', { plan: plan(STEPS.map((step) => ({ ...step, done: true }))) });
+    expect(html.match(/row is-done/g)).toHaveLength(4);
+    for (const text of [t.planTalkDone, t.planMistakesDone, t.planWordsDone, t.planSoundDone]) {
+      expect(html).toContain(text);
+    }
   });
 
-  it('does not claim the words are done while they are still loading', () => {
-    expect(today('uz_latn', { vocab: null })).not.toContain('is-done');
+  it('waits for the plan, and still offers something when there is none', () => {
+    const t = TRANSLATIONS.uz_latn;
+    expect(today('uz_latn', { plan: undefined })).not.toContain(t.planTalk);
+    const html = today('uz_latn', { plan: null });
+    expect(html).toContain(t.planTalk);
+    expect(html).not.toContain('is-done');
+    expect(html).not.toContain(t.dayTitle);
+  });
+
+  it('offers the level test and the exam the learner prepares for', () => {
+    for (const uiLang of LANGS) {
+      const t = TRANSLATIONS[uiLang];
+      const html = today(uiLang, {
+        plan: plan([
+          { kind: 'level', done: false },
+          { kind: 'exam', exam: 'IELTS', done: false },
+        ]),
+      });
+      expect(html).toContain(t.planLevelTodo);
+      expect(html).toContain(t.examIelts);
+    }
+  });
+
+  it('counts the days to the exam, or asks for the day', () => {
+    for (const uiLang of LANGS) {
+      const t = TRANSLATIONS[uiLang];
+      const html = today(uiLang, { plan: plan(STEPS, { date: '2027-01-18', daysLeft: 24 }) });
+      expect(html).toContain('>24<');
+      expect(html).toContain('2027');
+      expect(today(uiLang)).toContain(t.dayAsk);
+      expect(today(uiLang, { plan: plan(STEPS, { date: '2026-12-25', daysLeft: 0 }) })).toContain(
+        t.dayLeft(0),
+      );
+    }
   });
 
   it('asks a newcomer for a goal', () => {
@@ -144,6 +200,93 @@ describe('Today screen', () => {
     );
     expect(openQuestion('What do you do? Tell me more.')).toBe('What do you do?');
     expect(openQuestion('Tell me about your city')).toBe('Tell me about your city');
+  });
+});
+
+describe('Dates', () => {
+  it('are written in the language of the interface, whatever the browser knows', () => {
+    const late = '2026-12-24T20:30:00.000Z'; // already the 25th in Tashkent
+    expect(LANGS.map((lang) => dayText(late, lang))).toEqual([
+      '25-dekabr, 2026',
+      '25 декабрь, 2026',
+      '25 декабря 2026 г.',
+      '25 December 2026',
+    ]);
+    expect(LANGS.map((lang) => weekdayText('2026-12-25', lang, 'long'))).toEqual([
+      'juma',
+      'жума',
+      'пятница',
+      'Friday',
+    ]);
+    expect(weekdayText('2026-12-21', 'uz_latn', 'short')).toBe('Du');
+  });
+});
+
+describe('The week', () => {
+  const week: WeekReport = {
+    days: [0, 300, 0, 620, 90, 20, 480].map((seconds, i) => ({
+      dateKey: `2026-12-${19 + i}`,
+      seconds,
+    })),
+    seconds: 1510,
+    secondsBefore: 900,
+    activeDays: 5,
+    turns: 40,
+    wordsReviewed: 23,
+    mistakesReviewed: 5,
+    clarityPct: 78,
+    clarityBefore: 74,
+  };
+
+  it('tells every day in words, and compares with the week before', () => {
+    for (const uiLang of LANGS) {
+      const t = TRANSLATIONS[uiLang];
+      const html = renderToStaticMarkup(createElement(WeekCard, { week, uiLang, t }));
+      expect(html.match(/<li/g)).toHaveLength(7);
+      expect(html).toContain(`: 10 ${t.weekMinutes}`);
+      expect(html).toContain(t.weekMore(10));
+      expect(html).toContain('78% (+4)');
+      expect(html).toContain('height:100%'); // the longest day fills the chart
+      const less = renderToStaticMarkup(
+        createElement(WeekCard, {
+          week: { ...week, secondsBefore: 3000, clarityPct: null },
+          uiLang,
+          t,
+        }),
+      );
+      expect(less).toContain(t.weekLess(25));
+      expect(less).not.toContain('%</dd>');
+    }
+  });
+});
+
+describe('What the AI remembers', () => {
+  const memory = {
+    knownFacts: ['Toshkentda yashaydi', 'Backend dasturchi'],
+    weaknesses: ['th'],
+    recommendedFocus: [],
+    summaryLocalized: '',
+    personaSummary: '',
+  } as unknown as LearnerMemoryProfile;
+  const show = (value: LearnerMemoryProfile | null) =>
+    renderToStaticMarkup(
+      createElement(MemorySection, {
+        token: 't',
+        t: TRANSLATIONS.uz_latn,
+        memory: value,
+        onMemoryUpdated: nothing,
+      }),
+    );
+
+  it('can be corrected fact by fact, and wiped', () => {
+    const t = TRANSLATIONS.uz_latn;
+    const html = show(memory);
+    expect(html).toContain(`aria-label="${t.memoryForget}: Backend dasturchi"`);
+    expect(html).toContain(`aria-label="${t.memoryEdit}: Toshkentda yashaydi"`);
+    expect(html).toContain(t.memoryClear);
+    expect(html).toContain(t.memoryRewriting);
+    expect(show(null)).toContain(t.memoryEmpty);
+    expect(show(null)).not.toContain(t.memoryClear);
   });
 });
 
@@ -167,7 +310,7 @@ describe('Practice screens', () => {
           ...common,
           uiLang: 'uz_latn',
           vocab: vocab(dueCount),
-          startReview: false,
+          startReview: null,
           onReviewStarted: nothing,
           onVocabUpdated: nothing,
           onPractise: nothing,
@@ -177,6 +320,29 @@ describe('Practice screens', () => {
     expect(words(1)).toContain(TRANSLATIONS.uz_latn.reviewTitle(1));
     expect(words(1)).toContain('review-call');
     expect(words(0)).not.toContain('review-call');
+  });
+
+  it('shows a card and, after the last one, what to do next', () => {
+    const review = (cards: ComponentProps<typeof CardReview>['cards']) =>
+      renderToStaticMarkup(
+        createElement(CardReview, {
+          t: TRANSLATIONS.uz_latn,
+          revealLabel: 'Ko‘rish',
+          cards,
+          onGrade: async () => undefined,
+          onClose: nothing,
+          done: { title: 'Tamom', text: 'Endi gapiring', action: 'Suhbat', onAction: nothing },
+        }),
+      );
+    const card = {
+      id: 'm1',
+      schedule: { easeFactor: 2.5, intervalDays: 1, lastUsedAt: null },
+      front: 'I go yesterday',
+      back: 'I went yesterday',
+    };
+    expect(review([card])).toContain('I go yesterday');
+    expect(review([card])).not.toContain('I went yesterday'); // not even for screen readers
+    expect(review([])).toContain('Tamom');
   });
 
   it('names sounds without repeating their symbol and opens the one asked for', () => {
@@ -209,6 +375,8 @@ describe('Practice screens', () => {
           user: { ...user, isPro },
           uiLang: 'en',
           quota,
+          startExam: null,
+          onExamOpened: nothing,
           scenarios: [scene('free', true), scene('paid', false)],
           onQuotaUpdated: nothing,
           onProgressUpdated: nothing,

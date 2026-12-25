@@ -56,6 +56,9 @@ interface ScenesViewProps {
   targetAccent: AccentTarget;
   scenarios: ScenarioItem[];
   quota: DailyQuota | null;
+  /** An exam asked for on another page. */
+  startExam: ExamKind | null;
+  onExamOpened: () => void;
   accountButton: ReactNode;
   onQuotaUpdated: (q: DailyQuota) => void;
   onProgressUpdated: (p: UserProgressSnapshot) => void;
@@ -86,7 +89,7 @@ export function ScenesView(props: ScenesViewProps) {
   const [active, setActive] = useState<ScenarioItem | null>(null);
   /** The one card whose thing moves: there is one 3D canvas, and one place to look at. */
   const [liveSlug, setLiveSlug] = useState<string | null>(null);
-  const [examKind, setExamKind] = useState<ExamKind | null>(null);
+  const [examKind, setExamKind] = useState<ExamKind | null>(props.startExam);
   const [report, setReport] = useState<ExamAttempt | null>(null);
   const [exams, setExams] = useState<{ results: ExamSummary[]; unfinished: ExamSummary[] }>({
     results: [],
@@ -100,6 +103,12 @@ export function ScenesView(props: ScenesViewProps) {
     void refreshSaved();
     void refreshExams();
   }, [props.token, props.user.id]);
+
+  useEffect(() => {
+    if (!props.startExam) return;
+    setExamKind(props.startExam);
+    props.onExamOpened();
+  }, [props.startExam]);
 
   if (examKind || report) {
     const leave = () => {
@@ -257,12 +266,23 @@ function ExamHall(props: {
                 onClick={() => props.onOpen(exam.id)}
               >
                 <b className="exam-result num">
-                  {exam.kind === 'IELTS' ? exam.score?.toFixed(1) : exam.score}
+                  {exam.kind === 'LEVEL'
+                    ? exam.cefr
+                    : exam.kind === 'IELTS'
+                      ? exam.score?.toFixed(1)
+                      : exam.score}
                 </b>
                 <span className="row-main">
-                  <strong>{exam.kind === 'IELTS' ? t.examIelts : t.examCertificate}</strong>
+                  <strong>
+                    {
+                      { LEVEL: t.levelTest, IELTS: t.examIelts, MULTILEVEL: t.examCertificate }[
+                        exam.kind
+                      ]
+                    }
+                  </strong>
                   <span>
-                    {exam.cefr} · {dayText(exam.finishedAt ?? exam.startedAt, props.uiLang)}
+                    {exam.kind !== 'LEVEL' && `${exam.cefr} · `}
+                    {dayText(exam.finishedAt ?? exam.startedAt, props.uiLang)}
                   </span>
                 </span>
                 <Icon name="right" />

@@ -4,7 +4,7 @@ import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import { ApiError, finishExam, startExam, triggerHaptic } from '../lib/apiClient.ts';
 import { openMicrophone, type Microphone } from '../lib/audioRecorder.ts';
 import { errorText } from '../lib/errorText.ts';
-import { AnswerPost, beep, clock, Examiner, nextTask, partIntro } from '../lib/exam.ts';
+import { AnswerPost, beep, clock, Examiner, examTitle, nextTask, partIntro } from '../lib/exam.ts';
 import { moveTo } from '../lib/motion.ts';
 import type { PictureName } from '../lib/pictures.ts';
 import { stopActiveAudioPlayback } from '../lib/speechFallback.ts';
@@ -122,25 +122,30 @@ function ExamDoor(
     }
   };
 
-  const isCertificate = props.kind === 'MULTILEVEL';
+  const isLevelTest = props.kind === 'LEVEL';
+  const thing = ({ MULTILEVEL: 'diploma', IELTS: 'headset', LEVEL: 'scales' } as const)[props.kind];
   return (
     <section className="page exam-door">
       <header className="page-head">
         <button type="button" className="icon-btn" aria-label={t.back} onClick={props.onBack}>
           <Icon name="back" />
         </button>
-        <h1>{isCertificate ? t.examCertificate : t.examIelts}</h1>
+        <h1>{examTitle(props.kind, t)}</h1>
       </header>
       <div className="exam-door-window">
-        <Model subject={{ solid: isCertificate ? 'diploma' : 'headset' }} />
+        <Model subject={{ solid: thing }} />
         <Silk pose="stage" signal={signal} />
       </div>
       <ul className="exam-rules">
-        {[t.examRuleQuiet, t.examRuleTime, t.examRuleOnce, t.examRuleScore, t.examRuleVoice].map(
-          (rule) => (
-            <li key={rule}>{rule}</li>
-          ),
-        )}
+        {[
+          ...(isLevelTest ? [t.levelIntro] : []),
+          t.examRuleQuiet,
+          t.examRuleTime,
+          ...(isLevelTest ? [] : [t.examRuleOnce, t.examRuleScore]),
+          t.examRuleVoice,
+        ].map((rule) => (
+          <li key={rule}>{rule}</li>
+        ))}
       </ul>
       {errorMsg && (
         <p className="note bad" role="alert">
@@ -158,7 +163,7 @@ function ExamDoor(
           onClick={() => void begin()}
         >
           {starting && <span className="spinner" />}
-          {props.isContinued ? t.examContinue : t.examStart}
+          {props.isContinued ? t.examContinue : isLevelTest ? t.levelStart : t.examStart}
         </button>
       ) : (
         <button type="button" className="btn primary block" onClick={() => void checkMic()}>
@@ -305,7 +310,9 @@ function ExamRoom(
 
       {stage === 'part' && task ? (
         <div className="exam-part" key={`part-${task.part}`}>
-          <p className="exam-part-number">{t.examPart(task.part)}</p>
+          <p className="exam-part-number">
+            {exam.kind === 'LEVEL' ? t.levelTest : t.examPart(task.part)}
+          </p>
           <p>{partIntro(exam.kind, task.part, t)}</p>
           {wasSilent && <p className="note bad">{t.examNotHeard}</p>}
         </div>

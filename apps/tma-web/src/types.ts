@@ -42,6 +42,9 @@ export interface UserProfile {
   isPro: boolean;
   /** False for accounts that only sign in through Telegram. */
   hasPassword: boolean;
+  /** Day of the exam or interview the learner prepares for. */
+  examDate?: string | null;
+  levelTestedAt?: string | null;
   progress: UserProgressSnapshot;
 }
 
@@ -272,7 +275,7 @@ export interface LearnerMemoryProfile {
   updatedAt: string;
 }
 
-export type ExamKind = 'MULTILEVEL' | 'IELTS';
+export type ExamKind = 'MULTILEVEL' | 'IELTS' | 'LEVEL';
 
 export interface ExamTask {
   id: string;
@@ -338,6 +341,55 @@ export interface ExamAttempt extends ExamSummary {
   tasks: ExamTask[];
   answers: ExamAnswer[];
   report: ExamReport | null;
+}
+
+export interface MistakeEntry {
+  id: string;
+  said: string;
+  correct: string;
+  why: string;
+  kind: 'grammar' | 'word';
+  source: 'talk' | 'exam' | 'scene' | 'sentence';
+  seenCount: number;
+  status: 'new' | 'learning' | 'mastered';
+  easeFactor: number;
+  intervalDays: number;
+  lastUsedAt: string | null;
+  createdAt: string;
+  due: boolean;
+}
+
+export interface MistakeNotebook {
+  mistakes: MistakeEntry[];
+  /** Ids for one sitting, the most useful first. */
+  toReview: string[];
+}
+
+export interface PlanStep {
+  kind: 'level' | 'mistakes' | 'words' | 'sound' | 'talk' | 'exam';
+  count?: number;
+  ruleId?: number;
+  exam?: 'MULTILEVEL' | 'IELTS';
+  done: boolean;
+}
+
+export interface DayPlan {
+  dateKey: string;
+  steps: PlanStep[];
+  dueMistakes: number;
+  exam: { date: string; daysLeft: number } | null;
+}
+
+export interface WeekReport {
+  days: Array<{ dateKey: string; seconds: number }>;
+  seconds: number;
+  secondsBefore: number;
+  activeDays: number;
+  turns: number;
+  wordsReviewed: number;
+  mistakesReviewed: number;
+  clarityPct: number | null;
+  clarityBefore: number | null;
 }
 
 export interface UsedLearnedWordChip {

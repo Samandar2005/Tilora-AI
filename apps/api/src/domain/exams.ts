@@ -3,7 +3,7 @@
  * The national certificate follows the agency's published format (parts 1.1, 1.2, 2 and 3; 21 marks
  * in all), IELTS the published three parts. The questions are our own.
  */
-export type ExamKind = 'MULTILEVEL' | 'IELTS';
+export type ExamKind = 'MULTILEVEL' | 'IELTS' | 'LEVEL';
 
 export interface ExamPicture {
   /** Name of the picture in the web app's `PICTURES`. */
@@ -454,6 +454,41 @@ function ieltsTasks(set: IeltsSet): ExamTask[] {
   ];
 }
 
+/** Five questions, each a level harder: together about three minutes. */
+const LEVEL_SETS: Array<{ id: string; questions: [string, string, string, string, string] }> = [
+  {
+    id: 'level-days',
+    questions: [
+      'Where do you live, and what do you do every day?',
+      'What did you do last weekend?',
+      'Tell me about something you learned to do, and how you learned it.',
+      'Some people like big cities, others prefer small towns. What do you think, and why?',
+      'How is technology changing the way people treat each other, for better or for worse?',
+    ],
+  },
+  {
+    id: 'level-people',
+    questions: [
+      'Tell me about your family or your friends.',
+      'What did you do yesterday evening?',
+      'Tell me about a trip you remember well. What happened?',
+      'Is it better to work for a big company or for yourself? Why?',
+      'Why do people find it so hard to change their habits, even when they want to?',
+    ],
+  },
+  {
+    id: 'level-things',
+    questions: [
+      'What food do you like, and when do you eat it?',
+      'What did you buy last week, and why?',
+      'Tell me about a problem you had, and how you solved it.',
+      'Should children have their own phones? Give your reasons.',
+      'To what extent does money decide how happy people are?',
+    ],
+  },
+];
+const LEVEL_SECONDS = [30, 35, 35, 40, 40];
+
 export interface ExamSet {
   id: string;
   kind: ExamKind;
@@ -467,6 +502,18 @@ export const EXAM_SETS: readonly ExamSet[] = [
     tasks: certificateTasks(set),
   })),
   ...IELTS_SETS.map((set) => ({ id: set.id, kind: 'IELTS' as const, tasks: ieltsTasks(set) })),
+  ...LEVEL_SETS.map((set) => ({
+    id: set.id,
+    kind: 'LEVEL' as const,
+    tasks: set.questions.map((question, i) => ({
+      id: `level-${i + 1}`,
+      part: 'level',
+      question,
+      prepSec: 0,
+      answerSec: LEVEL_SECONDS[i],
+      ...(i === 1 || i === 3 ? { rateVoice: true } : {}),
+    })),
+  })),
 ];
 
 /** A set the learner has not had yet, or the one they had longest ago. `had` is newest first. */

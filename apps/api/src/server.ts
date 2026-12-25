@@ -23,7 +23,9 @@ import {
 } from './bot/telegramBot.js';
 import { env, getActiveGeminiKey } from './config/env.js';
 import { parseCefrEstimate, type CefrLevel } from './domain/cefrProgress.js';
+import { isExamDate } from './domain/dailyPlan.js';
 import { estimateSpeechSecFromText, isOwnLanguageSample } from './domain/learnerText.js';
+import { realMistakes } from './domain/mistakes.js';
 import {
   pickTestSentences,
   UZBEK_L1_RULES,
@@ -65,6 +67,7 @@ import {
 } from './integrations/zeroBudgetRouter.js';
 import { audioProviderCooldown, llmProviderCooldown } from './integrations/providerCooldown.js';
 import { buildExamExaminerPrompt, buildRoleplayPrompt } from './prompts/tiloraPrompts.js';
+import { registerCoachRoutes } from './routes/coachRoutes.js';
 import { registerExamRoutes } from './routes/examRoutes.js';
 import type { RouteKit } from './routes/routeKit.js';
 import {
@@ -81,6 +84,7 @@ import {
 import { AttemptLimiter } from './services/attemptLimiter.js';
 import { buildB2BStudentsCsv, type StudentSpeakingRow } from './services/b2bTeachers.js';
 import { buildPasswordResetMail, createMailer, type SendMail } from './services/mailer.js';
+import { noteMistakes } from './services/mistakeNotebook.js';
 import {
   getTashkentDateKey,
   QuotaExceededError,
@@ -215,6 +219,11 @@ const UpdateProfileBody = z.object({
   uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional(),
   targetAccent: z.enum(['US', 'UK']).optional(),
   learningGoal: z.string().min(1).max(32).optional(),
+  examDate: z
+    .string()
+    .refine((date) => isExamDate(date, getTashkentDateKey()), 'Sana noto‘g‘ri')
+    .nullable()
+    .optional(),
 });
 
 const UpsertThreadBody = z.object({
@@ -1552,6 +1561,16 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         ...(lastTurn?.nextReplyIdeas ?? []).map((idea) => idea.english),
       ]);
 
+    // Only what the learner really said is a mistake, and only in their own sentences
+    result.analysis.mistakes = isOwnLanguage
+      ? realMistakes(
+          result.analysis.mistakes,
+          hasAudio ? result.analysis.heard_transcript : textInput,
+          2,
+        )
+      : [];
+    await noteMistakes(deps.store, claims.sub, result.analysis.mistakes, 'talk');
+
     const userProgress = await applyUserTurnProgression(deps.store, claims.sub, {
       estimatedCefr: (isOwnLanguage && result.analysis.estimated_cefr) || undefined,
       intelligibilityPct: (hasAudio ? result.analysis.intelligibility_pct : null) ?? undefined,
@@ -2062,6 +2081,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     rateVoice: deps.rateVoiceFn ?? rateVoice,
   };
   registerExamRoutes(app, kit);
+  registerCoachRoutes(app, kit);
 
   return app;
 }

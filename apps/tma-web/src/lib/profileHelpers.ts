@@ -37,18 +37,47 @@ export async function resizeImageToDataUrl(file: File): Promise<string> {
   });
 }
 
-const DATE_LOCALES: Record<UiLang, string> = {
-  uz_latn: 'uz-Latn-UZ',
-  uz_cyrl: 'uz-Cyrl-UZ',
-  ru: 'ru-RU',
-  en: 'en-GB',
+/** Browsers know Russian and English dates; most of them do not know Uzbek ones. */
+const UZBEK_DATES = {
+  uz_latn: {
+    months: 'yanvar fevral mart aprel may iyun iyul avgust sentabr oktabr noyabr dekabr',
+    days: 'yakshanba dushanba seshanba chorshanba payshanba juma shanba',
+    short: 'Ya Du Se Cho Pa Ju Sha',
+    date: (day: number, month: string, year: number) => `${day}-${month}, ${year}`,
+  },
+  uz_cyrl: {
+    months: 'январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь',
+    days: 'якшанба душанба сешанба чоршанба пайшанба жума шанба',
+    short: 'Як Ду Се Чо Па Жу Ша',
+    date: (day: number, month: string, year: number) => `${day} ${month}, ${year}`,
+  },
 };
+const LOCALES = { ru: 'ru-RU', en: 'en-GB' };
+const TASHKENT_MS = 5 * 60 * 60 * 1000;
 
-/** "25-dekabr, 2026" in the language of the interface. */
-export const dayText = (iso: string, uiLang: UiLang): string =>
-  new Intl.DateTimeFormat(DATE_LOCALES[uiLang], {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'Asia/Tashkent',
-  }).format(new Date(iso));
+/** "25-dekabr, 2026" in the language of the interface, for the day it was in Tashkent. */
+export function dayText(iso: string, uiLang: UiLang): string {
+  if (uiLang === 'ru' || uiLang === 'en') {
+    return new Intl.DateTimeFormat(LOCALES[uiLang], {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'Asia/Tashkent',
+    }).format(new Date(iso));
+  }
+  const names = UZBEK_DATES[uiLang];
+  const day = new Date(Date.parse(iso) + TASHKENT_MS);
+  const month = names.months.split(' ')[day.getUTCMonth()];
+  return names.date(day.getUTCDate(), month, day.getUTCFullYear());
+}
+
+/** "dushanba" or "Du" for a day like "2026-12-25". */
+export function weekdayText(dateKey: string, uiLang: UiLang, length: 'long' | 'short'): string {
+  const day = new Date(`${dateKey}T00:00:00Z`);
+  if (uiLang === 'ru' || uiLang === 'en') {
+    const format = new Intl.DateTimeFormat(LOCALES[uiLang], { weekday: length, timeZone: 'UTC' });
+    return format.format(day);
+  }
+  const names = UZBEK_DATES[uiLang];
+  return (length === 'long' ? names.days : names.short).split(' ')[day.getUTCDay()];
+}

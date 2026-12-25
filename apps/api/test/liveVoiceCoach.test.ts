@@ -76,6 +76,7 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
             heard_transcript: isFixing
               ? 'I work as a developer.'
               : 'Hello my name is Samandar, I work like developer.',
+            mistakes: [],
             intended_english: 'Hello, my name is Samandar and I work as a developer.',
             better_native_variant: "Hi, I'm Samandar — I work as a software developer.",
             upgrade_reason_uz:
@@ -189,6 +190,7 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
       uiLang: 'uz_latn',
       analyzeAudioFn: async () => ({
         heard_transcript: 'Hello my name is Samandar',
+        mistakes: [],
         intended_english: 'Hello, my name is Samandar.',
         better_native_variant: "Hi, I'm Samandar — nice to meet you!",
         upgrade_reason_uz: "Tanishishda qisqaroq 'Hi, I'm ...' tabiiyroq eshitiladi.",
@@ -231,6 +233,7 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
       skipTts: true,
       analyzeAudioFn: async () => ({
         heard_transcript: 'Hello my name is Ali',
+        mistakes: [],
         intended_english: 'Hello, my name is Ali.',
         better_native_variant: "Hi, I'm Ali.",
         upgrade_reason_uz: "Qisqa va tabiiy tanishuv.",
@@ -328,6 +331,7 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
           provider: 'groq-llama-3.3',
           data: JSON.stringify({
             heard_transcript: 'I work on mobile development every morning.',
+            mistakes: [],
             intended_english: 'I work on mobile development every morning.',
             better_native_variant: 'I focus on mobile engineering every morning.',
             upgrade_reason_uz: 'Yanada tabiiy texnik ibora.',
@@ -379,6 +383,7 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
           provider: 'groq-llama-3.3',
           data: JSON.stringify({
             heard_transcript: 'I work like a backend developer in Tashkent.',
+            mistakes: [],
             intended_english: 'I work as a backend developer in Tashkent.',
             better_native_variant: "I'm a backend engineer based in Tashkent.",
             upgrade_reason_uz: "Kasb aytilganda 'work like' emas, 'work as a' yoki 'I'm a' ishlatiladi.",
@@ -416,6 +421,7 @@ describe('Variant B Dual-Voice Coach & Uzbek Accent Training Pipeline', () => {
         provider: 'groq-llama-3.3',
         data: JSON.stringify({
           heard_transcript: 'I work mostly with Node.js.',
+          mistakes: [],
           intended_english: 'I work mostly with Node.js.',
           better_native_variant: 'I specialize in Node.js backends.',
           upgrade_reason_uz: 'Kuchliroq B2 ibora.',

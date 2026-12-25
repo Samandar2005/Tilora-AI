@@ -105,6 +105,7 @@ describe('Accounts, Avatar Profile, Dynamic CEFR Level & Persistent Chat Threads
               turnCall === 1
                 ? 'My name is Samandar and I build scalable backend systems.'
                 : `Continued after ${history.length} prior items with fluent delivery.`,
+            mistakes: [],
             intended_english:
               turnCall === 1
                 ? 'My name is Samandar, and I build scalable backend systems.'

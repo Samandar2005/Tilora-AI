@@ -222,6 +222,7 @@ describe.each([
         userId: user.id,
         personaSummary: 'Dasturchi',
         knownFacts: ['Toshkentda yashaydi'],
+        forgotten: ['Dasturchi'],
         strengths: [],
         weaknesses: ['/θ/'],
         recurringInterests: [],
@@ -230,11 +231,16 @@ describe.each([
         summaryLocalized: '',
         analyzedTurnsCount: 1,
       });
-      expect(await opened.reopen().getLearnerMemoryProfile(user.id)).toMatchObject({
+      const profile = await opened.reopen().getLearnerMemoryProfile(user.id);
+      expect(profile).toMatchObject({
         personaSummary: 'Dasturchi',
         knownFacts: ['Toshkentda yashaydi'],
+        forgotten: ['Dasturchi'],
         weaknesses: ['/θ/'],
       });
+      // An analysis that says nothing about it keeps the list
+      const { forgotten: _forgotten, ...analysed } = profile!;
+      expect((await store.upsertLearnerMemoryProfile(analysed)).forgotten).toEqual(['Dasturchi']);
     });
 
     it('keeps an exam with answers that arrive side by side', async () => {
@@ -289,6 +295,69 @@ describe.each([
       expect(await store.listExamAttempts(other.id)).toEqual([]);
     });
 
+    it('keeps a notebook of mistakes, a plan per day and the days of practice', async () => {
+      const [user, other] = [await createAccount(), await createAccount()];
+      const slip = {
+        said: 'I go yesterday',
+        correct: 'I went yesterday',
+        why: 'O‘tgan zamon',
+        kind: 'grammar' as const,
+        source: 'talk' as const,
+      };
+      const first = await store.noteMistake(user.id, slip);
+      await store.noteMistake(other.id, slip);
+      expect(first).toMatchObject({ ...slip, seenCount: 1, status: 'new', lastUsedAt: null });
+      const reviewed = await store.updateMistake(user.id, first.id, {
+        easeFactor: 2.6,
+        intervalDays: 6,
+        lastUsedAt: '2026-12-25T05:00:00.000Z',
+        status: 'learning',
+      });
+      expect(reviewed).toMatchObject({ intervalDays: 6, lastUsedAt: '2026-12-25T05:00:00.000Z' });
+      const again = await store.noteMistake(user.id, { ...slip, said: 'I go, yesterday!' });
+      expect(again).toMatchObject({ id: first.id, seenCount: 2, intervalDays: 1, easeFactor: 2.6 });
+      await store.noteMistake(user.id, { ...slip, said: 'she go', correct: 'she goes' });
+      expect((await opened.reopen().listMistakes(user.id)).map((m) => m.said)).toEqual([
+        'she go',
+        'I go yesterday',
+      ]);
+      expect(await store.updateMistake(other.id, first.id, { ...first })).toBeNull();
+      expect(await store.deleteMistake(other.id, first.id)).toBe(false);
+      await store.trimMistakes(user.id, 1);
+      expect((await store.listMistakes(user.id)).map((m) => m.said)).toEqual(['she go']);
+
+      expect(await store.getDailyPlan(user.id, DAY)).toBeNull();
+      const plans = await Promise.all([
+        store.saveDailyPlan(user.id, DAY, [{ kind: 'talk' }]),
+        store.saveDailyPlan(user.id, DAY, [{ kind: 'words', count: 4 }]),
+      ]);
+      expect(plans[0]).toEqual(plans[1]);
+      expect(await opened.reopen().getDailyPlan(user.id, DAY)).toEqual(plans[0]);
+
+      const before = new Date();
+      await store.createConversationSession({
+        userId: user.id,
+        mode: 'FREE_TALK',
+        llmProvider: 'test',
+        accentProvider: 'test',
+        activeSpeechSec: 14,
+        overallScore: 77,
+      });
+      const [activity] = await opened.reopen().listActivity(user.id, new Date(before.getTime() - 1000));
+      expect(activity).toMatchObject({ seconds: 14, clarityPct: 77 });
+      expect(await store.listActivity(user.id, new Date(Date.now() + 60_000))).toEqual([]);
+
+      const changed = await store.updateUserProfile(user.id, {
+        examDate: '2027-03-14',
+        levelTestedAt: '2026-12-25T05:00:00.000Z',
+      });
+      expect(changed).toMatchObject({ examDate: '2027-03-14', levelTestedAt: '2026-12-25T05:00:00.000Z' });
+      await store.updateUserProfile(user.id, { totalXp: 5 });
+      expect((await opened.reopen().getUserById(user.id))?.examDate).toBe('2027-03-14');
+      await store.updateUserProfile(user.id, { examDate: null });
+      expect((await store.getUserById(user.id))?.examDate).toBeNull();
+    });
+
     it('turns the Pro plan on and off', async () => {
       const user = await createAccount({ isPro: true });
       expect((await store.getUserById(user.id))?.isPro).toBe(true);
@@ -315,6 +384,14 @@ describe.each([
         });
         await store.upsertPhonemeStat(id, 1, 50);
         await store.createExamAttempt({ userId: id, kind: 'IELTS', setId: 'x', tasks: [] });
+        await store.noteMistake(id, {
+          said: 'a go',
+          correct: 'a goes',
+          why: '',
+          kind: 'grammar',
+          source: 'exam',
+        });
+        await store.saveDailyPlan(id, DAY, [{ kind: 'talk' }]);
         await store.incrementDailyUsage(id, DAY, 'textTurnsUsed', 1);
         await store.addWaitlistEntry({ userId: id, desiredPlan: 'UZ_MONTHLY' });
         await store.createConversationSession({
@@ -336,6 +413,10 @@ describe.each([
       expect(await after.listVocabWords(gone.id)).toEqual([]);
       expect(await after.listPhonemeStats(gone.id)).toEqual([]);
       expect(await after.listExamAttempts(gone.id)).toEqual([]);
+      expect(await after.listMistakes(gone.id)).toEqual([]);
+      expect(await after.getDailyPlan(gone.id, DAY)).toBeNull();
+      expect(await after.listActivity(gone.id, new Date(0))).toEqual([]);
+      expect(await after.listMistakes(stays.id)).toHaveLength(1);
       expect((await after.getDailyQuota(gone.id, DAY)).textTurnsUsed).toBe(0);
       expect(await after.getWaitlistCount()).toBe(waiting - 1);
       expect(await after.listChatThreads(stays.id)).toHaveLength(1);

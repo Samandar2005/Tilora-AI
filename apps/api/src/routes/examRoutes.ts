@@ -8,6 +8,7 @@ import { averageClarity, gradeExam, type ExamAnswer } from '../integrations/exam
 import { NoSpeechError } from '../integrations/sttRouter.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import { applyUserTurnProgression } from '../services/accountService.js';
+import { noteMistakes } from '../services/mistakeNotebook.js';
 import type {
   ExamAttemptRecord,
   ExamAttemptSummary,
@@ -17,6 +18,8 @@ import { httpError, readClip, type RouteKit } from './routeKit.js';
 
 /** An interrupted exam can be continued for this long; after that a new one is started. */
 const RESUME_MS = 3 * 60 * 60 * 1000;
+/** A level test is free this often; one more in between counts as an exam. */
+const FREE_LEVEL_TEST_MS = 7 * 24 * 60 * 60 * 1000;
 /** Recording and network never stop at exactly the same moment. */
 const EXTRA_ANSWER_SEC = 10;
 /** Azure scores clips of up to 30 s; the cut falls into a pause before that. */
@@ -98,7 +101,9 @@ export function registerExamRoutes(app: FastifyInstance, kit: RouteKit): void {
   // Starts an exam, or gives back the one that was interrupted: it has been paid for already
   app.post('/api/v1/exams', async (req) => {
     const user = await kit.requireUser(req);
-    const { kind } = z.object({ kind: z.enum(['MULTILEVEL', 'IELTS']) }).parse(req.body ?? {});
+    const { kind } = z
+      .object({ kind: z.enum(['MULTILEVEL', 'IELTS', 'LEVEL']) })
+      .parse(req.body ?? {});
     const earlier = (await kit.store.listExamAttempts(user.id, 40)).filter((a) => a.kind === kind);
     const running = earlier.find((attempt) => canContinue(attempt));
     if (running) {
@@ -107,7 +112,12 @@ export function registerExamRoutes(app: FastifyInstance, kit: RouteKit): void {
         quota: await kit.quotaGuard.getQuotaState(user.id, user.isPro),
       };
     }
-    const quota = await kit.quotaGuard.consume(user.id, user.isPro, 'examsUsed');
+    const isFreeLevelTest =
+      kind === 'LEVEL' &&
+      !earlier.some((attempt) => Date.now() - Date.parse(attempt.startedAt) < FREE_LEVEL_TEST_MS);
+    const quota = isFreeLevelTest
+      ? await kit.quotaGuard.getQuotaState(user.id, user.isPro)
+      : await kit.quotaGuard.consume(user.id, user.isPro, 'examsUsed');
     const set = pickExamSet(
       kind,
       earlier.map((attempt) => attempt.setId),
@@ -169,21 +179,31 @@ export function registerExamRoutes(app: FastifyInstance, kit: RouteKit): void {
       score: report.score,
       cefr: report.cefr,
     });
+    await noteMistakes(kit.store, user.id, report.mistakes, 'exam');
+    const isLevelTest = attempt.kind === 'LEVEL';
+    if (isLevelTest) {
+      await kit.store.updateUserProfile(user.id, { levelTestedAt: new Date().toISOString() });
+    }
     await kit.store.createConversationSession({
       userId: user.id,
-      mode: attempt.kind === 'IELTS' ? 'IELTS' : 'DTM_CEFR',
+      mode: isLevelTest ? 'FREE_TALK' : attempt.kind === 'IELTS' ? 'IELTS' : 'DTM_CEFR',
       scenarioSlug: `exam:${attempt.setId}`,
       llmProvider: report.gradedBy,
       accentProvider: report.clarityPct === null ? 'none' : 'exam',
       activeSpeechSec: report.pace.talkSec,
       overallScore: report.clarityPct,
-      examBandScore: attempt.kind === 'IELTS' ? `IELTS ${report.score}` : `${report.score}/75`,
+      examBandScore: isLevelTest
+        ? report.cefr
+        : attempt.kind === 'IELTS'
+          ? `IELTS ${report.score}`
+          : `${report.score}/75`,
     });
     const userProgress = await applyUserTurnProgression(kit.store, user.id, {
       estimatedCefr: report.cefr,
       intelligibilityPct: averageClarity(attempt.answers) ?? undefined,
       activeSpeechSec: report.pace.talkSec,
       sample: 'exam',
+      ...(isLevelTest ? { measuredScore: report.score } : {}),
     });
     return { exam, userProgress };
   };

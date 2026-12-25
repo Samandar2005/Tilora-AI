@@ -10,10 +10,13 @@ import {
   verifyPassword,
 } from '../auth/passwordAuth.js';
 import { cefrLevelToDefaultScore } from '../domain/cefrProgress.js';
+import type { PlanStep } from '../domain/dailyPlan.js';
 import type { ExamKind, ExamTask } from '../domain/exams.js';
+import { mistakeKey, type MistakeSource, type SpottedMistake } from '../domain/mistakes.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
 import { SCENARIO_SEEDS } from '../domain/scenarios.js';
 import { addSoundScore } from '../domain/sounds.js';
+import type { Activity } from '../domain/weekReport.js';
 import type { ExamAnswer, ExamReport } from '../integrations/examGrader.js';
 import {
   EMPTY_DAILY_USAGE,
@@ -45,6 +48,9 @@ export interface UserRecord {
   /** Signs in with a username or email; accounts that only use Telegram have no password. */
   hasPassword: boolean;
   sessionVersion: number;
+  /** Day of the exam or interview the learner prepares for. */
+  examDate: string | null;
+  levelTestedAt: string | null;
 }
 
 /** What deciding on a session or a password needs to know about an account. */
@@ -154,6 +160,8 @@ export interface UserProfilePatch {
   totalXp?: number;
   sessionsCount?: number;
   avgIntelligibility?: number;
+  examDate?: string | null;
+  levelTestedAt?: string;
 }
 
 export interface PhonemeStatRecord {
@@ -230,6 +238,8 @@ export interface UserMemoryProfileRecord {
   recommendedFocus: string[];
   coachDirective: string;
   summaryLocalized: string;
+  /** What the learner deleted or corrected; the AI must not write it again. */
+  forgotten: string[];
   analyzedTurnsCount: number;
   lastAnalyzedAt: string | null;
   updatedAt: string;
@@ -245,6 +255,8 @@ export interface UpsertMemoryProfileInput {
   recommendedFocus: string[];
   coachDirective: string;
   summaryLocalized: string;
+  /** Kept as it is when left out. */
+  forgotten?: string[];
   analyzedTurnsCount: number;
   lastAnalyzedAt?: string | null;
 }
@@ -278,6 +290,24 @@ export interface ExamAttemptRecord extends ExamAttemptSummary {
   answers: ExamAnswer[];
   report: ExamReport | null;
 }
+
+export interface LearnerMistakeRecord extends SpottedMistake {
+  id: string;
+  source: MistakeSource;
+  /** How often it was made. */
+  seenCount: number;
+  status: 'new' | 'learning' | 'mastered';
+  easeFactor: number;
+  intervalDays: number;
+  /** Last review, named as in the word list: both follow one schedule. */
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+export type MistakeReviewPatch = Pick<
+  LearnerMistakeRecord,
+  'easeFactor' | 'intervalDays' | 'lastUsedAt' | 'status'
+>;
 
 export interface TiloraStore extends QuotaPersistenceAdapter {
   upsertTelegramUser(params: {
@@ -332,6 +362,26 @@ export interface TiloraStore extends QuotaPersistenceAdapter {
     desiredPlan: string;
     note?: string;
   }): Promise<{ id: string; totalCount: number }>;
+  /** Adds a mistake, or counts it once more and brings it back into the review. */
+  noteMistake(
+    userId: string,
+    mistake: SpottedMistake & { source: MistakeSource },
+  ): Promise<LearnerMistakeRecord>;
+  /** Newest first. */
+  listMistakes(userId: string): Promise<LearnerMistakeRecord[]>;
+  updateMistake(
+    userId: string,
+    id: string,
+    patch: MistakeReviewPatch,
+  ): Promise<LearnerMistakeRecord | null>;
+  deleteMistake(userId: string, id: string): Promise<boolean>;
+  /** Drops the oldest entries beyond `max`, learned ones first. */
+  trimMistakes(userId: string, max: number): Promise<void>;
+  getDailyPlan(userId: string, dateKey: string): Promise<PlanStep[] | null>;
+  /** Saves the first plan of a day; when two requests make one, both get the one that was saved. */
+  saveDailyPlan(userId: string, dateKey: string, steps: PlanStep[]): Promise<PlanStep[]>;
+  /** Practice since a moment, oldest first. */
+  listActivity(userId: string, since: Date): Promise<Activity[]>;
   createExamAttempt(input: {
     userId: string;
     kind: ExamKind;
@@ -358,6 +408,15 @@ function conflictError(message: string): Error & { statusCode: number } {
 }
 
 const EMAIL_TAKEN = 'Bu email boshqa akkauntga ulangan.';
+
+/** Learned entries first, then by age: the order in which a full notebook lets go of them. */
+function oldestFirst<T extends { status: string; createdAt: string }>(rows: T[]): T[] {
+  return [...rows].sort(
+    (a, b) =>
+      Number(b.status === 'mastered') - Number(a.status === 'mastered') ||
+      a.createdAt.localeCompare(b.createdAt),
+  );
+}
 
 /**
  * PostgreSQL-backed store via Prisma Client.
@@ -386,6 +445,8 @@ export class PrismaTiloraStore implements TiloraStore {
       avgIntelligibility: number;
       passwordHash: string | null;
       sessionVersion: number;
+      examDate: string | null;
+      levelTestedAt: Date | null;
     },
     isPro: boolean,
   ): UserRecord {
@@ -410,6 +471,8 @@ export class PrismaTiloraStore implements TiloraStore {
       isPro,
       hasPassword: user.passwordHash !== null,
       sessionVersion: user.sessionVersion,
+      examDate: user.examDate,
+      levelTestedAt: user.levelTestedAt?.toISOString() ?? null,
     };
   }
 
@@ -467,6 +530,7 @@ export class PrismaTiloraStore implements TiloraStore {
     weaknessesJson: Prisma.JsonValue;
     recurringInterestsJson: Prisma.JsonValue;
     recommendedFocusJson: Prisma.JsonValue;
+    forgottenJson: Prisma.JsonValue;
     coachDirective: string;
     summaryLocalized: string;
     analyzedTurnsCount: number;
@@ -483,6 +547,7 @@ export class PrismaTiloraStore implements TiloraStore {
       weaknesses: toList(row.weaknessesJson),
       recurringInterests: toList(row.recurringInterestsJson),
       recommendedFocus: toList(row.recommendedFocusJson),
+      forgotten: toList(row.forgottenJson),
       coachDirective: row.coachDirective,
       summaryLocalized: row.summaryLocalized,
       analyzedTurnsCount: row.analyzedTurnsCount,
@@ -671,6 +736,8 @@ export class PrismaTiloraStore implements TiloraStore {
         totalXp: patch.totalXp ?? undefined,
         sessionsCount: patch.sessionsCount ?? undefined,
         avgIntelligibility: patch.avgIntelligibility ?? undefined,
+        examDate: patch.examDate,
+        levelTestedAt: patch.levelTestedAt,
       },
     });
     const isPro = await this.hasActiveSubscription(userId);
@@ -902,6 +969,107 @@ export class PrismaTiloraStore implements TiloraStore {
       where: { id: threadId, userId },
     });
     return res.count > 0;
+  }
+
+  private mapMistake(row: Prisma.LearnerMistakeGetPayload<object>): LearnerMistakeRecord {
+    return {
+      id: row.id,
+      said: row.said,
+      correct: row.correct,
+      why: row.why,
+      kind: row.kind === 'word' ? 'word' : 'grammar',
+      source: row.source as MistakeSource,
+      seenCount: row.seenCount,
+      status: row.status === 'mastered' || row.status === 'learning' ? row.status : 'new',
+      easeFactor: row.easeFactor,
+      intervalDays: row.intervalDays,
+      lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
+  public async noteMistake(
+    userId: string,
+    mistake: SpottedMistake & { source: MistakeSource },
+  ): Promise<LearnerMistakeRecord> {
+    const key = mistakeKey(mistake);
+    const row = await this.prisma.learnerMistake.upsert({
+      where: { userId_key: { userId, key } },
+      create: { userId, key, ...mistake },
+      update: { seenCount: { increment: 1 }, intervalDays: 1, status: 'learning', why: mistake.why },
+    });
+    return this.mapMistake(row);
+  }
+
+  public async listMistakes(userId: string): Promise<LearnerMistakeRecord[]> {
+    const rows = await this.prisma.learnerMistake.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map((row) => this.mapMistake(row));
+  }
+
+  public async updateMistake(
+    userId: string,
+    id: string,
+    patch: MistakeReviewPatch,
+  ): Promise<LearnerMistakeRecord | null> {
+    const { count } = await this.prisma.learnerMistake.updateMany({
+      where: { id, userId },
+      data: patch,
+    });
+    if (count === 0) return null;
+    return this.mapMistake(await this.prisma.learnerMistake.findUniqueOrThrow({ where: { id } }));
+  }
+
+  public async deleteMistake(userId: string, id: string): Promise<boolean> {
+    const { count } = await this.prisma.learnerMistake.deleteMany({ where: { id, userId } });
+    return count > 0;
+  }
+
+  public async trimMistakes(userId: string, max: number): Promise<void> {
+    const extra = (await this.prisma.learnerMistake.count({ where: { userId } })) - max;
+    if (extra <= 0) return;
+    const rows = await this.prisma.learnerMistake.findMany({
+      where: { userId },
+      select: { id: true, status: true, createdAt: true },
+    });
+    const ids = oldestFirst(rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })))
+      .slice(0, extra)
+      .map((row) => row.id);
+    await this.prisma.learnerMistake.deleteMany({ where: { id: { in: ids } } });
+  }
+
+  public async getDailyPlan(userId: string, dateKey: string): Promise<PlanStep[] | null> {
+    const row = await this.prisma.dailyPlan.findUnique({
+      where: { userId_dateKey: { userId, dateKey } },
+    });
+    return row && (row.stepsJson as unknown as PlanStep[]);
+  }
+
+  public async saveDailyPlan(
+    userId: string,
+    dateKey: string,
+    steps: PlanStep[],
+  ): Promise<PlanStep[]> {
+    await this.prisma.dailyPlan.createMany({
+      data: [{ userId, dateKey, stepsJson: steps as unknown as Prisma.InputJsonValue }],
+      skipDuplicates: true,
+    });
+    return (await this.getDailyPlan(userId, dateKey)) ?? steps;
+  }
+
+  public async listActivity(userId: string, since: Date): Promise<Activity[]> {
+    const rows = await this.prisma.conversationSession.findMany({
+      where: { userId, createdAt: { gte: since } },
+      orderBy: { createdAt: 'asc' },
+      select: { createdAt: true, activeSpeechSec: true, overallScore: true },
+    });
+    return rows.map((row) => ({
+      at: row.createdAt.toISOString(),
+      seconds: row.activeSpeechSec,
+      clarityPct: row.overallScore,
+    }));
   }
 
   private mapExam(row: Prisma.ExamAttemptGetPayload<{ include: { answers: true } }>): ExamAttemptRecord {
@@ -1171,6 +1339,7 @@ export class PrismaTiloraStore implements TiloraStore {
         recommendedFocusJson: input.recommendedFocus as unknown as Prisma.InputJsonValue,
         coachDirective: input.coachDirective,
         summaryLocalized: input.summaryLocalized,
+        forgottenJson: input.forgotten,
         analyzedTurnsCount: input.analyzedTurnsCount,
         lastAnalyzedAt: now,
       },
@@ -1183,6 +1352,7 @@ export class PrismaTiloraStore implements TiloraStore {
         recommendedFocusJson: input.recommendedFocus as unknown as Prisma.InputJsonValue,
         coachDirective: input.coachDirective,
         summaryLocalized: input.summaryLocalized,
+        forgottenJson: input.forgotten,
         analyzedTurnsCount: input.analyzedTurnsCount,
         lastAnalyzedAt: now,
       },
@@ -1202,11 +1372,14 @@ export class InMemoryTiloraStore implements TiloraStore {
   protected readonly passwordHashes = new Map<string, string>();
   protected readonly quotas = new Map<string, DailyUsage>();
   protected readonly phonemeStats = new Map<string, PhonemeStatRecord[]>();
-  protected readonly sessions: Array<ConversationSessionInput & { id: string }> = [];
+  protected readonly sessions: Array<ConversationSessionInput & { id: string; createdAt: string }> =
+    [];
   protected readonly chatThreads = new Map<string, ChatThreadRecord>();
   protected readonly vocabWords = new Map<string, UserVocabWordRecord>();
   protected readonly memoryProfiles = new Map<string, UserMemoryProfileRecord>();
   protected readonly exams = new Map<string, ExamAttemptRecord>();
+  protected readonly mistakes = new Map<string, LearnerMistakeRecord & { userId: string }>();
+  protected readonly plans = new Map<string, PlanStep[]>();
   protected readonly waitlist = new Map<
     string,
     { id: string; desiredPlan: string; note?: string }
@@ -1249,6 +1422,8 @@ export class InMemoryTiloraStore implements TiloraStore {
       isPro: false,
       hasPassword: false,
       sessionVersion: 0,
+      examDate: null,
+      levelTestedAt: null,
     };
     this.users.set(user.id, user);
     this.usersByTg.set(params.telegramId, user.id);
@@ -1289,6 +1464,8 @@ export class InMemoryTiloraStore implements TiloraStore {
       isPro: Boolean(params.isPro),
       hasPassword: true,
       sessionVersion: 0,
+      examDate: null,
+      levelTestedAt: null,
     };
 
     this.users.set(user.id, user);
@@ -1359,6 +1536,8 @@ export class InMemoryTiloraStore implements TiloraStore {
       isPro: true,
       hasPassword: true,
       sessionVersion: 0,
+      examDate: null,
+      levelTestedAt: null,
     };
 
     this.users.set(user.id, user);
@@ -1390,6 +1569,8 @@ export class InMemoryTiloraStore implements TiloraStore {
     if (patch.totalXp !== undefined) u.totalXp = patch.totalXp;
     if (patch.sessionsCount !== undefined) u.sessionsCount = patch.sessionsCount;
     if (patch.avgIntelligibility !== undefined) u.avgIntelligibility = patch.avgIntelligibility;
+    if (patch.examDate !== undefined) u.examDate = patch.examDate;
+    if (patch.levelTestedAt !== undefined) u.levelTestedAt = patch.levelTestedAt;
 
     this.onMutated();
     return { ...u };
@@ -1464,6 +1645,12 @@ export class InMemoryTiloraStore implements TiloraStore {
     for (const [id, exam] of this.exams) {
       if (exam.userId === userId) this.exams.delete(id);
     }
+    for (const [id, mistake] of this.mistakes) {
+      if (mistake.userId === userId) this.mistakes.delete(id);
+    }
+    for (const key of this.plans.keys()) {
+      if (key.startsWith(`${userId}:`)) this.plans.delete(key);
+    }
     for (const key of this.quotas.keys()) {
       if (key.startsWith(`${userId}:`)) this.quotas.delete(key);
     }
@@ -1528,7 +1715,7 @@ export class InMemoryTiloraStore implements TiloraStore {
 
   public async createConversationSession(input: ConversationSessionInput): Promise<{ id: string }> {
     const id = `ses_${randomUUID().slice(0, 12)}`;
-    this.sessions.push({ ...input, id });
+    this.sessions.push({ ...input, id, createdAt: new Date().toISOString() });
     if (this.sessions.length > 500) {
       this.sessions.splice(0, this.sessions.length - 500);
     }
@@ -1770,6 +1957,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       recommendedFocus: input.recommendedFocus,
       coachDirective: input.coachDirective,
       summaryLocalized: input.summaryLocalized,
+      forgotten: input.forgotten ?? this.memoryProfiles.get(input.userId)?.forgotten ?? [],
       analyzedTurnsCount: input.analyzedTurnsCount,
       lastAnalyzedAt: input.lastAnalyzedAt ?? now,
       updatedAt: now,
@@ -1777,6 +1965,99 @@ export class InMemoryTiloraStore implements TiloraStore {
     this.memoryProfiles.set(input.userId, record);
     this.onMutated();
     return record;
+  }
+
+  public async noteMistake(
+    userId: string,
+    mistake: SpottedMistake & { source: MistakeSource },
+  ): Promise<LearnerMistakeRecord> {
+    const key = mistakeKey(mistake);
+    const known = [...this.mistakes.values()].find(
+      (item) => item.userId === userId && mistakeKey(item) === key,
+    );
+    if (known) {
+      Object.assign(known, {
+        seenCount: known.seenCount + 1,
+        intervalDays: 1,
+        status: 'learning',
+        why: mistake.why,
+      });
+      this.onMutated();
+      return { ...known };
+    }
+    const added = {
+      ...mistake,
+      userId,
+      id: `mst_${randomUUID().slice(0, 12)}`,
+      seenCount: 1,
+      status: 'new' as const,
+      easeFactor: 2.5,
+      intervalDays: 1,
+      lastUsedAt: null,
+      createdAt: new Date().toISOString(),
+    };
+    this.mistakes.set(added.id, added);
+    this.onMutated();
+    return { ...added };
+  }
+
+  public async listMistakes(userId: string): Promise<LearnerMistakeRecord[]> {
+    return [...this.mistakes.values()]
+      .filter((item) => item.userId === userId)
+      .reverse() // added in the order they were made
+      .map(({ userId: _owner, ...mistake }) => mistake);
+  }
+
+  public async updateMistake(
+    userId: string,
+    id: string,
+    patch: MistakeReviewPatch,
+  ): Promise<LearnerMistakeRecord | null> {
+    const mistake = this.mistakes.get(id);
+    if (mistake?.userId !== userId) return null;
+    Object.assign(mistake, patch);
+    this.onMutated();
+    return { ...mistake };
+  }
+
+  public async deleteMistake(userId: string, id: string): Promise<boolean> {
+    if (this.mistakes.get(id)?.userId !== userId) return false;
+    this.mistakes.delete(id);
+    this.onMutated();
+    return true;
+  }
+
+  public async trimMistakes(userId: string, max: number): Promise<void> {
+    const own = [...this.mistakes.values()].filter((item) => item.userId === userId);
+    for (const { id } of oldestFirst(own).slice(0, Math.max(0, own.length - max))) {
+      this.mistakes.delete(id);
+    }
+    this.onMutated();
+  }
+
+  public async getDailyPlan(userId: string, dateKey: string): Promise<PlanStep[] | null> {
+    return this.plans.get(`${userId}:${dateKey}`) ?? null;
+  }
+
+  public async saveDailyPlan(
+    userId: string,
+    dateKey: string,
+    steps: PlanStep[],
+  ): Promise<PlanStep[]> {
+    const key = `${userId}:${dateKey}`;
+    if (!this.plans.has(key)) this.plans.set(key, steps);
+    this.onMutated();
+    return this.plans.get(key) ?? steps;
+  }
+
+  public async listActivity(userId: string, since: Date): Promise<Activity[]> {
+    return this.sessions
+      .filter((item) => item.userId === userId && Date.parse(item.createdAt) >= since.getTime())
+      .map((item) => ({
+        at: item.createdAt,
+        seconds: item.activeSpeechSec,
+        clarityPct: item.overallScore ?? null,
+      }));
   }
 
   public async createExamAttempt(input: {
@@ -1849,6 +2130,10 @@ interface PersistedSnapshot {
   vocabWords?: UserVocabWordRecord[];
   memoryProfiles?: UserMemoryProfileRecord[];
   exams?: ExamAttemptRecord[];
+  mistakes?: Array<LearnerMistakeRecord & { userId: string }>;
+  plans?: Array<[string, PlanStep[]]>;
+  /** Without what was said: only when, how long and how clear. */
+  sessions?: Array<ConversationSessionInput & { id: string; createdAt: string }>;
   waitlist: Array<[string, { id: string; desiredPlan: string; note?: string }]>;
 }
 
@@ -1891,6 +2176,8 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
           avgIntelligibility: u.avgIntelligibility ?? 0,
           hasPassword: withPassword.has(u.id),
           sessionVersion: u.sessionVersion ?? 0,
+          examDate: u.examDate ?? null,
+          levelTestedAt: u.levelTestedAt ?? null,
         };
         this.users.set(user.id, user);
         if (user.telegramId !== null) this.usersByTg.set(user.telegramId, user.id);
@@ -1913,11 +2200,18 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
         this.vocabWords.set(w.id, w);
       }
       for (const m of data.memoryProfiles ?? []) {
-        this.memoryProfiles.set(m.userId, m);
+        this.memoryProfiles.set(m.userId, { ...m, forgotten: m.forgotten ?? [] });
       }
       for (const exam of data.exams ?? []) {
         this.exams.set(exam.id, exam);
       }
+      for (const mistake of data.mistakes ?? []) {
+        this.mistakes.set(mistake.id, mistake);
+      }
+      for (const [key, steps] of data.plans ?? []) {
+        this.plans.set(key, steps);
+      }
+      this.sessions.push(...(data.sessions ?? []));
       for (const [uid, wl] of data.waitlist ?? []) {
         this.waitlist.set(uid, wl);
       }
@@ -1941,6 +2235,9 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
       vocabWords: Array.from(this.vocabWords.values()),
       memoryProfiles: Array.from(this.memoryProfiles.values()),
       exams: Array.from(this.exams.values()),
+      mistakes: Array.from(this.mistakes.values()),
+      plans: Array.from(this.plans.entries()),
+      sessions: this.sessions.map(({ feedbackJson: _feedback, ...session }) => session),
       waitlist: Array.from(this.waitlist.entries()),
     };
 
