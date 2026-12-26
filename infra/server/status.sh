@@ -13,7 +13,7 @@ short() { git -C "$APP" log -1 --format='%h %s' "$1" 2> /dev/null | cut -c1-80; 
 in_db() { docker exec tilora-postgres-1 sh -c "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"$1\"" 2> /dev/null; }
 
 main() {
-  local answer until live newest failed part health copy errors name keys=() missing=()
+  local answer until live newest failed part health copy errors troubles name keys=() missing=() log=()
 
   answer=$(curl -s -o /dev/null -m 10 -w '%{http_code}, %{time_total} s' "https://$DOMAIN/")
   until=$(echo | timeout 10 openssl s_client -connect "$DOMAIN:443" -servername "$DOMAIN" 2> /dev/null \
@@ -66,8 +66,17 @@ else {
 JS
 )"
 
-  errors=$(docker logs --since 1h tilora-api-1 2>&1 | grep -cE '"level":(50|60)')
-  say 'Xatolar' "oxirgi 1 soatda ${errors:-0} ta$([[ ${errors:-0} -gt 0 ]] && echo ". Ko'rish: docker logs --since 1h tilora-api-1 | grep -E '\"level\":(50|60)'")"
+  # The journal keeps the log when a release replaces the container, so it really is the last day. Requests
+  # that failed inside are lines with a level; what the AI services and the bot met is plain text
+  log=(journalctl CONTAINER_NAME=tilora-api-1 --since -24h --no-pager -q)
+  errors=$("${log[@]}" -o cat -p info..info | grep -cE '"level":(50|60)')
+  troubles=$("${log[@]}" -o cat -p err | grep -cvE '^(\s|$)')
+  say 'Xatolar' "24 soatda: ilova ichida ${errors:-0} ta, AI xizmatlari va botda ${troubles:-0} ta"
+  if [[ ${troubles:-0} -gt 0 ]]; then
+    "${log[@]}" -o cat -p err | grep -vE '^(\s|$)' | cut -c1-110 | sort | uniq -c | sort -rn | head -4 \
+      | while read -r count line; do say '' "$count x $line"; done
+  fi
+  [[ ${errors:-0} -eq 0 ]] || say '' "Ko'rish: journalctl CONTAINER_NAME=tilora-api-1 --since -24h -o cat | grep -E 'level.:(50|60)'"
 }
 
 main; exit

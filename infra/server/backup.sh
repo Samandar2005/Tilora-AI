@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A copy of the database in /opt/tilora/backups: every night, and before each new version.
 #
-#   Put one back:  gunzip -c <file> | docker exec -i tilora-postgres-1 psql -U tilora tilora
+#   backup.sh manual   one more, by hand
+#   restore.sh         puts one back
 set -euo pipefail
 
 ROOT=${TILORA_ROOT:-/opt/tilora}
@@ -16,9 +17,11 @@ main() {
   docker exec tilora-postgres-1 sh -c 'pg_dump --clean --if-exists -U "$POSTGRES_USER" "$POSTGRES_DB"' \
     | gzip > "$file.part"
   mv "$file.part" "$file"
-  # Two weeks of nights, and the last ten versions
+  # Two weeks of nights, and the last ones of each other kind, so that none pushes out another
   keep daily 14
   keep before-update 10
+  keep before-restore 5
+  keep manual 10
 }
 
 # The newest copies of a kind; there may be none of it yet

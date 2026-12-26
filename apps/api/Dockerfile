@@ -18,6 +18,8 @@ WORKDIR /app/apps/api
 RUN apk add --no-cache ffmpeg openssl
 
 ENV NODE_ENV=production
+# News about npm itself would stand among the errors
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 COPY --from=builder /app/node_modules /app/node_modules
 COPY --from=builder /app/apps/api/package.json ./package.json
 COPY --from=builder /app/apps/api/prisma ./prisma

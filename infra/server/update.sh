@@ -11,6 +11,7 @@ set -euo pipefail
 
 ROOT=${TILORA_ROOT:-/opt/tilora}
 UNITS=${TILORA_UNITS:-/etc/systemd/system}
+JOURNAL=${TILORA_JOURNAL:-/etc/systemd/journald.conf.d}
 APP=$ROOT/app
 BRANCH=${TILORA_BRANCH:-master}
 
@@ -78,6 +79,10 @@ main() {
     # The timers and this script itself may have changed
     install -m 644 "$APP"/infra/server/*.service "$APP"/infra/server/*.timer "$UNITS/"
     systemctl daemon-reload
+    if ! cmp -s "$APP/infra/server/journal.conf" "$JOURNAL/tilora.conf"; then
+      install -D -m 644 "$APP/infra/server/journal.conf" "$JOURNAL/tilora.conf"
+      systemctl restart systemd-journald
+    fi
     # The images of the last days stay, to go back to
     docker image prune -af --filter until=72h > /dev/null || true
     docker builder prune -f --filter until=168h > /dev/null || true

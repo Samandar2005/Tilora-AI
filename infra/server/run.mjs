@@ -44,7 +44,7 @@ const actions = {
     mkdirSync(COPIES, { recursive: true });
     const name = `tilora-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.sql.gz`;
     const { ssh, ended } = onServer(
-      `sudo bash -c ${quoted(`bash ${SCRIPTS}/backup.sh daily && cat "$(ls -1t /opt/tilora/backups/daily-* | head -1)"`)}`,
+      `sudo bash -c ${quoted(`bash ${SCRIPTS}/backup.sh manual && cat "$(ls -1t /opt/tilora/backups/manual-* | head -1)"`)}`,
       'pipe',
     );
     ssh.stdout.pipe(createWriteStream(`${COPIES}${name}.part`));
@@ -62,7 +62,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const code = await actions[action](words);
   if (code === 255) {
     console.error(
-      'Serverga ulanib bo‘lmadi. Internet manzilingiz o‘zgargan bo‘lsa, Azure portalida ruxsat bering: tilora serveri -> Networking -> ssh-owner.',
+      'Serverga ulanib bo‘lmadi. Internet manzilingiz o‘zgargan bo‘lsa, Azure portalida ruxsat bering: tilora serveri -> Networking -> ssh-owner. Server noldan ochilgan bo‘lsa: ssh-keygen -R <domen>.',
     );
   }
   process.exit(code);

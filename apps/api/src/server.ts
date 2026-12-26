@@ -489,7 +489,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     }),
   );
 
-  app.setErrorHandler((err: Error & { statusCode?: number; publicCode?: string }, _req, reply) => {
+  app.setErrorHandler((err: Error & { statusCode?: number; publicCode?: string }, req, reply) => {
     if (err instanceof QuotaExceededError) {
       return reply.status(429).send({
         error: 'QUOTA_EXCEEDED',
@@ -504,6 +504,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       });
     }
     const status = err.statusCode ?? 500;
+    // The learner is told little; whoever looks after the server finds the rest in its log
+    if (status >= 500) req.log.error({ err }, 'request failed');
     return reply.status(status).send({
       error: err.publicCode ?? (status >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR'),
       message: err.message,
@@ -511,7 +513,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   // 1) Health Check
-  app.get('/health', async () => {
+  // Asked every few seconds: only its failures are worth a line in the log
+  app.get('/health', { logLevel: 'warn' }, async () => {
     const activeGemini = getActiveGeminiKey(env);
     const llmSnapshot = getLlmProvidersStatusSnapshot();
     const configuredLlm = llmSnapshot.filter((p) => p.status !== 'unconfigured');

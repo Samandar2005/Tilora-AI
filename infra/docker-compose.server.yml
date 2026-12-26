@@ -127,6 +127,10 @@ services:
       start_period: 90s
       retries: 6
     stop_grace_period: 20s
+    # In the journal of the system the log outlives this container, which every release replaces:
+    #   journalctl CONTAINER_NAME=tilora-api-1 --since -24h
+    logging:
+      driver: journald
     deploy:
       resources:
         limits:

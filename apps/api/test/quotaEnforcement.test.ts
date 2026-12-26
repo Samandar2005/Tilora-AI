@@ -201,6 +201,22 @@ describe('Free limits cannot be bypassed', () => {
 });
 
 describe('Failures do not cost the learner their daily quota', () => {
+  it('writes down what failed inside, but not every request that was wrong', async () => {
+    const { app, post } = await setup({}, {
+      analyzeAccentFn: async () => {
+        throw new Error('provider down');
+      },
+    });
+    const written = vi.spyOn(app.log, 'error');
+    expect((await post('/accent/analyze', { expectedText: 'x' })).statusCode).toBe(400);
+    expect(written).not.toHaveBeenCalled();
+    expect((await post('/accent/analyze', accentPayload)).statusCode).toBe(500);
+    expect(written).toHaveBeenCalledExactlyOnceWith(
+      { err: expect.objectContaining({ message: 'provider down' }) },
+      'request failed',
+    );
+  });
+
   it('gives the accent test back when analysis fails, and does not charge an empty upload', async () => {
     let fail = true;
     const { post } = await setup({}, {

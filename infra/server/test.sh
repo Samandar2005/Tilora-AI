@@ -6,7 +6,8 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-export TILORA_ROOT=$WORK/server TILORA_UNITS=$WORK/units LOG=$WORK/log IMAGES=$WORK/images
+export WORK
+export TILORA_ROOT=$WORK/server TILORA_UNITS=$WORK/units TILORA_JOURNAL=$WORK/journal LOG=$WORK/log IMAGES=$WORK/images
 mkdir -p "$TILORA_ROOT/public" "$TILORA_ROOT/backups" "$TILORA_UNITS" "$IMAGES" "$WORK/bin"
 : > "$LOG"
 
@@ -20,6 +21,8 @@ case "$*" in
   *" build --quiet kokoro-tts") touch "$IMAGES/tilora-kokoro-tts=$VOICE_TAG" ;;
   *" up "*) [[ ! -e $TILORA_ROOT/app/apps/api/broken ]] ;;
   "exec tilora-postgres-1 "*) echo "-- the database" ;;
+  "exec -i tilora-postgres-1 "*) cat > "$WORK/psql" && [[ ! -e $WORK/psql-fails ]] ;;
+  "inspect "*) echo healthy ;;
 esac
 FAKE
 printf '#!/usr/bin/env bash\necho "systemctl $*" >> "$LOG"\n' > "$WORK/bin/systemctl"
@@ -45,7 +48,7 @@ is() { # what, got, expected
 }
 
 mkdir -p "$WORK"/github/{apps/api,apps/tma-web,apps/kokoro-tts,infra/caddy,infra/server}
-cp "$HERE"/*.sh "$HERE"/*.service "$HERE"/*.timer "$WORK/github/infra/server/"
+cp "$HERE"/*.sh "$HERE"/*.service "$HERE"/*.timer "$HERE"/journal.conf "$WORK/github/infra/server/"
 echo 'services: {}' > "$WORK/github/infra/docker-compose.server.yml"
 for file in apps/api/a apps/tma-web/a apps/kokoro-tts/a infra/caddy/Caddyfile package.json package-lock.json .dockerignore; do
   echo 1 > "$WORK/github/$file"
@@ -60,6 +63,7 @@ is 'the first version is live' "$(cat "$TILORA_ROOT/live")" "$(newest)"
 is 'all of it was built' "$(built)" 3
 is 'the site tells the version' "$(head -1 "$TILORA_ROOT/public/version.txt")" "$(newest)"
 is 'the timers are in place' "$(ls "$TILORA_UNITS" | wc -l | tr -d ' ')" 4
+is 'the log is kept for two weeks' "$(grep -c 'MaxRetentionSec=2week' "$TILORA_JOURNAL/tilora.conf")" 1
 
 : > "$LOG"
 update
@@ -111,5 +115,42 @@ printf 'GEMINI_API_KEY_PROD=new\r\nJWT_SECRET=stolen\nnot a line\nAZURE_SPEECH_K
 is 'keys arrive, the own secrets stay' "$(tr '\n' ' ' < "$TILORA_ROOT/.env")" 'JWT_SECRET=own GEMINI_API_KEY_PROD=new AZURE_SPEECH_KEY=a=b '
 is 'no value is shown' "$(grep -c 'a=b\|new' "$WORK/said" || true)" 0
 is 'the API starts again with them' "$(grep -c 'force-recreate' "$LOG")" 1
+
+for i in $(seq 10 29); do touch -d "2026-12-02 00:$i" "$TILORA_ROOT/backups/manual-old-$i.sql.gz"; done
+bash "$TILORA_ROOT/app/infra/server/backup.sh" manual
+is 'copies made by hand do not push out those of the nights' \
+  "$(ls "$TILORA_ROOT"/backups/manual-* | wc -l | tr -d ' ') $(ls "$TILORA_ROOT"/backups/daily-* | wc -l | tr -d ' ')" '10 14'
+
+restore() { bash "$TILORA_ROOT/app/infra/server/restore.sh" "$@" > "$WORK/said" 2>&1; }
+copy=$(ls -1t "$TILORA_ROOT"/backups/daily-2* | head -1)
+: > "$LOG"
+restore "$copy" && status=0 || status=$?
+is 'nothing is put back without the word' "$status, $(cat "$LOG")" '1, '
+restore "$copy" tiklash && status=0 || status=$?
+is 'a copy is put back' "$status" 0
+is 'over nothing: the tables of today are gone first' "$(cat "$WORK/psql")" $'DROP SCHEMA public CASCADE; CREATE SCHEMA public;\n-- the database'
+is 'the API stands still meanwhile, and what was there is kept' \
+  "$(sed -E 's/^docker (exec( -i)?|stop|start|inspect).*/\1/' "$LOG" | tr '\n' ' ')" 'exec stop exec -i start inspect '
+is 'under its own name' "$(ls "$TILORA_ROOT"/backups/before-restore-* | wc -l | tr -d ' ')" 1
+: > "$LOG"
+touch "$WORK/psql-fails"
+restore "$copy" tiklash && status=0 || status=$?
+is 'a copy that does not go in is told' "$status" 1
+is 'and the site comes back' "$(tail -1 "$LOG")" 'docker start tilora-api-1'
+
+new_secret() { bash "$TILORA_ROOT/app/infra/server/new-secret.sh" "$@" > "$WORK/said" 2>&1; }
+printf 'POSTGRES_PASSWORD=old\n' >> "$TILORA_ROOT/.env"
+new_secret database && status=0 || status=$?
+is 'a password the database does not take changes nothing' "$status, $(grep POSTGRES "$TILORA_ROOT/.env")" '1, POSTGRES_PASSWORD=old'
+rm "$WORK/psql-fails"
+new_secret database
+password=$(sed -n 's/^POSTGRES_PASSWORD=//p' "$TILORA_ROOT/.env")
+is 'the database and the API get the same new password' "$(cat "$WORK/psql")" "ALTER USER CURRENT_USER PASSWORD '$password';"
+is 'a long one' "${#password}" 64
+is 'that is not shown' "$(grep -c "$password" "$WORK/said" "$LOG" | cut -d: -f2 | tr '\n' ' ')" '0 0 '
+new_secret jwt
+is 'other secrets stay when one is made new' "$(sed -E 's/=.{64}$/=new64/' "$TILORA_ROOT/.env" | tr '\n' ' ')" \
+  'JWT_SECRET=new64 GEMINI_API_KEY_PROD=new AZURE_SPEECH_KEY=a=b POSTGRES_PASSWORD=new64 '
+is 'no half-written file is left' "$(ls -A "$TILORA_ROOT" | grep -c '^\.env\.' || true)" 0
 
 echo "The server follows GitHub: $checks checks passed"
