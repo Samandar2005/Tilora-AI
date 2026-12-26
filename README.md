@@ -83,7 +83,7 @@
    npm run server:keys
    ```
    Boshqarish: `npm run server:status` (holati), `npm run server:accounts -- list` (akkauntlar va PRO), `npm run server:backup` (bazaning nusxasini kompyuterga olish).
-   Shundan keyin server `master` ni har daqiqada tekshiradi. Qaysi commit ishlayotgani: `https://<DOMEN>/version.txt`. Jurnal: `journalctl -u tilora-update`. Baza nusxalari: `/opt/tilora/backups`.
+   Shundan keyin server `master` ni har daqiqada tekshiradi. Qaysi commit ishlayotgani: `https://<DOMEN>/version.txt`. Jurnallar: `journalctl -u tilora-update` (yangilanish), `journalctl CONTAINER_NAME=tilora-api-1` (API, ikki hafta saqlanadi). Baza nusxalari: `/opt/tilora/backups`, tiklash: `infra/server/restore.sh`.
    Parolni email orqali tiklash uchun `SMTP_URL` va `MAIL_FROM` ni ham kiriting (istalgan SMTP xizmati). Ularsiz tiklash o'chiq turadi.
 7. Telegram botni ulash. `@BotFather` da tokenni nusxalang (Ctrl+C) va shu buyruqni ishga tushiring:
    ```bash
