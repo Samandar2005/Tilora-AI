@@ -178,10 +178,20 @@ describe('Deployment files', () => {
     }
   });
 
+  it('hand a word to the shell of the server as one word, whatever is in it', async () => {
+    const { quoted } = (await import(
+      new URL('../../../infra/server/run.mjs', import.meta.url).href
+    )) as { quoted: (word: string) => string };
+    expect(quoted('Ali Valiyev')).toBe("'Ali Valiyev'");
+    expect(quoted("O'ktam; rm -rf / $(id)")).toBe("'O'\\''ktam; rm -rf / $(id)'");
+  });
+
   it('gives every build of the app that is handed out a higher number', async () => {
     const { nextVersion } = (await import(
       new URL('../../../infra/server/release-app.mjs', import.meta.url).href
-    )) as { nextVersion: (pubspec: string) => { version: string; number: number; pubspec: string } };
+    )) as {
+      nextVersion: (pubspec: string) => { version: string; number: number; pubspec: string };
+    };
     const now = readFileSync(new URL('../../mobile/pubspec.yaml', import.meta.url), 'utf8');
     const next = nextVersion(now);
     expect(next.pubspec).toContain(`version: ${next.version}+${next.number}`);
