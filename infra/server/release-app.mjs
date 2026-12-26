@@ -33,28 +33,31 @@ export function nextVersion(pubspec) {
   };
 }
 
-const run = (command, args) =>
-  new Promise((resolve, reject) => {
-    // The .bat of Flutter runs only in a shell; nothing in the arguments comes from outside
-    const child = spawn(command, args, { cwd: MOBILE, stdio: 'inherit', shell: true });
-    child.on('close', (code) =>
-      code === 0 ? resolve() : reject(new Error(`${command}: ${code}`)),
-    );
+/** Runs a command in the folder of the app; the .bat of Flutter runs only in a shell. */
+const run = (command) =>
+  new Promise((resolve) => {
+    spawn(command, { cwd: MOBILE, stdio: 'inherit', shell: true }).on('close', resolve);
   });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const server = serverAddress();
-  const site = `https://${server.split('@').at(-1)}`;
+  const domain = server.split('@').at(-1);
+  if (!/^[a-z0-9.-]+$/i.test(domain)) throw new Error(`TILORA_SERVER noto'g'ri: ${domain}`);
+  const site = `https://${domain}`;
   const { version, number, pubspec } = nextVersion(readFileSync(PUBSPEC, 'utf8'));
   writeFileSync(PUBSPEC, pubspec);
   console.log(`Tilora ${version} (${number}) yig'ilmoqda: ${site}`);
-  await run(FLUTTER, [
-    'build', 'apk', '--release',
-    // Phones only: the processors of emulators would add a third to the size
-    '--target-platform', 'android-arm,android-arm64',
-    `--dart-define=API_BASE_URL=${site}`,
-    `--dart-define=APP_BUILD=${number}`,
-  ]); // prettier-ignore
+  const code = await run(
+    [
+      FLUTTER,
+      'build apk --release',
+      // Phones only: the processors of emulators would add a third to the size
+      '--target-platform android-arm,android-arm64',
+      `--dart-define=API_BASE_URL=${site}`,
+      `--dart-define=APP_BUILD=${number}`,
+    ].join(' '),
+  );
+  if (code !== 0) process.exit(1);
 
   const apk = readFileSync(APK);
   const megabytes = (apk.length / 1024 / 1024).toFixed(1);
@@ -75,6 +78,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     (await runOnServer(server, place('tilora.apk'), apk)) &&
     (await runOnServer(server, place('app.json'), `${JSON.stringify(about)}\n`));
   if (!isSent) process.exit(1);
+  const there = await fetch(about.url, { method: 'HEAD' });
+  if (!there.ok || Number(there.headers.get('content-length')) !== apk.length) {
+    throw new Error(`Saytda boshqa fayl turibdi (${there.status}): ${about.url}`);
+  }
   console.log(`Chiqdi: ${about.url}`);
   console.log(
     "pubspec.yaml dagi yangi raqamni commit qiling: keyingisi undan katta bo'lishi kerak.",

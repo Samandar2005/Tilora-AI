@@ -1,5 +1,7 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// The colours of the "Abr" design, the same as in the web app.
 ///
@@ -160,6 +162,20 @@ abstract final class AbrText {
   );
 }
 
+/// The clock, the battery and the buttons of the phone, on a part of a page that is light or dark. The
+/// page goes on behind them.
+SystemUiOverlayStyle systemBarsOn(Brightness page) {
+  final icons = page == Brightness.dark ? Brightness.light : Brightness.dark;
+  return SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarBrightness: page, // iOS
+    statusBarIconBrightness: icons,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarIconBrightness: icons,
+    systemNavigationBarContrastEnforced: false,
+  );
+}
+
 ThemeData abrTheme(Brightness brightness) {
   final abr = brightness == Brightness.dark ? Abr.dark : Abr.light;
   final scheme = ColorScheme.fromSeed(seedColor: abr.brand, brightness: brightness).copyWith(
@@ -200,6 +216,17 @@ ThemeData abrTheme(Brightness brightness) {
   final body = texts.bodyLarge?.copyWith(fontSize: 16, height: 1.45, letterSpacing: 0);
   return base.copyWith(
     textTheme: texts.copyWith(bodyMedium: body, bodyLarge: body),
+    // A plain circle under the finger: the sparkle of Android is one more program for the graphics chip,
+    // made ready while the first button is being pressed
+    splashFactory: InkRipple.splashFactory,
+    // A page slides over the last one. What Android does by itself fades both of them, and a page with
+    // the silk on it would be painted twice for every picture.
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+      },
+    ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         minimumSize: const Size(64, 48),

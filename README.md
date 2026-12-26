@@ -89,3 +89,8 @@
    npm run server:paste
    ```
    Token tekshiriladi va serverga yuboriladi, ekranga chiqmaydi. Webhook, buyruqlar menyusi, tavsif va ilova tugmasini server o'zi sozlaydi. Lokal nusxa o'sha token bilan yoqilsa ham, botni serverdan tortib olmaydi (kerak bo'lsa: `TELEGRAM_BOT_POLLING=true`).
+8. Android ilovasini chiqarish. Avval imzo kalitini tayyorlang (`apps/mobile/README.md`), keyin:
+   ```bash
+   npm run app:release
+   ```
+   Yangi raqam beriladi, ilova server manzili bilan yig'iladi va `https://<DOMEN>/tilora.apk` ga qo'yiladi. Eski nusxasi bor telefonlar yangisi chiqqanini o'zi aytadi.

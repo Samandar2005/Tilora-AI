@@ -54,21 +54,11 @@ class MicStage extends StatelessWidget {
                       child: Container(
                         width: 76,
                         height: 76,
-                        alignment: Alignment.center,
                         decoration: const BoxDecoration(
                           shape: BoxShape.circle,
-                          gradient: RadialGradient(
-                            center: Alignment(-0.32, -0.48),
-                            radius: 0.95,
-                            colors: [
-                              Color(0xFFFFFFFF),
-                              Color(0xFFFFFFFF),
-                              Color(0xFFF1F3FF),
-                              Color(0xFFC9D0F4),
-                              Color(0xFFA7B1E6),
-                            ],
-                            stops: [0, 0.22, 0.46, 0.78, 1],
-                          ),
+                          // Some graphics chips leave holes where two colours of the pearl meet:
+                          // they show this and not the dark silk
+                          color: Color(0xFFE6EAFC),
                           boxShadow: [
                             BoxShadow(
                               color: Color(0x8C060C3C),
@@ -77,16 +67,35 @@ class MicStage extends StatelessWidget {
                             ),
                           ],
                         ),
-                        child: isWaiting
-                            ? const SizedBox.square(
-                                dimension: 26,
-                                child: CircularProgressIndicator(strokeWidth: 3, color: _lapis),
-                              )
-                            : AbrIcon(
-                                isRecording ? AbrIcons.send : AbrIcons.mic,
-                                size: 32,
-                                color: _lapis,
-                              ),
+                        child: DecoratedBox(
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: RadialGradient(
+                              center: Alignment(-0.32, -0.48),
+                              radius: 0.95,
+                              colors: [
+                                Color(0xFFFFFFFF),
+                                Color(0xFFFFFFFF),
+                                Color(0xFFF1F3FF),
+                                Color(0xFFC9D0F4),
+                                Color(0xFFA7B1E6),
+                              ],
+                              stops: [0, 0.22, 0.46, 0.78, 1],
+                            ),
+                          ),
+                          child: Center(
+                            child: isWaiting
+                                ? const SizedBox.square(
+                                    dimension: 26,
+                                    child: CircularProgressIndicator(strokeWidth: 3, color: _lapis),
+                                  )
+                                : AbrIcon(
+                                    isRecording ? AbrIcons.send : AbrIcons.mic,
+                                    size: 32,
+                                    color: _lapis,
+                                  ),
+                          ),
+                        ),
                       ),
                     ),
                   ),

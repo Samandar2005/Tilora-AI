@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tilora_mobile/domain/models/phonetic_rule.dart';
 import 'package:tilora_mobile/domain/models/review_card.dart';
@@ -6,6 +7,7 @@ import 'package:tilora_mobile/l10n/app_strings.dart';
 import 'package:tilora_mobile/main.dart';
 import 'package:tilora_mobile/ui/core/abr_icon.dart';
 import 'package:tilora_mobile/ui/core/pieces.dart';
+import 'package:tilora_mobile/ui/core/silk.dart';
 import 'package:tilora_mobile/ui/features/auth/views/telegram_door.dart';
 import 'package:tilora_mobile/ui/features/coach/views/talk_summary_page.dart';
 import 'package:tilora_mobile/ui/features/home/view_models/app_view_model.dart';
@@ -541,6 +543,51 @@ void main() {
 
       await tap(tester, text(Tr.planTalk));
       expect(app.viewModel.tab, AppTab.talk);
+    });
+
+    testWidgets('the clock can be read on the silk and on the page', (tester) async {
+      SystemUiOverlayStyle? style() => SystemChrome.latestStyle;
+      tester.view.padding = const FakeViewPadding(top: 40 * 3, bottom: 24 * 3);
+      await open(tester);
+      expect(style()?.statusBarIconBrightness, Brightness.light);
+      expect(style()?.systemNavigationBarIconBrightness, Brightness.dark);
+      expect(style()?.systemNavigationBarColor, Colors.transparent);
+
+      // Scrolled: the page itself is behind the clock now
+      await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+      await pumps(tester);
+      expect(style()?.statusBarIconBrightness, Brightness.dark);
+
+      await open(tester, token: 'saved');
+      expect(style()?.statusBarIconBrightness, Brightness.dark);
+      app.viewModel.settings.themeMode = ThemeMode.dark;
+      await pumps(tester);
+      expect(style()?.statusBarIconBrightness, Brightness.light);
+      expect(style()?.systemNavigationBarIconBrightness, Brightness.light);
+    });
+
+    testWidgets('no page is faded as a whole while the silk moves on it', (tester) async {
+      // Weak phones cannot paint it twice for every picture, and the emulator of Android dies of it
+      await open(tester, token: 'saved');
+      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures();
+      await tester.pump();
+      final faded = find.ancestor(
+        of: find.byType(Silk),
+        matching: find.byWidgetPredicate(
+          (it) => it is FadeTransition || it is Opacity || it is SnapshotWidget,
+        ),
+      );
+      Finder tab(Tr label) => find.descendant(of: find.byType(AbrTabBar), matching: text(label));
+      for (final next in [tab(Tr.tabTalk), tab(Tr.tabToday), find.byType(Avatar)]) {
+        await tester.tap(next);
+        for (var i = 0; i < 6; i += 1) {
+          await tester.pump(const Duration(milliseconds: 40));
+          expect(find.byType(Silk), findsWidgets);
+          expect(faded, findsNothing);
+        }
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(find.byType(ProfilePage), findsOneWidget);
     });
 
     testWidgets('begins with news of a newer version, when there is one', (tester) async {

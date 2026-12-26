@@ -777,7 +777,7 @@ void main() {
   vec3 c = base * (sky + vec3(1.0, 0.97, 0.9) * light * 0.86);
   float gleam = max(0.0, dot(normal, halfway));
   c += pow(gleam, 48.0) * skin.x * 0.55 + pow(gleam, 9.0) * 0.07;
-  float rim = pow(1.0 - max(0.0, dot(normal, view)), 3.0);
+  float rim = pow(clamp(1.0 - dot(normal, view), 0.0, 1.0), 3.0);
   c += rim * vec3(0.45, 0.54, 1.0) * (0.22 + 0.25 * skin.x);
   color = vec4(c, 1.0);
 }`;

@@ -169,7 +169,7 @@ void main() {
   float th = dot(along, halfway);
   float gleam = pow(max(0.0, 1.0 - th * th), 120.0) * pow(max(0.0, dot(normal, halfway)), 9.0);
   float light = pow(max(0.0, 0.5 + 0.5 * dot(normal, key)), 1.7);
-  float rim = pow(1.0 - max(0.0, dot(normal, view)), 3.0);
+  float rim = pow(clamp(1.0 - dot(normal, view), 0.0, 1.0), 3.0);
   float fold = isRibbon ? 0.27 : (isStage ? 0.16 : 0.2);
   float hollow = mix(0.62, 1.0, smoothstep(-1.1, 0.55, found.x / fold));
   vec3 c = base * (0.2 + 1.02 * light) * hollow;

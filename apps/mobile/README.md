@@ -35,18 +35,37 @@ flutter test
 
 ## Build a release
 
-A release build needs the address of the real API. It must be `https://`; without it the app opens
-but says that it is not set up, and sends nothing.
+The Android app that people download from the site is built and put there with one command from the
+repository root. `TILORA_SERVER` in `.env` names the server, and SSH has to be open to this computer:
+
+```bash
+npm run app:release              # a new number, the build, the upload
+npm run app:release -- --build   # only the build, for a look at it first
+```
+
+It raises the build number in `pubspec.yaml` (commit that: the next one has to be higher), builds for
+phones only, and puts `tilora.apk` and `app.json` on the site. A phone with an older build asks for
+`app.json` when the app starts, and its first page then offers the newer one. It is installed over the
+old one and nothing is lost, as long as it is signed with the same key.
+
+For the stores, a release build needs the address of the real API. It must be `https://`; without it the
+app opens but says that it is not set up, and sends nothing. A build without `APP_BUILD` never looks for a
+newer one, which is right for a store.
 
 ```bash
 flutter build appbundle --release --dart-define=API_BASE_URL=https://api.example.uz
 flutter build ipa --release --dart-define=API_BASE_URL=https://api.example.uz
 ```
 
+The app is `uz.tilora.app` for Google Play and for phones. That name can never change: a phone would take
+the app for another one.
+
 ### Android signing
 
 The build stops with an explanation if there is no upload key. Create one once and keep it, with its
-passwords, somewhere safe outside the repository: updates in Google Play must be signed with the same key.
+passwords, somewhere safe outside the repository, and keep a copy in a second place: phones accept an
+update only when it is signed with the same key, and so does Google Play. Without the key everybody would
+have to delete the app and install it again.
 
 ```bash
 keytool -genkey -v -keystore upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
@@ -65,7 +84,7 @@ A relative `storeFile` is looked up in the `android` folder.
 
 ## How it is built
 
-* `lib/config` – the API address and what a release build accepts.
+* `lib/config` – the API address and what a release build accepts, and the number of the build.
 * `lib/data` – API client, microphone, speaker, token storage, saved settings and the starter words.
 * `lib/domain` – models, speech detection and the WAV header, the review schedule, days in Tashkent.
 * `lib/l10n/app_strings.dart` – every text in four languages: Uzbek (Latin and Cyrillic), Russian, English.

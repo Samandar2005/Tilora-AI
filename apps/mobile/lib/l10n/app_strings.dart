@@ -738,10 +738,10 @@ enum Tr {
     'We couldn’t hear you. Try speaking closer to the microphone.',
   ),
   errorMicDenied(
-    'Mikrofonga ruxsat yo‘q. Telefon sozlamalarida Tilora AI uchun mikrofonni yoqing.',
-    'Микрофонга рухсат йўқ. Телефон созламаларида Tilora AI учун микрофонни ёқинг.',
-    'Нет доступа к микрофону. Включите его для Tilora AI в настройках телефона.',
-    'No microphone access. Turn it on for Tilora AI in your phone settings.',
+    'Mikrofonga ruxsat yo‘q. Telefon sozlamalarida Tilora uchun mikrofonni yoqing.',
+    'Микрофонга рухсат йўқ. Телефон созламаларида Tilora учун микрофонни ёқинг.',
+    'Нет доступа к микрофону. Включите его для Tilora в настройках телефона.',
+    'No microphone access. Turn it on for Tilora in your phone settings.',
   ),
   errorMicFailed(
     'Mikrofonni yoqib bo‘lmadi. Uni boshqa ilova ishlatayotgan bo‘lishi mumkin.',

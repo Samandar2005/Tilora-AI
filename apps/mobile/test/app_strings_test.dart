@@ -39,7 +39,7 @@ void main() {
     final cyrillic = RegExp('[А-Яа-яЁёЎўҚқҒғҲҳ]');
     // English words and names that stay as they are in every language
     final kept = RegExp(
-      r'Email|email|https|Tilora AI|Telegram|\bPro\b|\bAI\b|US Dispatch|IELTS|DTM|IT|COMF-ta-bl|de-VE-lo-per|'
+      r'Email|email|https|Tilora|Telegram|\bPro\b|\bAI\b|US Dispatch|IELTS|DTM|IT|COMF-ta-bl|de-VE-lo-per|'
       r'deveLOPER|comforTABLE|Schwa|Linking|\bth\b|«[^»]*»|/[^/]*/',
     );
     for (final MapEntry(key: name, value: translations) in texts.entries) {

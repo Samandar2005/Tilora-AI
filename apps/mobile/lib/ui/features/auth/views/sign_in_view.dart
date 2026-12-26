@@ -58,7 +58,11 @@ class _SignInViewState extends State<SignInView> {
       children: [
         SizedBox(
           height: (MediaQuery.sizeOf(context).height * 0.25).clamp(130, 260),
-          child: const Silk(SilkPose.curtain, unroll: true),
+          // The clock and the battery stand on the silk until it is scrolled away
+          child: AnnotatedRegion(
+            value: systemBarsOn(Brightness.dark),
+            child: const Silk(SilkPose.curtain, unroll: true),
+          ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 22, 20, 0),

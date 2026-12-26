@@ -41,6 +41,8 @@ Future<void> main() async {
     recorder: MicrophoneRecorder(),
     player: SpeakerPlayer(),
   );
+  // The page goes on behind the bar at the bottom, as it does on new phones anyway
+  unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   unawaited(viewModel.session.restore());
   unawaited(viewModel.lookForNewerApp());
   runApp(TiloraMobileApp(viewModel: viewModel));
@@ -104,6 +106,8 @@ class _TiloraMobileAppState extends State<TiloraMobileApp> {
         },
         supportedLocales: const [Locale('uz'), Locale('ru'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        builder: (context, page) =>
+            AnnotatedRegion(value: systemBarsOn(Theme.of(context).brightness), child: page!),
         home: _Home(viewModel: viewModel),
       ),
     );
@@ -121,44 +125,56 @@ class _Home extends StatelessWidget {
     builder: (context, _) {
       final s = AppStrings(viewModel.uiLang);
       final account = _AccountButton(viewModel: viewModel, s: s);
-      final isDark = Theme.of(context).brightness == Brightness.dark;
-      return AnnotatedRegion<SystemUiOverlayStyle>(
-        // The page has no bar of its own at the top: the clock and the battery stand on it
-        value: (isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
-          statusBarColor: Colors.transparent,
-        ),
-        child: Scaffold(
-          extendBody: true,
-          body: AnimatedSwitcher(
-            duration: motion(context, 260),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeIn,
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: SlideTransition(
+      return Scaffold(
+        extendBody: true,
+        body: AnimatedSwitcher(
+          duration: motion(context, 260),
+          switchInCurve: Curves.easeOutCubic,
+          // The last page goes at once, and the next one comes out from under a veil. To fade a page
+          // itself the phone would paint all of it twice, with the silk that moves on it.
+          layoutBuilder: (page, _) => page ?? const SizedBox.shrink(),
+          transitionBuilder: (page, animation) => Stack(
+            fit: StackFit.expand,
+            children: [
+              SlideTransition(
                 position: Tween(begin: const Offset(0, 0.02), end: Offset.zero).animate(animation),
-                child: child,
+                child: page,
               ),
-            ),
-            child: KeyedSubtree(
-              key: ValueKey(viewModel.tab),
-              child: switch (viewModel.tab) {
-                AppTab.today => TodayView(viewModel: viewModel, accountButton: account),
-                AppTab.talk =>
-                  viewModel.isSignedIn
-                      ? ConversationView(viewModel: viewModel)
-                      : _NeedsAccount(viewModel: viewModel, s: s),
-                AppTab.words => WordsView(viewModel: viewModel, accountButton: account),
-                AppTab.sounds => SoundsView(viewModel: viewModel, accountButton: account),
-                AppTab.scenes => ScenesView(viewModel: viewModel, accountButton: account),
-              },
-            ),
+              _Veil(animation),
+            ],
           ),
-          bottomNavigationBar: AbrTabBar(viewModel: viewModel, s: s),
+          child: KeyedSubtree(
+            key: ValueKey(viewModel.tab),
+            child: switch (viewModel.tab) {
+              AppTab.today => TodayView(viewModel: viewModel, accountButton: account),
+              AppTab.talk =>
+                viewModel.isSignedIn
+                    ? ConversationView(viewModel: viewModel)
+                    : _NeedsAccount(viewModel: viewModel, s: s),
+              AppTab.words => WordsView(viewModel: viewModel, accountButton: account),
+              AppTab.sounds => SoundsView(viewModel: viewModel, accountButton: account),
+              AppTab.scenes => ScenesView(viewModel: viewModel, accountButton: account),
+            },
+          ),
         ),
+        bottomNavigationBar: AbrTabBar(viewModel: viewModel, s: s),
       );
     },
   );
+}
+
+/// The colour of the page over all of it, thinner and thinner.
+class _Veil extends AnimatedWidget {
+  const _Veil(Animation<double> animation) : super(listenable: animation);
+
+  @override
+  Widget build(BuildContext context) {
+    final left = 1 - (listenable as Animation<double>).value;
+    if (left <= 0) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: ColoredBox(color: Abr.of(context).bg.withValues(alpha: left)),
+    );
+  }
 }
 
 class _AccountButton extends StatelessWidget {
