@@ -10,18 +10,18 @@ export const BOT_PROFILE: Record<'uz' | 'ru' | 'en', { about: string; descriptio
     about:
       'Inglizcha ovozli suhbat: javob beradi, xatoingizni tuzatadi va talaffuzingizni baholaydi.',
     description:
-      'Tilora bilan ingliz tilini gaplashib o‘rganasiz.\n\nOvozli yoki yozma xabar yuboring: suhbatdosh javob beradi, xatoingizni esa o‘z tilingizda tushuntiradi. Inglizchasini bilmasangiz, o‘zbekcha so‘rang.\n\nIlovada talaffuz testi, IELTS va Milliy sertifikat sinov imtihonlari va har kungi so‘zlar bor.\n\nBoshlash uchun pastdagi tugmani bosing.',
+      'Tilora bilan ingliz tilini gaplashib o‘rganasiz.\n\nOvozli yoki yozma xabar yuboring: suhbatdosh javob beradi, xatoingizni esa o‘z tilingizda tushuntiradi. Inglizchasini bilmasangiz, o‘zbekcha so‘rang.\n\nSuhbatdosh bilan o‘zbekcha gaplashib, bahslashsangiz ham bo‘ladi.\n\nIlovada talaffuz testi, IELTS va Milliy sertifikat sinov imtihonlari va har kungi so‘zlar bor.\n\nBoshlash uchun pastdagi tugmani bosing.',
   },
   ru: {
     about: 'Разговорный английский голосом: отвечает, исправляет ошибки и оценивает произношение.',
     description:
-      'С Tilora вы учите английский, разговаривая.\n\nОтправьте голосовое или текстовое сообщение: собеседник ответит, а ошибку объяснит по-русски. Не знаете, как сказать по-английски? Спросите по-русски.\n\nВ приложении: тест произношения, пробные экзамены IELTS и Национальный сертификат, слова на каждый день.\n\nЧтобы начать, нажмите кнопку внизу.',
+      'С Tilora вы учите английский, разговаривая.\n\nОтправьте голосовое или текстовое сообщение: собеседник ответит, а ошибку объяснит по-русски. Не знаете, как сказать по-английски? Спросите по-русски.\n\nА с Собеседником можно поговорить и поспорить на узбекском.\n\nВ приложении: тест произношения, пробные экзамены IELTS и Национальный сертификат, слова на каждый день.\n\nЧтобы начать, нажмите кнопку внизу.',
   },
   en: {
     about:
       'Speak English by voice: it answers, corrects your mistakes and rates your pronunciation.',
     description:
-      'Learn English by talking with Tilora.\n\nSend a voice or text message: your partner answers and explains your mistakes. Not sure how to say something? Just ask.\n\nIn the app you will find a pronunciation test, mock IELTS and National Certificate exams, and new words every day.\n\nPress the button below to start.',
+      'Learn English by talking with Tilora.\n\nSend a voice or text message: your partner answers and explains your mistakes. Not sure how to say something? Just ask.\n\nWith the Companion you can also talk and debate in Uzbek.\n\nIn the app you will find a pronunciation test, mock IELTS and National Certificate exams, and new words every day.\n\nPress the button below to start.',
   },
 };
 

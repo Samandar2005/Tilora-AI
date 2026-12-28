@@ -56,6 +56,8 @@ export interface MateRequest {
   uiLang: UiLang;
   /** Nothing of the talk is kept, neither its lines nor what is said in them. */
   isPrivate: boolean;
+  /** Said in Telegram: the next message there goes on with this talk. */
+  via?: 'bot';
 }
 
 export interface MateTurnRequest extends MateRequest {
@@ -201,7 +203,7 @@ export function createMate(kit: RouteKit) {
         contextPreset: presetOf(request.mode, request.side),
         customContext: request.topic,
         partner: setting.person.id,
-        turnsJson: [newTurn('', answer.reply)],
+        turnsJson: [newTurn('', answer.reply, request.via ? { via: request.via } : {})],
         historyJson: [{ role: 'ai', text: answer.reply }],
       });
       threadId = thread.id;
@@ -236,6 +238,7 @@ export function createMate(kit: RouteKit) {
             topic: thread.customContext,
             uiLang: asked.uiLang,
             isPrivate: false,
+            via: asked.via,
           }
         : asked;
       const seconds = audio ? await kit.measureTurnAudio(audio, asked.mimeType, 1) : 0;
@@ -294,6 +297,9 @@ export function createMate(kit: RouteKit) {
       if (request.isPrivate) {
         return {
           threadId: '',
+          turnId: '',
+          linesCount: 0,
+          person: setting.person.id,
           heard,
           reply: answer.reply,
           ideas: answer.ideas,
@@ -301,6 +307,10 @@ export function createMate(kit: RouteKit) {
           quota,
         };
       }
+      const said = newTurn(heard, answer.reply, {
+        ...(audio ? {} : { typed: true }),
+        ...(request.via ? { via: request.via } : {}),
+      });
       const save = async () => {
         const before = thread && (await store.getChatThread(user.id, thread.id));
         const isNamed = before?.customContext || before?.turnsJson.some((it) => it.heardText);
@@ -312,10 +322,7 @@ export function createMate(kit: RouteKit) {
           contextPreset: presetOf(request.mode, request.side),
           customContext: request.topic,
           partner: setting.person.id,
-          turnsJson: [
-            ...(before?.turnsJson ?? []),
-            newTurn(heard, answer.reply, audio ? {} : { typed: true }),
-          ].slice(-MAX_LINES / 2),
+          turnsJson: [...(before?.turnsJson ?? []), said].slice(-MAX_LINES / 2),
           historyJson: [
             ...(before?.historyJson ?? []),
             { role: 'user' as const, text: heard },
@@ -329,6 +336,9 @@ export function createMate(kit: RouteKit) {
       ]);
       return {
         threadId: saved.id,
+        turnId: said.id,
+        linesCount: saved.turnsJson.filter((item) => item.heardText).length,
+        person: setting.person.id,
         heard,
         reply: answer.reply,
         ideas: answer.ideas,

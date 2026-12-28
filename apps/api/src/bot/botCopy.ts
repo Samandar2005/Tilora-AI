@@ -19,7 +19,7 @@ export interface BotCopy {
   howAgain: string;
   howWrite: string;
   soundsHeader: string;
-  limit: (testsLeft: number, voiceLeft: number, isPro: boolean) => string;
+  limit: (testsLeft: number, voiceLeft: number, isPro: boolean, mateLeft: number) => string;
   waitlist: (count: number) => string;
   langUpdated: string;
 
@@ -73,8 +73,51 @@ export interface BotCopy {
   doorJoined: string;
   doorTaken: string;
 
+  /** The companion: talks in Uzbek. */
+  mateBtn: string;
+  mateWelcome: string;
+  mateFree: string;
+  mateOpinion: string;
+  mateDebate: string;
+  mateOther: (name: string) => string;
+  mateFacts: string;
+  mateTopicAsk: string;
+  mateDebateAsk: string;
+  mateToday: string;
+  mateMore: string;
+  mateOwn: string;
+  mateOwnAsk: string;
+  mateSideAsk: string;
+  mateFor: string;
+  mateAgainst: string;
+  mateChange: string;
+  mateBack: string;
+  mateEnglish: string;
+  mateEnd: string;
+  mateLearned: string;
+  mateForget: string;
+  mateForgotten: string;
+  mateFactsEmpty: string;
+  mateFactsAsk: string;
+  mateForgetAll: string;
+  mateForgetAsk: string;
+  mateForgetSure: string;
+  mateLimit: string;
+  mateWrite: string;
+  mateScore: string;
+  mateArgument: string;
+  mateProof: string;
+  mateAnswering: string;
+  mateManner: string;
+  mateBest: string;
+  mateWeak: string;
+  mateStronger: string;
+  mateView: string;
+  mateThink: string;
+  mateToEnglish: string;
+
   commands: Record<
-    'talk' | 'partner' | 'how' | 'quiz' | 'remind' | 'limit' | 'sounds' | 'help',
+    'talk' | 'suhbatdosh' | 'partner' | 'how' | 'quiz' | 'remind' | 'limit' | 'sounds' | 'help',
     string
   >;
 }
@@ -84,14 +127,14 @@ const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
 export const BOT_COPY: Record<UiLang, BotCopy> = {
   uz_latn: {
     welcome:
-      'Assalomu alaykum, men Tilora AI.\n\nMenga inglizcha ovozli xabar yuboring: javob beraman va xatoingizni tuzataman. Yozib yuborsangiz ham bo‘ladi.\n\nIlovada esa sinov imtihonlari, qiyin tovushlar va so‘zlaringiz bor.',
+      'Assalomu alaykum, men Tilora AI.\n\nMenga inglizcha ovozli xabar yuboring: javob beraman va xatoingizni tuzataman. Yozib yuborsangiz ham bo‘ladi.\n\nShunchaki o‘zbekcha gaplashish yoki bahslashish uchun “Suhbatdosh”ni bosing.\n\nIlovada esa sinov imtihonlari, qiyin tovushlar va so‘zlaringiz bor.',
     openApp: 'Ilovani ochish',
     quizBtn: 'So‘z testi',
     remindBtn: 'Kunlik eslatma',
     limitBtn: 'Bugungi limit',
     soundsBtn: 'Qiyin tovushlar',
     newTalkBtn: 'Yangi suhbat',
-    partnerBtn: 'Suhbatdosh tanlash',
+    partnerBtn: 'Kim bilan gaplashaman?',
     partnerAsk: 'Kim bilan gaplashasiz? Har birining o‘z ovozi va fe’li bor.',
     simplerBtn: 'Tushunmadim',
     howBtn: 'Qanday aytaman?',
@@ -100,10 +143,10 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     howAgain: 'Tushunmadim. Boshqacha qilib aytib ko‘ring.',
     howWrite: 'Hozir o‘zbekcha ovozni tushuna olmadim. Yozib yuboring.',
     soundsHeader: 'O‘zbeklar uchun qiyin 12 tovush:',
-    limit: (tests, voice, pro) =>
+    limit: (tests, voice, pro, mate) =>
       pro
         ? 'Sizda Pro tarif: suhbat va testlar cheklanmagan.'
-        : `Bugun sizda qoldi:\n• talaffuz testi: ${tests} ta\n• suhbat: ${voice} soniya`,
+        : `Bugun sizda qoldi:\n• talaffuz testi: ${tests} ta\n• inglizcha suhbat: ${voice} soniya\n• Suhbatdosh: ${mate} ta gap`,
     waitlist: (count) =>
       `Pro ro‘yxatida ${count} kishi bor. 60 kishi yig‘ilganda to‘lov ochiladi va xabar beramiz.`,
     langUpdated: 'Til o‘zbekchaga (lotin) o‘zgardi.',
@@ -155,9 +198,53 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     doorOpen: 'Tayyor. Sayt yoki ilovaga qayting.',
     doorJoined: 'Ulandi. Endi bot, sayt va ilovada akkauntingiz bitta.',
     doorTaken: 'Bu Telegram boshqa akkauntga ulangan.',
+    mateBtn: 'Suhbatdosh (o‘zbekcha)',
+    mateWelcome:
+      'O‘zbek tilida gaplashamiz: shunchaki suhbat, fikr almashish yoki bahs. Aytganlaringizni eslab qolaman, ilovada ham shu suhbat davom etadi.',
+    mateFree: 'Erkin suhbat',
+    mateOpinion: 'Fikr',
+    mateDebate: 'Bahs',
+    mateOther: (name) => `${name} bilan gaplashish`,
+    mateFacts: 'Siz haqingizda bilganlarim',
+    mateTopicAsk: 'Qaysi savol haqida gaplashamiz?',
+    mateDebateAsk: 'Nima haqida bahslashamiz?',
+    mateToday: 'bugungi savol',
+    mateMore: 'Boshqalari',
+    mateOwn: 'O‘z mavzuim',
+    mateOwnAsk: 'Mavzuni bitta gap bilan yozib yuboring.',
+    mateSideAsk: 'Siz qaysi tarafdasiz? Men boshqasini himoya qilaman.',
+    mateFor: 'Tarafdorman',
+    mateAgainst: 'Qarshiman',
+    mateChange: 'Boshqa mavzu',
+    mateBack: 'Inglizchaga qaytish',
+    mateEnglish: 'Inglizchasi',
+    mateEnd: 'Yakunlash',
+    mateLearned: 'Eslab qoldim',
+    mateForget: 'Unut',
+    mateForgotten: 'Unutdim.',
+    mateFactsEmpty: 'Hozircha hech narsa. Suhbatda o‘zingiz aytganlarni eslab qolaman.',
+    mateFactsAsk: 'Siz haqingizda bilganlarim. Unutishim uchun raqamini bosing.',
+    mateForgetAll: 'Hammasini unut',
+    mateForgetAsk: 'Hammasini unutsam, qaytarib bo‘lmaydi. Rozimisiz?',
+    mateForgetSure: 'Ha, unut',
+    mateLimit:
+      'Suhbatdosh bilan bugungi bepul suhbat tugadi, ertaga davom etamiz. Inglizcha gaplashish uchun /talk ni bosing.',
+    mateWrite: 'Hozir ovozingizni tushuna olmadim. Yozib yuboring.',
+    mateScore: 'Bahsdagi natijangiz',
+    mateArgument: 'Dalillar',
+    mateProof: 'Misol va asoslar',
+    mateAnswering: 'E’tirozga javob',
+    mateManner: 'Bahs madaniyati',
+    mateBest: 'Eng kuchli dalilingiz',
+    mateWeak: 'Zaif joyi',
+    mateStronger: 'Buni kuchliroq aytish mumkin edi',
+    mateView: 'Sizning fikringiz',
+    mateThink: 'O‘ylab ko‘ring',
+    mateToEnglish: 'Shu mavzuda inglizcha gaplashish',
     commands: {
       talk: 'Yangi suhbat',
-      partner: 'Suhbatdosh tanlash',
+      suhbatdosh: 'Suhbatdosh: o‘zbekcha suhbat va bahs',
+      partner: 'Inglizcha kim bilan gaplashish',
       how: 'Qanday aytaman?',
       quiz: 'So‘z testi',
       remind: 'Kunlik eslatma',
@@ -168,14 +255,14 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
   },
   uz_cyrl: {
     welcome:
-      'Ассалому алайкум, мен Tilora AI.\n\nМенга инглизча овозли хабар юборинг: жавоб бераман ва хатоингизни тузатаман. Ёзиб юборсангиз ҳам бўлади.\n\nИловада эса синов имтиҳонлари, қийин товушлар ва сўзларингиз бор.',
+      'Ассалому алайкум, мен Tilora AI.\n\nМенга инглизча овозли хабар юборинг: жавоб бераман ва хатоингизни тузатаман. Ёзиб юборсангиз ҳам бўлади.\n\nШунчаки ўзбекча гаплашиш ёки баҳслашиш учун “Суҳбатдош”ни босинг.\n\nИловада эса синов имтиҳонлари, қийин товушлар ва сўзларингиз бор.',
     openApp: 'Иловани очиш',
     quizBtn: 'Сўз тести',
     remindBtn: 'Кунлик эслатма',
     limitBtn: 'Бугунги лимит',
     soundsBtn: 'Қийин товушлар',
     newTalkBtn: 'Янги суҳбат',
-    partnerBtn: 'Суҳбатдош танлаш',
+    partnerBtn: 'Ким билан гаплашаман?',
     partnerAsk: 'Ким билан гаплашасиз? Ҳар бирининг ўз овози ва феъли бор.',
     simplerBtn: 'Тушунмадим',
     howBtn: 'Қандай айтаман?',
@@ -184,10 +271,10 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     howAgain: 'Тушунмадим. Бошқача қилиб айтиб кўринг.',
     howWrite: 'Ҳозир ўзбекча овозни тушуна олмадим. Ёзиб юборинг.',
     soundsHeader: 'Ўзбеклар учун қийин 12 товуш:',
-    limit: (tests, voice, pro) =>
+    limit: (tests, voice, pro, mate) =>
       pro
         ? 'Сизда Pro тариф: суҳбат ва тестлар чекланмаган.'
-        : `Бугун сизда қолди:\n• талаффуз тести: ${tests} та\n• суҳбат: ${voice} сония`,
+        : `Бугун сизда қолди:\n• талаффуз тести: ${tests} та\n• инглизча суҳбат: ${voice} сония\n• Суҳбатдош: ${mate} та гап`,
     waitlist: (count) =>
       `Pro рўйхатида ${count} киши бор. 60 киши йиғилганда тўлов очилади ва хабар берамиз.`,
     langUpdated: 'Тил ўзбекчага (кирилл) ўзгарди.',
@@ -238,9 +325,53 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     doorOpen: 'Тайёр. Сайт ёки иловага қайтинг.',
     doorJoined: 'Уланди. Энди бот, сайт ва иловада аккаунтингиз битта.',
     doorTaken: 'Бу Telegram бошқа аккаунтга уланган.',
+    mateBtn: 'Суҳбатдош (ўзбекча)',
+    mateWelcome:
+      'Ўзбек тилида гаплашамиз: шунчаки суҳбат, фикр алмашиш ёки баҳс. Айтганларингизни эслаб қоламан, иловада ҳам шу суҳбат давом этади.',
+    mateFree: 'Эркин суҳбат',
+    mateOpinion: 'Фикр',
+    mateDebate: 'Баҳс',
+    mateOther: (name) => `${name} билан гаплашиш`,
+    mateFacts: 'Сиз ҳақингизда билганларим',
+    mateTopicAsk: 'Қайси савол ҳақида гаплашамиз?',
+    mateDebateAsk: 'Нима ҳақида баҳслашамиз?',
+    mateToday: 'бугунги савол',
+    mateMore: 'Бошқалари',
+    mateOwn: 'Ўз мавзуим',
+    mateOwnAsk: 'Мавзуни битта гап билан ёзиб юборинг.',
+    mateSideAsk: 'Сиз қайси тарафдасиз? Мен бошқасини ҳимоя қиламан.',
+    mateFor: 'Тарафдорман',
+    mateAgainst: 'Қаршиман',
+    mateChange: 'Бошқа мавзу',
+    mateBack: 'Инглизчага қайтиш',
+    mateEnglish: 'Инглизчаси',
+    mateEnd: 'Якунлаш',
+    mateLearned: 'Эслаб қолдим',
+    mateForget: 'Унут',
+    mateForgotten: 'Унутдим.',
+    mateFactsEmpty: 'Ҳозирча ҳеч нарса. Суҳбатда ўзингиз айтганларни эслаб қоламан.',
+    mateFactsAsk: 'Сиз ҳақингизда билганларим. Унутишим учун рақамини босинг.',
+    mateForgetAll: 'Ҳаммасини унут',
+    mateForgetAsk: 'Ҳаммасини унутсам, қайтариб бўлмайди. Розимисиз?',
+    mateForgetSure: 'Ҳа, унут',
+    mateLimit:
+      'Суҳбатдош билан бугунги бепул суҳбат тугади, эртага давом этамиз. Инглизча гаплашиш учун /talk ни босинг.',
+    mateWrite: 'Ҳозир овозингизни тушуна олмадим. Ёзиб юборинг.',
+    mateScore: 'Баҳсдаги натижангиз',
+    mateArgument: 'Далиллар',
+    mateProof: 'Мисол ва асослар',
+    mateAnswering: 'Эътирозга жавоб',
+    mateManner: 'Баҳс маданияти',
+    mateBest: 'Энг кучли далилингиз',
+    mateWeak: 'Заиф жойи',
+    mateStronger: 'Буни кучлироқ айтиш мумкин эди',
+    mateView: 'Сизнинг фикрингиз',
+    mateThink: 'Ўйлаб кўринг',
+    mateToEnglish: 'Шу мавзуда инглизча гаплашиш',
     commands: {
       talk: 'Янги суҳбат',
-      partner: 'Суҳбатдош танлаш',
+      suhbatdosh: 'Суҳбатдош: ўзбекча суҳбат ва баҳс',
+      partner: 'Инглизча ким билан гаплашиш',
       how: 'Қандай айтаман?',
       quiz: 'Сўз тести',
       remind: 'Кунлик эслатма',
@@ -251,14 +382,14 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
   },
   ru: {
     welcome:
-      'Здравствуйте, я Tilora AI.\n\nПришлите мне голосовое сообщение на английском: я отвечу и исправлю ошибку. Можно и написать.\n\nВ приложении есть пробные экзамены, трудные звуки и ваши слова.',
+      'Здравствуйте, я Tilora AI.\n\nПришлите мне голосовое сообщение на английском: я отвечу и исправлю ошибку. Можно и написать.\n\nХотите просто поговорить или поспорить на узбекском? Нажмите «Собеседник».\n\nВ приложении есть пробные экзамены, трудные звуки и ваши слова.',
     openApp: 'Открыть приложение',
     quizBtn: 'Тест по словам',
     remindBtn: 'Напоминание',
     limitBtn: 'Лимит на сегодня',
     soundsBtn: 'Трудные звуки',
     newTalkBtn: 'Новый разговор',
-    partnerBtn: 'Выбрать собеседника',
+    partnerBtn: 'С кем говорить?',
     partnerAsk: 'С кем поговорим? У каждого свой голос и характер.',
     simplerBtn: 'Не понимаю',
     howBtn: 'Как сказать?',
@@ -267,10 +398,10 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     howAgain: 'Не понял. Попробуйте сказать иначе.',
     howWrite: 'Сейчас не получилось разобрать голос. Напишите текстом.',
     soundsHeader: '12 трудных звуков:',
-    limit: (tests, voice, pro) =>
+    limit: (tests, voice, pro, mate) =>
       pro
         ? 'У вас тариф Pro: разговоры и тесты без ограничений.'
-        : `На сегодня осталось:\n• тестов произношения: ${tests}\n• разговора: ${voice} сек.`,
+        : `На сегодня осталось:\n• тестов произношения: ${tests}\n• разговора: ${voice} сек.\n• реплик с узбекским собеседником: ${mate}`,
     waitlist: (count) =>
       `В списке на Pro уже ${count} чел. Когда наберётся 60, откроется оплата, и мы сообщим.`,
     langUpdated: 'Язык изменён на Русский.',
@@ -321,9 +452,53 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     doorOpen: 'Готово. Вернитесь на сайт или в приложение.',
     doorJoined: 'Готово. Теперь у бота, сайта и приложения один аккаунт.',
     doorTaken: 'Этот Telegram привязан к другому аккаунту.',
+    mateBtn: 'Собеседник (на узбекском)',
+    mateWelcome:
+      'Поговорим на узбекском: просто так, о мнениях или поспорим. Я запоминаю, что вы рассказываете, и эта же беседа есть в приложении.',
+    mateFree: 'Свободно',
+    mateOpinion: 'Мнения',
+    mateDebate: 'Спор',
+    mateOther: (name) => `Выбрать: ${name}`,
+    mateFacts: 'Что я о вас знаю',
+    mateTopicAsk: 'О чём поговорим?',
+    mateDebateAsk: 'О чём поспорим?',
+    mateToday: 'вопрос дня',
+    mateMore: 'Другие',
+    mateOwn: 'Своя тема',
+    mateOwnAsk: 'Напишите тему одним предложением.',
+    mateSideAsk: 'На чьей вы стороне? Я буду защищать другую.',
+    mateFor: 'За',
+    mateAgainst: 'Против',
+    mateChange: 'Другая тема',
+    mateBack: 'Вернуться к английскому',
+    mateEnglish: 'По-английски',
+    mateEnd: 'Завершить',
+    mateLearned: 'Запомнено',
+    mateForget: 'Забыть',
+    mateForgotten: 'Забыто.',
+    mateFactsEmpty: 'Пока ничего. Я запоминаю то, что вы сами рассказываете.',
+    mateFactsAsk: 'Что я о вас знаю. Нажмите номер, и я это забуду.',
+    mateForgetAll: 'Забыть всё',
+    mateForgetAsk: 'Вернуть это будет нельзя. Забыть всё?',
+    mateForgetSure: 'Да, забыть',
+    mateLimit:
+      'Бесплатная беседа на узбекском на сегодня закончилась, продолжим завтра. Поговорить по-английски: /talk',
+    mateWrite: 'Сейчас не получилось разобрать голос. Напишите текстом.',
+    mateScore: 'Ваш результат в споре',
+    mateArgument: 'Доводы',
+    mateProof: 'Примеры и факты',
+    mateAnswering: 'Ответы на возражения',
+    mateManner: 'Культура спора',
+    mateBest: 'Ваш самый сильный довод',
+    mateWeak: 'Слабое место',
+    mateStronger: 'Это можно было сказать сильнее',
+    mateView: 'Ваше мнение',
+    mateThink: 'Подумайте',
+    mateToEnglish: 'Поговорить об этом по-английски',
     commands: {
       talk: 'Новый разговор',
-      partner: 'Выбрать собеседника',
+      suhbatdosh: 'Собеседник: беседы и споры на узбекском',
+      partner: 'С кем говорить по-английски',
       how: 'Как это сказать',
       quiz: 'Тест по словам',
       remind: 'Ежедневное напоминание',
@@ -334,7 +509,7 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
   },
   en: {
     welcome:
-      'Welcome, I am Tilora AI.\n\nSend me a voice message in English: I will answer and fix your mistake. You can write, too.\n\nThe app has mock exams, difficult sounds and your words.',
+      'Welcome, I am Tilora AI.\n\nSend me a voice message in English: I will answer and fix your mistake. You can write, too.\n\nTo just talk or debate in Uzbek, press “Companion”.\n\nThe app has mock exams, difficult sounds and your words.',
     openApp: 'Open the app',
     quizBtn: 'Word quiz',
     remindBtn: 'Daily reminder',
@@ -350,10 +525,10 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     howAgain: 'I did not get that. Try to say it differently.',
     howWrite: 'I could not understand the voice right now. Please write it.',
     soundsHeader: '12 difficult sounds:',
-    limit: (tests, voice, pro) =>
+    limit: (tests, voice, pro, mate) =>
       pro
         ? 'You are on Pro: talks and tests are unlimited.'
-        : `Left for today:\n• sound tests: ${tests}\n• talking: ${voice} seconds`,
+        : `Left for today:\n• sound tests: ${tests}\n• talking: ${voice} seconds\n• lines with the Uzbek companion: ${mate}`,
     waitlist: (count) =>
       `${count} people are on the Pro list. Payments open at 60, and we will tell you.`,
     langUpdated: 'The language is now English.',
@@ -404,8 +579,52 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     doorOpen: 'Done. Go back to the site or the app.',
     doorJoined: 'Connected. The bot, the site and the app share one account now.',
     doorTaken: 'This Telegram is connected to another account.',
+    mateBtn: 'Companion (in Uzbek)',
+    mateWelcome:
+      'We talk in Uzbek: just so, about opinions, or in a debate. I remember what you tell me, and the same talk goes on in the app.',
+    mateFree: 'Free talk',
+    mateOpinion: 'Opinions',
+    mateDebate: 'Debate',
+    mateOther: (name) => `Talk to ${name}`,
+    mateFacts: 'What I know about you',
+    mateTopicAsk: 'Which question shall we talk about?',
+    mateDebateAsk: 'What shall we debate?',
+    mateToday: 'question of the day',
+    mateMore: 'Others',
+    mateOwn: 'My own topic',
+    mateOwnAsk: 'Write your topic in one sentence.',
+    mateSideAsk: 'Which side are you on? I will defend the other one.',
+    mateFor: 'For',
+    mateAgainst: 'Against',
+    mateChange: 'Another topic',
+    mateBack: 'Back to English',
+    mateEnglish: 'In English',
+    mateEnd: 'Finish',
+    mateLearned: 'Remembered',
+    mateForget: 'Forget',
+    mateForgotten: 'Forgotten.',
+    mateFactsEmpty: 'Nothing yet. I remember what you tell me yourself.',
+    mateFactsAsk: 'What I know about you. Press a number to make me forget it.',
+    mateForgetAll: 'Forget everything',
+    mateForgetAsk: 'This cannot be undone. Forget everything?',
+    mateForgetSure: 'Yes, forget',
+    mateLimit:
+      'Today’s free talk in Uzbek is used up, we go on tomorrow. To talk in English, press /talk',
+    mateWrite: 'I could not understand your voice right now. Please write it.',
+    mateScore: 'Your result in the debate',
+    mateArgument: 'Reasons',
+    mateProof: 'Examples and facts',
+    mateAnswering: 'Answering objections',
+    mateManner: 'Manner',
+    mateBest: 'Your strongest point',
+    mateWeak: 'The weak spot',
+    mateStronger: 'It could have been said better',
+    mateView: 'Your view',
+    mateThink: 'To think about',
+    mateToEnglish: 'Talk about this in English',
     commands: {
       talk: 'New talk',
+      suhbatdosh: 'Companion: talks and debates in Uzbek',
       partner: 'Choose a partner',
       how: 'How do I say…?',
       quiz: 'Word quiz',

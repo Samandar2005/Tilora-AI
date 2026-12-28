@@ -20,6 +20,8 @@ import type { TelegramDoors } from '../services/telegramDoors.js';
 import { inThreadOrder } from '../services/talkThread.js';
 import type { TiloraStore, UserRecord, UserVocabWordRecord } from '../store/tiloraStore.js';
 import { BOT_COPY, inferLang, type BotCopy } from './botCopy.js';
+import { escapeHtml, keyboard, type Button } from './botParts.js';
+import { createMateBot, type MateWish } from './mateBot.js';
 import { chooseReminderHour } from './reminders.js';
 import type { TelegramApi } from './telegramApi.js';
 
@@ -51,10 +53,6 @@ export interface BotReplyAction {
   payload: Record<string, unknown>;
 }
 
-type Button = { text: string; callback_data: string } | { text: string; web_app: { url: string } };
-const keyboard = (...rows: Array<Button[] | false>) => ({
-  inline_keyboard: rows.filter((row): row is Button[] => row !== false && row.length > 0),
-});
 const appButton = (copy: BotCopy, url?: string): Button[] =>
   url?.startsWith('https://') ? [{ text: copy.openApp, web_app: { url } }] : [];
 
@@ -66,6 +64,7 @@ function mainKeyboard(lang: UiLang, tmaUrl?: string) {
       { text: copy.newTalkBtn, callback_data: 'talk:new' },
       { text: copy.partnerBtn, callback_data: 'partner:ask' },
     ],
+    [{ text: copy.mateBtn, callback_data: 'm|menu|' }],
     [
       { text: copy.quizBtn, callback_data: 'quiz:next' },
       { text: copy.remindBtn, callback_data: 'remind:ask' },
@@ -220,7 +219,12 @@ export async function handleTelegramUpdate(
   const copy = BOT_COPY[user.uiLang];
   const limit = async (isPro: boolean) => {
     const quota = await deps.quotaGuard.getQuotaState(user.id, isPro);
-    return copy.limit(quota.accentTestsRemaining, quota.voiceSecRemaining, isPro);
+    return copy.limit(
+      quota.accentTestsRemaining,
+      quota.voiceSecRemaining,
+      isPro,
+      quota.mateTurnsRemaining,
+    );
   };
   switch (command) {
     case 'start':
@@ -244,9 +248,6 @@ export async function handleTelegramUpdate(
   }
 }
 
-const escapeHtml = (text: string) =>
-  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-
 /** Longest voice message that is taken as one turn. */
 const MAX_VOICE_SEC = 120;
 /** After this long a question that was not asked is forgotten, and a message is an answer again. */
@@ -255,6 +256,8 @@ const HELP_MS = 5 * 60 * 1000;
 const SAME_TALK_MS = 6 * 60 * 60 * 1000;
 const REMINDER_HOURS = [8, 13, 19, 21];
 const QUIZ_CHOICES = 4;
+/** Opens the Uzbek companion. */
+const MATE_COMMANDS = new Set(['/suhbatdosh', '/suhbat', '/mate']);
 
 /**
  * The correction that follows an answer: a mistake first, then a sound, then a better way to say it.
@@ -295,6 +298,8 @@ interface Aside {
   since: number;
   /** The turn whose mistake is put right; without one it is "how do I say…?". */
   fix?: { threadId: string; turnId: string };
+  /** The message is a topic for the Uzbek companion. */
+  topic?: MateWish;
 }
 type SpeakOptions = { caption?: string; speed?: number } & Record<string, unknown>;
 
@@ -360,12 +365,12 @@ export function createBot(options: {
   ];
 
   /** Begins a new talk: the partner says the first line. */
-  const beginTalk = async (chatId: number, user: UserRecord, partner = '') => {
+  const beginTalk = async (chatId: number, user: UserRecord, partner = '', context = '') => {
     await api.call('sendChatAction', { chat_id: chatId, action: 'record_voice' });
     aside.delete(chatId);
     const { text, thread, turnId } = await openTalk(kit, user, {
       partner,
-      context: '',
+      context,
       targetAccent: user.targetAccent,
       uiLang: user.uiLang,
     });
@@ -397,8 +402,8 @@ export function createBot(options: {
     });
   };
 
-  const expect = (chatId: number, fix?: Aside['fix']) => {
-    aside.set(chatId, { since: Date.now(), fix });
+  const expect = (chatId: number, fix?: Aside['fix'], topic?: MateWish) => {
+    aside.set(chatId, { since: Date.now(), fix, topic });
     if (aside.size > 5_000) aside.delete(aside.keys().next().value!);
   };
   const takeAside = (chatId: number): Aside | null => {
@@ -454,7 +459,10 @@ export function createBot(options: {
     question: { audio: Buffer | null; mimeType?: string; text: string },
   ) => {
     const copy = BOT_COPY[user.uiLang];
-    const [last] = await store.listChatThreads(user.id, 'live_coach', 1);
+    const [[last], isInUzbek] = await Promise.all([
+      store.listChatThreads(user.id, 'live_coach', 1),
+      mate.current(user),
+    ]);
     try {
       const { heard, phrases, note } = await help.howToSay(user, {
         ...question,
@@ -467,7 +475,7 @@ export function createBot(options: {
         question.audio && `${copy.heard}: <i>${escapeHtml(heard)}</i>`,
         phrases.map((phrase) => `<b>${escapeHtml(phrase.english)}</b>`).join('\n'),
         note && escapeHtml(note),
-        copy.howNow,
+        !isInUzbek && copy.howNow, // the companion is not waiting for English
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -480,6 +488,15 @@ export function createBot(options: {
       await send(chatId, code === 'WRITE_INSTEAD' ? copy.howWrite : copy.howAgain);
     }
   };
+
+  const mate = createMateBot({
+    kit,
+    api,
+    toVoice,
+    expectTopic: (chatId, wish) => expect(chatId, undefined, wish),
+    sayInEnglish: (chatId, user, text) => answerHow(chatId, user, { audio: null, text }),
+    talkInEnglish: (chatId, user, topic) => beginTalk(chatId, user, '', `daily_life: ${topic}`),
+  });
 
   const choosePartner = async (chatId: number, user: UserRecord, choice: string) => {
     if (PARTNERS.some((partner) => partner.id === choice)) return beginTalk(chatId, user, choice);
@@ -692,7 +709,10 @@ export function createBot(options: {
           expect(chatId, { threadId, turnId });
           await send(chatId, copy.fixAsk);
         } else if (data.startsWith('simple|')) await saySimpler(chatId, user, data);
-        else if (data.startsWith('partner:')) await choosePartner(chatId, user, data.slice(8));
+        else if (data.startsWith('m|')) {
+          aside.delete(chatId);
+          await mate.press(chatId, query.message?.message_id ?? 0, user, data);
+        } else if (data.startsWith('partner:')) await choosePartner(chatId, user, data.slice(8));
         return;
       }
       if (message?.voice) {
@@ -701,6 +721,11 @@ export function createBot(options: {
           return;
         }
         const instead = takeAside(chatId);
+        if (instead?.topic) {
+          expect(chatId, undefined, instead.topic);
+          await send(chatId, copy.mateOwnAsk); // it has to be written
+          return;
+        }
         await api.call('sendChatAction', {
           chat_id: chatId,
           action: instead ? 'typing' : 'record_voice',
@@ -710,6 +735,12 @@ export function createBot(options: {
           const spoken = { audio, mimeType: message.voice.mime_type, text: '' };
           if (instead.fix) await answerFix(chatId, user, instead.fix, spoken);
           else await answerHow(chatId, user, spoken);
+          return;
+        }
+        const inUzbek = await mate.current(user);
+        if (inUzbek) {
+          const spoken = { audio, mimeType: message.voice.mime_type, text: '' };
+          await mate.converse(chatId, user, inUzbek, spoken);
           return;
         }
         await converse(chatId, user, {
@@ -724,7 +755,10 @@ export function createBot(options: {
       const command = text.split(/[\s@]/)[0].toLowerCase();
       if (command === '/talk' || command === '/new') await beginTalk(chatId, user);
       else if (command === '/partner') await choosePartner(chatId, user, '');
-      else if (command === '/how') {
+      else if (MATE_COMMANDS.has(command)) {
+        aside.delete(chatId);
+        await mate.showMenu(chatId, user);
+      } else if (command === '/how') {
         // "/how ertaga kela olmayman" asks at once
         const question = text.replace(/^\S+\s*/, '').slice(0, 400);
         aside.delete(chatId);
@@ -735,10 +769,19 @@ export function createBot(options: {
       else if (text && !text.startsWith('/')) {
         await api.call('sendChatAction', { chat_id: chatId, action: 'typing' });
         const instead = takeAside(chatId);
+        if (instead?.topic) {
+          await mate.takeTopic(chatId, user, instead.topic, text);
+          return;
+        }
         if (instead) {
           const written = { audio: null, text: text.slice(0, 400) };
           if (instead.fix) await answerFix(chatId, user, instead.fix, written);
           else await answerHow(chatId, user, written);
+          return;
+        }
+        const inUzbek = await mate.current(user);
+        if (inUzbek) {
+          await mate.converse(chatId, user, inUzbek, { audio: null, text: text.slice(0, 1500) });
           return;
         }
         await converse(chatId, user, {

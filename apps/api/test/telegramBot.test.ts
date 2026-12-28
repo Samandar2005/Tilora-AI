@@ -163,7 +163,7 @@ describe('What the bot says', () => {
       expect(Object.keys(BOT_COPY[lang])).toEqual(keys);
       const texts = Object.values(BOT_COPY[lang]).flatMap((value) =>
         typeof value === 'function'
-          ? [(value as (...args: unknown[]) => string)(3, 7, false)]
+          ? [(value as (...args: unknown[]) => string)(3, 7, false, 5)]
           : typeof value === 'string'
             ? [value]
             : Object.values(value),
@@ -199,7 +199,7 @@ describe('What the bot says', () => {
     const { api, sent } = fakeTelegram();
     await publishCommands(api);
     expect(sent.map((s) => s.payload.language_code)).toEqual([undefined, 'ru', 'en']);
-    expect((sent[0].payload.commands as unknown[]).length).toBe(8);
+    expect((sent[0].payload.commands as unknown[]).length).toBe(9);
   });
 });
 

@@ -3,7 +3,10 @@ import { z } from 'zod';
 import type { TiloraTokenClaims } from '../auth/telegramAuth.js';
 import type { RuleScore } from '../domain/sounds.js';
 import type { analyzeAccent, measureSounds, rateVoice } from '../integrations/accentAnalyzer.js';
-import type { runDualVoiceCoachTurn } from '../integrations/liveVoiceCoach.js';
+import type {
+  runDualVoiceCoachTurn,
+  synthesizeLocalizedCoachVoice,
+} from '../integrations/liveVoiceCoach.js';
 import type { transcribeWithFallback } from '../integrations/sttRouter.js';
 import type { synthesizeWithFallback } from '../integrations/ttsRouter.js';
 import type { generateWithFallback } from '../integrations/zeroBudgetRouter.js';
@@ -40,7 +43,9 @@ export interface RouteKit {
   recordSounds: (userId: string, sounds: RuleScore[]) => Promise<void>;
   transcribe: typeof transcribeWithFallback;
   synthesize: typeof synthesizeWithFallback;
-  /** The same for somebody who should go on hearing the voice they have heard so far. */
+  /** Uzbek, or an explanation in the learner's own language. */
+  speakUzbek: typeof synthesizeLocalizedCoachVoice;
+  /** English for somebody who should go on hearing the voice they have heard so far. */
   speakTo: UsualVoice['speakTo'];
   /** Clips that arrive while they are being spoken. */
   clips: ClipPieces;

@@ -50,8 +50,10 @@ const TOPIC_NAMES: Record<string, string> = {
   ielts_dtm: 'IELTS / DTM',
 };
 
+/** "work_it: my new job". The mobile app sends a topic of one's own without a preset. */
 export function splitContext(context: string): { preset: string; own: string } {
   const [preset, ...own] = context.split(':');
+  if (!/^\s*[a-z_]*\s*$/.test(preset)) return { preset: 'daily_life', own: context.trim() };
   return { preset: (preset || 'daily_life').trim(), own: own.join(':').trim() };
 }
 

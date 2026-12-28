@@ -109,6 +109,8 @@ export interface ChatTurnRecord {
   goalsDone?: string[];
   /** Said in a live talk, where single sentences are not analysed. */
   live?: boolean;
+  /** Where a line for the Uzbek companion came from, when it was not the app. */
+  via?: 'bot';
   id: string;
   createdAt: string;
   heardText: string;

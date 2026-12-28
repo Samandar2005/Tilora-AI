@@ -477,6 +477,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     recordSounds,
     transcribe: sttFn,
     synthesize: ttsFn,
+    speakUzbek: uzVoiceFn,
     generate: llmFn,
     analyzeAccent: analyzeFn,
     rateVoice: deps.rateVoiceFn ?? rateVoice,
