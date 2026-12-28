@@ -11,7 +11,7 @@ import {
 import type { UiLang } from '../domain/phonetics.js';
 import { tidyLatin } from '../domain/uzbekScript.js';
 import { askForJson, TEXT, type Generate } from './askForJson.js';
-import { firstAnswer, type LlmProviderName } from './zeroBudgetRouter.js';
+import { firstAnswer, isAzureOpenAiConfigured, type LlmProviderName } from './zeroBudgetRouter.js';
 
 export interface MateLine {
   role: 'user' | 'ai';
@@ -120,10 +120,13 @@ function read(data: z.infer<typeof ReplySchema>, uiLang: UiLang): MateReply {
 
 const OPTIONS = { jsonSchema: REPLY_SHAPE, timeoutMs: 6_000, totalBudgetMs: 24_000 };
 
-/** Google answers in a second or so, and when it is busy in five or more. */
-const PATIENCE_MS = 2_000;
-/** Those that write Uzbek well enough to step in then; much quicker, but Google writes it better. */
-export const STAND_INS: LlmProviderName[] = ['groq-llama-3.3', 'cerebras-llama'];
+/**
+ * Google answers in a second or so, and when it is busy in five or more. OpenAI's model writes Uzbek as
+ * well and always needs a second and a half, so it is asked soon; Groq is quicker, but writes it worse
+ * and only a hundred times a day.
+ */
+export const patienceMs = (): number => (isAzureOpenAiConfigured() ? 700 : 2_000);
+export const STAND_INS: LlmProviderName[] = ['azure-openai', 'groq-llama-3.3', 'cerebras-llama'];
 
 /** Asks for a line of the companion. Whoever talks does not wait for a service that is busy. */
 async function askForLine(
@@ -133,7 +136,7 @@ async function askForLine(
 ): Promise<z.infer<typeof ReplySchema>> {
   const ask = (customChain?: LlmProviderName[]) =>
     askForJson(generate, ReplySchema, prompt, 'uz_talk', { ...OPTIONS, ...options, customChain });
-  const { data } = await firstAnswer([() => ask(), () => ask(STAND_INS)], PATIENCE_MS);
+  const { data } = await firstAnswer([() => ask(), () => ask(STAND_INS)], patienceMs());
   return data;
 }
 

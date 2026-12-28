@@ -552,5 +552,5 @@ it('asks somebody else as well when Google takes long, and nobody else when it d
   expect(await say(10)).toBe('Google');
   expect(asked).toEqual(['google']);
   expect(await say(2_600)).toBe('Groq');
-  expect(asked).toEqual(['google', 'google', 'groq-llama-3.3']);
+  expect(asked).toEqual(['google', 'google', 'azure-openai']); // the first of those who step in
 });

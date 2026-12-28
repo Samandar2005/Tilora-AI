@@ -203,6 +203,11 @@ const EnvSchema = z.object({
   AZURE_SPEECH_REGION: z.string().optional().default(''),
   /** A paid Speech service that the server enters with its own identity: there is no key. */
   AZURE_SPEECH_ENDPOINT: z.string().optional().default(''),
+  /** OpenAI's models at Azure, entered in the same way. A day of the most requests costs about $6. */
+  AZURE_OPENAI_ENDPOINT: z.string().optional().default(''),
+  AZURE_OPENAI_MODEL: z.string().default('gpt-4o'),
+  AZURE_OPENAI_FALLBACK_MODEL: z.string().default('gpt-4.1-mini'),
+  AZURE_OPENAI_DAILY_REQUESTS: z.coerce.number().int().positive().default(1_500),
   /** Clips Azure may listen to at the same time: one with F0, up to a hundred with S0. */
   AZURE_SPEECH_AT_ONCE: z.coerce.number().int().positive().default(1),
   AZURE_F0_MONTHLY_LIMIT_SEC: z.coerce.number().int().positive().default(18000),

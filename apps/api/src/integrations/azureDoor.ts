@@ -34,7 +34,8 @@ async function askForToken(): Promise<string> {
   return value;
 }
 
-function tokenOfServer(): Promise<string> {
+/** The pass of the server for the AI services of Azure it may use. */
+export function tokenOfServer(): Promise<string> {
   if (token && Date.now() < token.until) return Promise.resolve(token.value);
   asking ??= askForToken().finally(() => {
     asking = null;

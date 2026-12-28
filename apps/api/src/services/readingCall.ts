@@ -4,7 +4,7 @@ import { MATE_TONES, type MateTone } from '../domain/mate.js';
 import { tidyLatin, toLatin } from '../domain/uzbekScript.js';
 import { askForJson, TEXT, type Generate } from '../integrations/askForJson.js';
 import type { LiveVoice, LiveVoiceEvents, OpenLiveVoice } from '../integrations/geminiLive.js';
-import { STAND_INS, type MateLine } from '../integrations/mateTalker.js';
+import { patienceMs, STAND_INS, type MateLine } from '../integrations/mateTalker.js';
 import { prepareSpeechText, type StreamSpeech } from '../integrations/ttsRouter.js';
 import { styleOf } from '../integrations/uzbekReader.js';
 import { firstAnswer } from '../integrations/zeroBudgetRouter.js';
@@ -35,7 +35,7 @@ const FORMAT = `
 You write what you say; a voice reads it aloud at once. Output ONLY valid JSON: {"tone":"calm","reply":"..."}. "reply" holds nothing but the spoken words: no stage directions, no emoji. "tone" is one of ${MATE_TONES.join(', ')}.`;
 
 /** On the phone somebody waits; in messages Google gets more time. */
-const PATIENCE_MS = 1_200;
+const MOST_PATIENCE_MS = 1_200;
 const LINES_TOLD = 24;
 /** How often the words catch up with the voice. */
 const TICK_MS = 100;
@@ -193,7 +193,10 @@ class ReadingCall implements LiveVoice {
         totalBudgetMs: 12_000,
         customChain,
       });
-    const { data } = await firstAnswer([() => ask(), () => ask(STAND_INS)], PATIENCE_MS);
+    const { data } = await firstAnswer(
+      [() => ask(), () => ask(STAND_INS)],
+      Math.min(MOST_PATIENCE_MS, patienceMs()),
+    );
     return { tone: data.tone, reply: tidyLatin(toLatin(data.reply)) };
   }
 

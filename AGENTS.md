@@ -463,7 +463,8 @@ flutter build appbundle --release --dart-define=API_BASE_URL=https://<API_DOMENI
 * **[Yakunlandi] 50-Bosqich (Azure Krediti: Pullik Ovoz Xizmati, Kalitsiz):**
   * Egasi qolgan Azure kreditini (2026-yil 29-dekabrda $197, 2027-yil 24-yanvargacha) ilovaga ishlatishni so'radi. Pullik `S0` Speech xizmati ochildi (`AZURE_SPEECH_ENDPOINT`): inglizcha HD ovozlar va talaffuz bahosida oylik limit va "bittadan" navbat yo'q (4 ta baho bir vaqtda 0,8 s).
   * **Qoida (buzilmasin):** unga kalit ishlatilmaydi: server o'z guvohnomasi (managed identity) bilan kiradi va faqat shu xizmatdan foydalana oladi (`Cognitive Services Speech User`). Hamma so'rov `throughAzure` (`integrations/azureDoor.ts`) orqali o'tadi: pullik xizmatga kirib bo'lmasa (401/403/429/5xx yoki Azure'dan tashqarida), eski bepul kalit ishlaydi, shuning uchun kredit tugasa ham ilova to'xtamaydi.
+  * OpenAI modellari ham shu usulda (`AZURE_OPENAI_ENDPOINT`, `azure-openai` provayderi: `gpt-4o`, band bo'lsa `gpt-4.1-mini`): har bir zanjirda Google'dan keyin birinchi. "Suhbatdosh"da Google 0,7 soniyada javob bermasa, u ham so'raladi (`patienceMs`): o'zbekchasi tabiiy, tezligi barqaror 1,5-1,9 s. Kuniga ko'pi bilan `AZURE_OPENAI_DAILY_REQUESTS=1500` ta (~$6).
   * Xarajat chegarasi: `AZURE_PAID_TTS_MONTHLY_CHARS` (4 mln belgi, ko'pi bilan ~$88). Kreditdan taxminan $35 serverning o'ziga kerak.
   * Azure'ning 212 ta ovozi o'zbekchani biladi (`voices/list` dagi `SecondaryLocaleList`), birinchi tovush 0,1-0,4 s. O'zbekcha ovozni egasi hali tanlamagan.
-  * Tekshiruvlar: API `592/592` (bazaga bog'liq 20 tasidan tashqari; sxema o'zgarmagan), TMA `171/171`, `stress:50` `50/50`.
+  * Tekshiruvlar: API `593/593` (bazaga bog'liq 20 tasidan tashqari; sxema o'zgarmagan), TMA `171/171`, `stress:50` `50/50`.
 * **[Kutilmoqda — Yuridik bosqich]** Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

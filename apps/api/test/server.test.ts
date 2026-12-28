@@ -259,8 +259,8 @@ describe('Tilora Fastify API Endpoints', () => {
       headers: { 'x-internal-gateway-secret': env.INTERNAL_GATEWAY_SECRET },
     });
     expect(statusRes.statusCode).toBe(200);
-    expect(statusRes.json().llm).toHaveLength(18);
-    expect(health.json().llmSummary.totalSupported).toBe(18);
+    expect(statusRes.json().llm).toHaveLength(19);
+    expect(health.json().llmSummary.totalSupported).toBe(19);
 
     llmProviderCooldown.markCooldown('baseten', 60_000, 'HTTP 402', Date.now(), 'credit_exhausted');
     expect(llmProviderCooldown.isCoolingDown('baseten')).toBe(true);

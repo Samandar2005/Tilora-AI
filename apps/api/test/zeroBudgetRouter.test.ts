@@ -62,6 +62,7 @@ describe('ZeroBudgetRouter & Key Isolation', () => {
     expect(res.latencyMs).toBeLessThan(500);
     expect(res.attempts.map((a) => `${a.provider}:${a.status}`)).toEqual([
       'gemini-flash-free:fallback_error',
+      'azure-openai:skipped_unconfigured',
       'groq-llama-3.3:fallback_error',
       'cerebras-llama:fallback_error',
       'openrouter-free:success',
@@ -116,9 +117,9 @@ describe('ZeroBudgetRouter & Key Isolation', () => {
     expect(tracker.isNearMonthlyLimit()).toBe(true);
   });
 
-  it('registers all 18 free & one-time credit providers across 4 routing rows', () => {
+  it('registers all 19 free & one-time credit providers across 4 routing rows', () => {
     const names = Object.keys(LLM_PROVIDER_REGISTRY);
-    expect(names).toHaveLength(18);
+    expect(names).toHaveLength(19);
     expect(names).toEqual(
       expect.arrayContaining([
         'groq-llama-3.3',
@@ -142,7 +143,7 @@ describe('ZeroBudgetRouter & Key Isolation', () => {
       ]),
     );
     const snapshot = getLlmProvidersStatusSnapshot(new ProviderCooldownMap('snap'));
-    expect(snapshot).toHaveLength(18);
+    expect(snapshot).toHaveLength(19);
   });
 
   it('locks 402 credit-exhausted one-time providers in cooldown and skips on subsequent calls', async () => {

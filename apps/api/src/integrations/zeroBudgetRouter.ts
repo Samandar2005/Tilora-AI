@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { env, getActiveGeminiKey } from '../config/env.js';
+import { tokenOfServer } from './azureDoor.js';
 import {
   createAnonymousSessionUuid,
   restorePii,
@@ -26,6 +27,8 @@ export type CoachTask =
 
 export type LlmProviderName =
   | 'gemini-flash-free'
+  /** Paid from the credit of the account, and steady when Google is busy. */
+  | 'azure-openai'
   | 'groq-llama-3.3'
   | 'cerebras-llama'
   | 'openrouter-free'
@@ -727,7 +730,28 @@ const ENGLISH_TASKS: ReadonlySet<CoachTask> = new Set([
   'hints_fast',
 ]);
 
+export const isAzureOpenAiConfigured = (): boolean => env.AZURE_OPENAI_ENDPOINT.trim() !== '';
+
 export const LLM_PROVIDER_REGISTRY: Record<LlmProviderName, LlmProviderDescriptor> = {
+  'azure-openai': {
+    name: 'azure-openai',
+    displayName: 'Azure OpenAI',
+    row: 1,
+    billingMode: 'one_time_credit',
+    trustTier: 'official',
+    cooldownOn429: 'rpm_burst',
+    isConfigured: isAzureOpenAiConfigured,
+    isPolicyAllowed: () => ({ allowed: true }),
+    getDailyLimits: () => ({ maxDailyRequests: env.AZURE_OPENAI_DAILY_REQUESTS }),
+    call: async (ctx) =>
+      callOpenAiWithModelFallback({
+        providerName: 'azure-openai',
+        endpoint: `${env.AZURE_OPENAI_ENDPOINT.trim().replace(/\/+$/, '')}/openai/v1/chat/completions`,
+        apiKey: await tokenOfServer(),
+        models: [env.AZURE_OPENAI_MODEL, env.AZURE_OPENAI_FALLBACK_MODEL],
+        ctx,
+      }),
+  },
   'groq-llama-3.3': {
     name: 'groq-llama-3.3',
     displayName: 'Groq',
@@ -1096,6 +1120,7 @@ const ROW_4_BUFFER: LlmProviderName[] = [
  */
 const REALTIME_CHAIN: LlmProviderName[] = [
   'gemini-flash-free',
+  'azure-openai',
   'groq-llama-3.3',
   'cerebras-llama',
   'sambanova',
@@ -1111,6 +1136,7 @@ const REALTIME_CHAIN: LlmProviderName[] = [
 /** Explanations in the learner's language. */
 const FEEDBACK_CHAIN: LlmProviderName[] = [
   'gemini-flash-free',
+  'azure-openai',
   'groq-llama-3.3',
   'cerebras-llama',
   'openrouter-free',
@@ -1133,6 +1159,7 @@ const DEFAULT_TASK_CHAINS: Record<CoachTask, LlmProviderName[]> = {
   // Deep context & cross-chat memory analysis (Row 2 -> Row 3 high-context -> Row 1 -> Row 4)
   long_context_analysis: [
     'gemini-flash-free',
+    'azure-openai',
     'openrouter-free',
     'nvidia-nim',
     'token-harbor',
@@ -1147,6 +1174,7 @@ const DEFAULT_TASK_CHAINS: Record<CoachTask, LlmProviderName[]> = {
   // Daily vocab & sentence batch generation (offloads off Groq speaking quota)
   batch_vocab_uz: [
     'gemini-flash-free',
+    'azure-openai',
     'zai-flash',
     'openrouter-free',
     'github-models',
