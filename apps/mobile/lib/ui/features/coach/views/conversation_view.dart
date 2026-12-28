@@ -9,6 +9,7 @@ import '../../../core/pieces.dart';
 import '../../../core/speaking_parts.dart';
 import '../../../core/speaking_view_model.dart';
 import '../../home/view_models/app_view_model.dart';
+import '../../mate/mate_page.dart';
 import '../../settings/views/voices_page.dart';
 import '../view_models/coach_view_model.dart';
 import 'feedback_parts.dart';
@@ -51,7 +52,7 @@ class ConversationView extends StatelessWidget {
                             children: [
                               Text(coach.partner?.name ?? 'Tilora', style: AbrText.title),
                               Text(
-                                s(coach.topic.text),
+                                coach.ownTopic.isEmpty ? s(coach.topic.text) : coach.ownTopic,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: AbrText.small.copyWith(color: muted),
@@ -182,68 +183,41 @@ class _TalkStart extends StatelessWidget {
         Wrap(
           spacing: 8,
           runSpacing: 8,
-          children: [for (final topic in CoachTopic.values) _topic(context, topic)],
+          children: [
+            if (coach.ownTopic.isNotEmpty)
+              ChoiceBubble(coach.ownTopic, isChosen: true, onTap: () {}),
+            for (final topic in CoachTopic.values)
+              ChoiceBubble(
+                s(topic.text),
+                isChosen: coach.ownTopic.isEmpty && coach.topic == topic,
+                onTap: () => coach.topic = topic,
+              ),
+          ],
         ),
         if (coach.older case final older?) ...[const SizedBox(height: 18), _older(context, older)],
+        const SizedBox(height: 18),
+        RowsCard(
+          children: [
+            LinkRow(
+              picture: const Thing('piyola'),
+              title: s(Tr.mateTitle),
+              text: s(Tr.mateSub),
+              onTap: () => openPage<void>(context, MatePage(viewModel: viewModel)),
+            ),
+          ],
+        ),
       ],
     );
   }
 
   Widget _partner(BuildContext context, Partner partner) {
-    final abr = Abr.of(context);
     final isChosen = coach.partner?.id == partner.id;
-    const shape = BorderRadius.all(Radius.circular(20));
-    final card = Semantics(
-      button: true,
-      selected: isChosen,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: shape,
-          boxShadow: abr.lift,
-          color: abr.surface,
-          gradient: isChosen ? abr.window : null,
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            borderRadius: shape,
-            onTap: () => coach.choose(partner),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 6, 10, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: AnimatedScale(
-                      scale: isChosen ? 1.12 : 1,
-                      duration: motion(context, 260),
-                      curve: Curves.easeOutBack,
-                      child: SizedBox(height: 88, width: 112, child: Thing(partner.thing)),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    partner.name,
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: isChosen ? Colors.white : null,
-                    ),
-                  ),
-                  Text(
-                    partner.about[s.lang] ?? '',
-                    style: AbrText.small.copyWith(
-                      height: 1.35,
-                      color: isChosen ? const Color(0xFFDFE4FF) : abr.muted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+    final card = PersonCard(
+      name: partner.name,
+      about: partner.about[s.lang] ?? '',
+      thing: partner.thing,
+      isChosen: isChosen,
+      onTap: () => coach.choose(partner),
     );
     if (!isChosen) return card;
     return Stack(
@@ -278,39 +252,6 @@ class _TalkStart extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           spacing: 5,
           children: [const AbrIcon(AbrIcons.talk, size: 16), Text(s(Tr.voiceWord))],
-        ),
-      ),
-    );
-  }
-
-  Widget _topic(BuildContext context, CoachTopic topic) {
-    final abr = Abr.of(context);
-    final isChosen = coach.topic == topic;
-    const shape = BorderRadius.all(Radius.circular(24));
-    return Semantics(
-      button: true,
-      selected: isChosen,
-      child: Material(
-        color: isChosen ? abr.brand : abr.surface,
-        borderRadius: shape,
-        child: InkWell(
-          borderRadius: shape,
-          onTap: () => coach.topic = topic,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Text(
-                s(topic.text),
-                style: TextStyle(
-                  fontSize: 15,
-                  height: 1.5,
-                  fontWeight: FontWeight.w600,
-                  color: isChosen ? Colors.white : null,
-                ),
-              ),
-            ),
-          ),
         ),
       ),
     );

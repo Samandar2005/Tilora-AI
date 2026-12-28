@@ -75,6 +75,7 @@ model User {
   phonemeStats    PhonemeStat[]
   soundCourses    SoundCourse[]
   ownScenes       OwnScene[]
+  mateFacts       MateFact[]
   teachingGroups  StudyGroup[]          @relation("TeacherGroups")
   memberships     GroupMember[]
   homeworkResults HomeworkResult[]
@@ -139,7 +140,7 @@ model ChatThread {
   id                 String       @id @default(cuid())
   userId             String
   user               User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  kind               String       @default("live_coach") // live_coach | roleplay
+  kind               String       @default("live_coach") // live_coach | roleplay | mate (o'zbekcha suhbatdosh)
   title              String
   contextPreset      String       @default("daily_life")
   customContext      String       @default("")
@@ -189,6 +190,7 @@ model DailyQuota {
   memoryAnalysesUsed Int    @default(0) // Qo'lda so'ralgan AI xotira tahlillari
   examsUsed          Int    @default(0) // To'liq sinov imtihonlari
   liveSecUsed        Int    @default(0) // Jonli ovozli suhbat soniyalari
+  mateTurnsUsed      Int    @default(0) // O'zbekcha suhbatdoshga aytilgan gaplar
   refundsUsed        Int    @default(0) // Xato bergan AI so'rovlari uchun qaytarilgan kvotalar
 
   @@unique([userId, dateKey])
@@ -282,6 +284,18 @@ model OwnScene {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   request   String
   sceneJson Json
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+/// O'quvchi o'zbekcha suhbatdoshga o'zi haqida aytgan narsa. Ism va aloqa ma'lumotlarisiz
+model MateFact {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  text      String
+  date      String? // "2026-12-28", biror kunga tegishli bo'lsa
   createdAt DateTime @default(now())
 
   @@index([userId, createdAt])

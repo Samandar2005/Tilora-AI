@@ -6,7 +6,7 @@ const int _longest = 480;
 
 /// A sentence ends before a capital letter, but not after "Mr." or in "8 a.m. Monday".
 final RegExp _end = RegExp(
-  r'(?<!\b(?:[Mm]rs?|[Mm]s|[Dd]r|[Ss]t|[Vv]s|[Nn]o|[Ee]tc|[A-Za-z]))[.!?]+["”’)]*\s+(?=["“‘(]?[A-Z0-9])',
+  r'(?<!\b(?:[Mm]rs?|[Mm]s|[Dd]r|[Ss]t|[Vv]s|[Nn]o|[Ee]tc|[A-Za-z]))[.!?]+["”’)]*\s+(?=["“‘(]?[A-ZА-ЯЁЎҚҒҲ0-9])',
 );
 
 /// Splits a line to be read aloud into its first sentence and the rest, as the web app does. The

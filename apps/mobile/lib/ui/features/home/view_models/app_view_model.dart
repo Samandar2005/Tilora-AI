@@ -23,6 +23,7 @@ import '../../../core/speaker.dart';
 import '../../auth/view_models/session_view_model.dart';
 import '../../coach/view_models/coach_view_model.dart';
 import '../../homework/homework_view_model.dart';
+import '../../mate/mate_view_model.dart';
 import '../../scenes/view_models/scene_view_model.dart';
 import '../../sounds/sound_view_model.dart';
 import '../../words/view_models/words_view_model.dart';
@@ -180,6 +181,10 @@ class AppViewModel extends ChangeNotifier {
     speaker: speaker,
     settings: settings,
   );
+
+  /// The page that shows it disposes of it.
+  MateViewModel talkInUzbek() =>
+      MateViewModel(api: api, recorder: _recorder, speaker: speaker, settings: settings);
 
   SoundViewModel practiseSound(int ruleId) => SoundViewModel(
     ruleId: ruleId,

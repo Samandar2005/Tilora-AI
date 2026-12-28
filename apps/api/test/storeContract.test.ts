@@ -663,6 +663,46 @@ describe.each([
       expect(await store.listSoundCourses(user.id)).toEqual([]);
     });
 
+    it('keeps what the Uzbek companion was told, and its talks apart from the English ones', async () => {
+      const user = await createAccount();
+      const [job, exam] = await store.addMateFacts(user.id, [
+        { text: 'Bankda ishlaydi', date: null },
+        { text: 'Imtihoni bor', date: '2027-01-02' },
+      ]);
+      const recap = {
+        linesCount: 2,
+        summary: 's',
+        view: 'v',
+        question: 'q',
+        debate: null,
+      };
+      const thread = await store.upsertChatThread({
+        userId: user.id,
+        kind: 'mate',
+        title: 'Uydan ishlash',
+        contextPreset: 'debate_against',
+        customContext: 'Uydan ishlash',
+        partner: 'temur',
+        turnsJson: [],
+        historyJson: [{ role: 'ai', text: 'Salom' }],
+      });
+      await store.upsertChatThread({ id: thread.id, userId: user.id, recap });
+
+      const again = opened.reopen();
+      const facts = await again.listMateFacts(user.id);
+      expect(new Set(facts.map((fact) => fact.id))).toEqual(new Set([job.id, exam.id]));
+      expect(facts.find((fact) => fact.id === exam.id)).toMatchObject({ date: '2027-01-02' });
+      expect((await again.listChatThreads(user.id, 'mate')).map((it) => it.id)).toEqual([thread.id]);
+      expect(await again.getChatThread(user.id, thread.id)).toMatchObject({ kind: 'mate', recap });
+
+      const other = await createAccount();
+      await store.deleteMateFacts(other.id, [job.id]); // not theirs
+      await store.deleteMateFacts(user.id, [exam.id]);
+      expect((await store.listMateFacts(user.id)).map((fact) => fact.id)).toEqual([job.id]);
+      await store.deleteUser(user.id);
+      expect(await store.listMateFacts(user.id)).toEqual([]);
+    });
+
     it('reminds each Telegram learner at most once a day', async () => {
       const make = async () => {
         const user = await store.upsertTelegramUser({ telegramId: telegramId(), uiLang: 'ru' });

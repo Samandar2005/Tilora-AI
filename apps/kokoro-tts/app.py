@@ -18,6 +18,7 @@ EDGE_VOICES: dict[str, str] = {
     "uz_latn": "uz-UZ-MadinaNeural",
     "uz_cyrl": "uz-UZ-MadinaNeural",
     "uz_madina": "uz-UZ-MadinaNeural",
+    "uz_sardor": "uz-UZ-SardorNeural",
     "ru": "ru-RU-SvetlanaNeural",
     "ru_svetlana": "ru-RU-SvetlanaNeural",
     "en-gb": "en-GB-SoniaNeural",

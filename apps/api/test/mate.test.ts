@@ -1,0 +1,300 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  chooseFacts,
+  DEBATE_TOPICS,
+  MAX_FACTS,
+  OPINION_TOPICS,
+  questionOfTheDay,
+  readPreset,
+  toCyrillic,
+  totalOf,
+  type MateFact,
+} from '../src/domain/mate.js';
+import { analyzeAndUpdateLearnerMemory } from '../src/integrations/learnerMemoryAi.js';
+import { buildApp, type ServerDeps } from '../src/server.js';
+import { QuotaGuard } from '../src/services/quotaGuard.js';
+import { InMemoryTiloraStore } from '../src/store/tiloraStore.js';
+
+type Llm = NonNullable<ServerDeps['generateLlmFn']>;
+const answer = (reply: string, more: object = {}) =>
+  JSON.stringify({ reply, ideas: ['Ha', 'Yo‘q'], remember: [], ...more });
+
+async function setup(freeMateTurns = 40) {
+  const store = new InMemoryTiloraStore();
+  const prompts: Array<{ system: string; user: string; task: string }> = [];
+  const answers: string[] = [];
+  const llm = vi.fn(
+    async (user: string, task: string, options?: { systemInstruction?: string }) => {
+      prompts.push({ system: options?.systemInstruction ?? '', user, task });
+      const data = answers.shift();
+      if (data === undefined) throw new Error('AI is away');
+      return { provider: 'gemini-flash-free', data, sessionUuid: 'x', latencyMs: 1, attempts: [] };
+    },
+  );
+  const app = await buildApp({
+    store,
+    quotaGuard: new QuotaGuard(store, null, { freeMateTurns }),
+    generateLlmFn: llm as unknown as Llm,
+    transcribeFn: async ({ language }) => ({
+      provider: 'gemini-listener',
+      transcript: `(${language}) Men ham shunday o‘ylayman`,
+      latencyMs: 1,
+      sessionUuid: 'x',
+    }),
+    analyzeMemoryFn: async () => null,
+  });
+  const { token, user } = (
+    await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/register',
+      payload: {
+        username: 'dilnoza_k',
+        displayName: 'Dilnoza Karimova',
+        password: 'test-password',
+      },
+    })
+  ).json();
+  const call = (method: 'GET' | 'POST' | 'DELETE' | 'PATCH', path: string, payload?: object) =>
+    app.inject({
+      method,
+      url: `/api/v1${path}`,
+      headers: { authorization: `Bearer ${token}` },
+      payload,
+    });
+  return { app, store, user, token, prompts, answers, call };
+}
+
+const fact = (id: string, text: string, date: string | null = null): MateFact => ({
+  id, text, date, createdAt: '2026-12-01T00:00:00.000Z',
+}); // prettier-ignore
+
+it('writes heard speech in the script of the learner', () => {
+  expect(toCyrillic("Yo'l uzoq, lekin choy issiq. Ertaga o‘g‘lim keladi")).toBe(
+    'Йўл узоқ, лекин чой иссиқ. Эртага ўғлим келади',
+  );
+  expect(toCyrillic('Shaharda ma’no bor: IELTS, yaxshi yoz')).toBe(
+    'Шаҳарда маъно бор: IELTS, яхши ёз',
+  );
+});
+
+describe('What the companion remembers', () => {
+  const today = '2026-12-28';
+
+  it('keeps what is new, replaces what has changed and drops what is over', () => {
+    const known = [
+      fact('a', 'Toshkentda yashaydi'),
+      fact('b', 'Imtihoni bor', '2026-12-01'),
+      fact('c', 'Mushugi bor'),
+    ];
+    const chosen = chooseFacts(
+      known,
+      [
+        { text: 'Samarqandga ko‘chib ketdi', date: null, replaces: 'a' },
+        { text: 'Mushugi bor.', date: null, replaces: null },
+      ],
+      today,
+    );
+    expect(chosen.add).toEqual([{ text: 'Samarqandga ko‘chib ketdi', date: null }]);
+    expect(chosen.drop.sort()).toEqual(['a', 'b']);
+  });
+
+  it('never grows without end, and does not believe in days that do not exist', () => {
+    const many = Array.from({ length: MAX_FACTS }, (_, i) =>
+      fact(`f${i}`, `Birinchi${i} narsa${i}`),
+    );
+    const { add, drop } = chooseFacts(
+      many,
+      [{ text: 'Futbol o‘ynaydi', date: '2026-99-99', replaces: null }],
+      today,
+    );
+    expect(add).toEqual([{ text: 'Futbol o‘ynaydi', date: null }]);
+    expect(drop).toEqual([`f${MAX_FACTS - 1}`]);
+  });
+});
+
+describe('The topics', () => {
+  it('stand in both scripts, and change from day to day', () => {
+    for (const { latn, cyrl } of [...OPINION_TOPICS, ...DEBATE_TOPICS]) {
+      expect(latn).not.toMatch(/[А-Яа-яЎўҚқҒғҲҳ]/);
+      expect(cyrl).not.toMatch(/[A-Za-z]/);
+    }
+    expect(questionOfTheDay('2026-12-28')).not.toEqual(questionOfTheDay('2026-12-29'));
+    expect(readPreset('debate_against')).toEqual({ mode: 'debate', side: 'against' });
+    expect(totalOf({ argument: 10, proof: 10, answering: 10, manner: 10 })).toBe(100);
+  });
+});
+
+describe('A talk in Uzbek', () => {
+  it('is kept, remembers the learner, and uses it in the next talk', async () => {
+    const { store, user, prompts, answers, call } = await setup();
+    answers.push(
+      answer('Salom, Dilnoza! Nima yangiliklar?'),
+      answer('Zo‘r-ku!', {
+        remember: [
+          { text: 'Dilnoza bankda ishlaydi', date: null, replaces: null },
+          { text: 'Imtihon topshiradi', date: '2099-01-05', replaces: null },
+        ],
+      }),
+      answer('Yana ko‘rishdik!'),
+    );
+    const opened = (await call('POST', '/mate/open', {})).json();
+    expect(opened.reply).toContain('Dilnoza');
+    const said = (
+      await call('POST', '/mate/turn', {
+        threadId: opened.threadId,
+        text: 'Men bankda ishlayman, Dilnoza deyishadi',
+      })
+    ).json();
+    expect(said).toMatchObject({
+      threadId: opened.threadId,
+      reply: 'Zo‘r-ku!',
+      ideas: ['Ha', 'Yo‘q'],
+    });
+    // Names are not kept; what goes to the AI is cleaned by the router, see piiFilter.test.ts
+    expect(said.learned.map((it: MateFact) => it.text)).toEqual([
+      'Bankda ishlaydi',
+      'Imtihon topshiradi',
+    ]);
+    expect(prompts[1].task).toBe('uz_talk');
+    expect(prompts[1].user).toContain('You: Salom');
+
+    await call('POST', '/mate/open', { person: 'temur' });
+    expect(prompts[2].system).toContain('1. Imtihon topshiradi');
+    expect(prompts[2].system).toContain('2. Bankda ishlaydi');
+    expect(prompts[2].system).toContain('Temur');
+    expect(prompts[2].user).toContain('Men bankda ishlayman');
+
+    const home = (await call('GET', '/mate')).json();
+    expect(home.threads).toHaveLength(1); // the second one has not been answered
+    expect(home.threads[0]).toMatchObject({ mode: 'free', person: 'zilola' });
+    const { thread } = (await call('GET', `/mate/threads/${opened.threadId}`)).json();
+    expect(thread.lines).toHaveLength(3);
+
+    // It is no English talk: neither in that list nor in what is known about the learner's English
+    expect((await call('GET', '/coach/conversations')).json().threads).toEqual([]);
+    const analyst = vi.fn(async () => ({
+      provider: 'x',
+      data: '{}',
+      sessionUuid: 'x',
+      latencyMs: 1,
+      attempts: [],
+    }));
+    await analyzeAndUpdateLearnerMemory(store, user.id, { generateFn: analyst as unknown as Llm });
+    expect(JSON.stringify(analyst.mock.calls)).not.toContain('bankda');
+  });
+
+  it('is heard in Uzbek, and costs more when it is long', async () => {
+    const { app, token, answers, store, user } = await setup();
+    answers.push(answer('To‘g‘ri aytasiz.'));
+    const wav = Buffer.alloc(44 + 32_000 * 45);
+    wav.write('RIFF', 0);
+    wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(16_000, 24);
+    wav.writeUInt32LE(32_000, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write('data', 36);
+    wav.writeUInt32LE(32_000 * 45, 40);
+    const boundary = 'mate';
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/mate/turn',
+      headers: { authorization: `Bearer ${token}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="topic"\r\n\r\nBaxt nima?\r\n--${boundary}\r\nContent-Disposition: form-data; name="mode"\r\n\r\nopinion\r\n--${boundary}\r\nContent-Disposition: form-data; name="audio"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n`),
+        wav,
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]),
+    }); // prettier-ignore
+    expect(res.json()).toMatchObject({
+      heard: '(uz) Men ham shunday o‘ylayman',
+      reply: 'To‘g‘ri aytasiz.',
+    });
+    expect(res.json().quota.mateTurnsRemaining).toBe(37);
+    const [thread] = await store.listChatThreads(user.id, 'mate');
+    expect(thread).toMatchObject({ title: 'Baxt nima?', contextPreset: 'opinion' });
+  });
+
+  it('leaves nothing behind when it is private', async () => {
+    const { store, user, prompts, answers, call } = await setup();
+    answers.push(
+      answer('Salom!'),
+      answer('Tushunaman.', {
+        remember: [{ text: 'Ishdan ketmoqchi', date: null, replaces: null }],
+      }),
+    );
+    expect((await call('POST', '/mate/open', { isPrivate: true })).json().threadId).toBe('');
+    const said = (
+      await call('POST', '/mate/turn', {
+        isPrivate: true,
+        text: 'Ishdan ketmoqchiman',
+        history: [{ role: 'ai', text: 'Salom!' }],
+      })
+    ).json();
+    expect(said).toMatchObject({ threadId: '', learned: [] });
+    expect(prompts[1].user).toContain('You: Salom!');
+    expect(await store.listChatThreads(user.id, 'mate')).toEqual([]);
+    expect(await store.listMateFacts(user.id)).toEqual([]);
+  });
+
+  it('is a debate in which the companion holds the other side, and which is judged at the end', async () => {
+    const { prompts, answers, call } = await setup();
+    const topic = 'Uyga vazifa bekor qilinishi kerak';
+    // The AI is away for the first line: a prepared one begins
+    const { threadId, reply } = (
+      await call('POST', '/mate/open', { mode: 'debate', side: 'against', topic })
+    ).json();
+    expect(reply).toContain(topic);
+    expect(reply).toContain('men tarafdorman');
+    answers.push(answer('Yo‘q, qo‘shilmayman.'), answer('Baribir yo‘q.'));
+    await call('POST', '/mate/turn', { threadId, text: 'Mashqsiz bilim esdan chiqadi' });
+    expect(prompts.at(-1)?.system).toContain('The learner is AGAINST it and you are FOR it');
+    expect((await call('POST', `/mate/threads/${threadId}/recap`, {})).statusCode).toBe(422);
+    await call('POST', '/mate/turn', { threadId, text: 'Uyda takrorlash foydali' });
+
+    answers.push(JSON.stringify({
+      summary: 'Uy vazifasi haqida bahslashdik.', view: 'Vazifa kerak.', question: 'Qancha vazifa yetarli?',
+      marks: { argument: 7, proof: '4', answering: 6, manner: 99 }, best: 'a', weak: 'b', stronger: 'c',
+    })); // prettier-ignore
+    const { recap } = (await call('POST', `/mate/threads/${threadId}/recap`, {})).json();
+    expect(recap.debate).toMatchObject({ marks: { proof: 4, manner: 10 }, total: 64 });
+    // Asked for again, it costs nothing
+    expect((await call('POST', `/mate/threads/${threadId}/recap`, {})).json().recap).toEqual(recap);
+  });
+
+  it('ends for today at its own limit, and gives back what failed', async () => {
+    const { answers, call } = await setup(2);
+    expect((await call('POST', '/mate/turn', { text: 'Salom' })).statusCode).toBe(500);
+    answers.push(answer('1'), answer('2'));
+    await call('POST', '/mate/turn', { text: 'Salom' });
+    expect((await call('POST', '/mate/turn', { text: 'Salom' })).statusCode).toBe(200);
+    const refused = await call('POST', '/mate/turn', { text: 'Salom' });
+    expect(refused.statusCode).toBe(429);
+    expect(refused.json().quotaType).toBe('mate_turns');
+    // The English talks have their own
+    expect((await call('GET', '/account/me')).json().quota.voiceSecRemaining).toBe(180);
+  });
+
+  it('forgets what it is told to forget, and shows nobody the talks of others', async () => {
+    const { store, user, answers, call } = await setup();
+    const [one] = await store.addMateFacts(user.id, [
+      { text: 'Futbol o‘ynaydi', date: null },
+      { text: 'Mushugi bor', date: null },
+    ]);
+    expect((await call('DELETE', `/mate/facts/${one.id}`)).json().facts).toHaveLength(1);
+    await call('PATCH', '/memory/profile', { clear: true });
+    expect(await store.listMateFacts(user.id)).toEqual([]);
+    const strange = await store.upsertChatThread({ userId: 'somebody', kind: 'mate' });
+    const english = await store.upsertChatThread({ userId: user.id, kind: 'live_coach' });
+    answers.push(answer('?'), answer('?'));
+    for (const id of [strange.id, english.id]) {
+      expect((await call('GET', `/mate/threads/${id}`)).statusCode).toBe(404);
+      expect((await call('POST', '/mate/turn', { threadId: id, text: 'Salom' })).statusCode).toBe(
+        404,
+      );
+    }
+  });
+});

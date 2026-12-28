@@ -152,12 +152,13 @@ async function callKokoroServerSpeech(params: {
 export async function synthesizeLocalizedViaKokoro(params: {
   text: string;
   uiLang: UiLang;
+  voice?: 'woman' | 'man';
   timeoutMs?: number;
 }): Promise<{ buffer: Buffer; mimeType: string; provider: string }> {
   const isRu = params.uiLang === 'ru';
   const res = await callKokoroServerSpeech({
     text: params.text,
-    voice: isRu ? 'ru_svetlana' : 'uz_madina',
+    voice: isRu ? 'ru_svetlana' : params.voice === 'man' ? 'uz_sardor' : 'uz_madina',
     lang: isRu ? 'ru' : 'uz',
     timeoutMs: params.timeoutMs ?? 8_000,
   });

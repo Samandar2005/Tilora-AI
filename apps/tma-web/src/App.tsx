@@ -50,8 +50,8 @@ import type {
   WeekReport,
 } from './types.ts';
 
-/** `teach` is not in the navigation bar: it is there for teachers only. */
-type Tab = 'today' | 'talk' | 'words' | 'sound' | 'scenes' | 'teach';
+/** `teach` and `mate` are not in the navigation bar: other pages lead to them. */
+type Tab = 'today' | 'talk' | 'words' | 'sound' | 'scenes' | 'teach' | 'mate';
 type Theme = 'light' | 'dark';
 type AuthMode = 'telegram' | 'dev_preview' | 'local';
 
@@ -61,6 +61,7 @@ const WordsView = split(() => import('./components/WordsView.tsx').then((m) => m
 const SoundsView = split(() => import('./components/SoundsView.tsx').then((m) => m.SoundsView));
 const ScenesView = split(() => import('./components/ScenesView.tsx').then((m) => m.ScenesView));
 const TeacherView = split(() => import('./components/TeacherView.tsx').then((m) => m.TeacherView));
+const MateView = split(() => import('./components/MateView.tsx').then((m) => m.MateView));
 const HomeworkSpeak = split(() =>
   import('./components/HomeworkSpeak.tsx').then((m) => m.HomeworkSpeak),
 );
@@ -75,6 +76,7 @@ const SCREENS = {
   sound: SoundsView,
   scenes: ScenesView,
   teach: TeacherView,
+  mate: MateView,
 };
 
 const THEME_STORAGE_KEY = 'tilora_theme_v1';
@@ -485,6 +487,15 @@ export function App() {
               {item.label}
             </button>
           ))}
+          <button
+            type="button"
+            className="rail-teacher"
+            aria-current={tab === 'mate' ? 'page' : undefined}
+            onClick={() => void go('mate')}
+          >
+            <Icon name="bubble" size={22} />
+            {t.mateTitle}
+          </button>
           {isTeacher && (
             <button
               type="button"
@@ -540,6 +551,7 @@ export function App() {
               onOpenHomework={openHomework}
               onOpenTeacher={openTeacher}
               onTalk={() => void go('talk')}
+              onMate={() => void go('mate')}
               onReview={(deck) => {
                 setStartReview(deck);
                 void go('words');
@@ -564,6 +576,7 @@ export function App() {
               onClearPracticePrompt={() => setPracticePrompt(null)}
               startTopic={startTopic}
               onTopicTaken={() => setStartTopic(null)}
+              onMate={() => void go('mate')}
               onVocabUsedInChat={() => refreshVocab(token)}
               onQuotaUpdated={setQuota}
               onProgressUpdated={applyProgress}
@@ -646,6 +659,19 @@ export function App() {
               onOpenWaitlist={openWaitlist}
             />
           )}
+          {tab === 'mate' && (
+            <MateView
+              token={token}
+              uiLang={uiLang}
+              targetAccent={targetAccent}
+              onBack={() => void go('today')}
+              onQuotaUpdated={setQuota}
+              onEnglish={(topic) => {
+                setStartTopic(topic || null);
+                void go('talk');
+              }}
+            />
+          )}
           {tab === 'teach' && (
             <TeacherView
               token={token}
@@ -663,7 +689,7 @@ export function App() {
       <nav
         className="tabbar"
         aria-label="Tilora"
-        data-elsewhere={tab === 'teach' || undefined}
+        data-elsewhere={tab === 'teach' || tab === 'mate' || undefined}
         style={
           {
             '--at': Math.max(

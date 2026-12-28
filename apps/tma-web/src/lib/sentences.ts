@@ -5,7 +5,7 @@ const LONGEST = 480;
 
 /** A sentence ends before a capital letter, but not after "Mr." or in "8 a.m. Monday". */
 const END =
-  /(?<!\b(?:mr|mrs|ms|dr|st|vs|no|etc|[a-z]\.[a-z]|[a-z]))[.!?]+["”’)]*\s+(?=["“‘(]?[A-Z0-9])/gi;
+  /(?<!\b(?:mr|mrs|ms|dr|st|vs|no|etc|[a-z]\.[a-z]|[a-z]))[.!?]+["”’)]*\s+(?=["“‘(]?[A-ZА-ЯЁЎҚҒҲ0-9])/gi;
 
 /**
  * Splits a line to be read aloud into its first sentence and the rest. The first one is short, so
@@ -17,7 +17,7 @@ export function speechParts(line: string): string[] {
   let from = 0;
   for (const match of text.matchAll(END)) {
     const to = match.index + match[0].length;
-    if (!/[A-Z0-9"“‘(]/.test(text[to] ?? '')) continue; // the flag above ignores case
+    if (!/[A-ZА-ЯЁЎҚҒҲ0-9"“‘(]/.test(text[to] ?? '')) continue; // the flag above ignores case
     if (to - from < SHORTEST) continue;
     sentences.push(text.slice(from, to).trim());
     from = to;

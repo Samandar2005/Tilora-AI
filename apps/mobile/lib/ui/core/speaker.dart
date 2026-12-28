@@ -6,6 +6,7 @@ import '../../data/app_settings.dart';
 import '../../data/services/tilora_api_service.dart';
 import '../../data/services/voice_player.dart';
 import '../../domain/models/coach_turn.dart';
+import '../../domain/models/phonetic_rule.dart';
 import '../../domain/use_cases/speech_parts.dart';
 
 /// Reads texts aloud: one voice at a time, and the same words are fetched only once.
@@ -48,6 +49,19 @@ class Speaker extends ChangeNotifier {
     return _play(
       _name(text, false),
       () => [_clip('${lang.code}|$text', () => _api.speakExplanation(text, uiLang: lang))],
+    );
+  }
+
+  /// Reads a line of the Uzbek companion, sentence after sentence.
+  Future<ApiError?> sayUzbek(String text, {required bool isMan}) {
+    // Only the script matters: in the Russian interface a Russian voice would read it
+    final lang = _settings.uiLang == UiLang.uzCyrl ? UiLang.uzCyrl : UiLang.uzLatn;
+    return _play(
+      _name(text, false),
+      () => [
+        for (final part in speechParts(text))
+          _clip('uz|$isMan|$part', () => _api.speakExplanation(part, uiLang: lang, isMan: isMan)),
+      ],
     );
   }
 

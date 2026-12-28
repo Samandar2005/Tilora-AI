@@ -26,6 +26,7 @@ import type {
   HomeworkTask,
   SpokenHomework,
 } from '../domain/homework.js';
+import type { MateFact, MateRecap } from '../domain/mate.js';
 import type { OwnSceneRecord, ScenarioRecord } from '../domain/scenes.js';
 import type { CourseBest, SoundCourseRecord } from '../domain/soundCourse.js';
 import type { Activity } from '../domain/weekReport.js';
@@ -49,6 +50,7 @@ const OWNED_TABLES: ReadonlyArray<{ table: string; same?: string; worth?: string
   { table: 'ConversationSession' },
   { table: 'Subscription' },
   { table: 'OwnScene' },
+  { table: 'MateFact' },
   { table: 'ExamAttempt' },
   { table: 'StudyGroup' },
   { table: 'UserVocabWord', same: 'word', worth: 'intervalDays' },
@@ -147,10 +149,13 @@ export interface ChatTurnRecord {
   typed?: boolean;
 }
 
+/** `mate` is a talk in Uzbek with the companion, see `domain/mate.ts`. */
+export type ThreadKind = 'live_coach' | 'roleplay' | 'mate';
+
 export interface ChatThreadRecord {
   id: string;
   userId: string;
-  kind: 'live_coach' | 'roleplay';
+  kind: ThreadKind;
   title: string;
   contextPreset: string;
   customContext: string;
@@ -165,6 +170,8 @@ export interface ChatThreadRecord {
   turnsJson: ChatTurnRecord[];
   historyJson: Array<{ role: 'user' | 'ai'; text: string }>;
   summary: TalkSummary | null;
+  /** The look back on a talk with the companion, which has no summary. */
+  recap: MateRecap | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -172,7 +179,7 @@ export interface ChatThreadRecord {
 export interface UpsertChatThreadInput {
   id?: string;
   userId: string;
-  kind?: 'live_coach' | 'roleplay';
+  kind?: ThreadKind;
   title?: string;
   contextPreset?: string;
   customContext?: string;
@@ -186,6 +193,7 @@ export interface UpsertChatThreadInput {
   turnsJson?: ChatTurnRecord[];
   historyJson?: Array<{ role: 'user' | 'ai'; text: string }>;
   summary?: TalkSummary;
+  recap?: MateRecap;
 }
 
 export interface CreateLocalAccountParams {
@@ -415,7 +423,7 @@ export interface TiloraStore extends QuotaPersistenceAdapter {
   createConversationSession(input: ConversationSessionInput): Promise<{ id: string }>;
   listChatThreads(
     userId: string,
-    kind?: 'live_coach' | 'roleplay',
+    kind?: ThreadKind,
     limit?: number,
   ): Promise<ChatThreadRecord[]>;
   getChatThread(userId: string, threadId: string): Promise<ChatThreadRecord | null>;
@@ -495,6 +503,15 @@ export interface TiloraStore extends QuotaPersistenceAdapter {
     input: Pick<OwnSceneRecord, 'request' | 'scene'>,
   ): Promise<OwnSceneRecord>;
   deleteOwnScene(userId: string, id: string): Promise<boolean>;
+
+  /** What the Uzbek companion has been told, newest first. */
+  listMateFacts(userId: string): Promise<MateFact[]>;
+  addMateFacts(
+    userId: string,
+    facts: ReadonlyArray<Pick<MateFact, 'text' | 'date'>>,
+  ): Promise<MateFact[]>;
+  /** Deletes the given ones, or all of them. Returns how many are gone. */
+  deleteMateFacts(userId: string, ids?: readonly string[]): Promise<number>;
   /** Courses of single sounds the learner has begun. */
   listSoundCourses(userId: string): Promise<SoundCourseRecord[]>;
   saveSoundCourse(userId: string, ruleId: number, best: CourseBest): Promise<void>;
@@ -753,7 +770,7 @@ export class PrismaTiloraStore implements TiloraStore {
     return {
       id: row.id,
       userId: row.userId,
-      kind: row.kind === 'roleplay' ? 'roleplay' : 'live_coach',
+      kind: row.kind === 'roleplay' || row.kind === 'mate' ? row.kind : 'live_coach',
       title: row.title,
       contextPreset: row.contextPreset,
       customContext: row.customContext,
@@ -768,7 +785,8 @@ export class PrismaTiloraStore implements TiloraStore {
       historyJson: Array.isArray(row.historyJson)
         ? (row.historyJson as unknown as Array<{ role: 'user' | 'ai'; text: string }>)
         : [],
-      summary: row.summaryJson as unknown as TalkSummary | null,
+      summary: row.kind === 'mate' ? null : (row.summaryJson as unknown as TalkSummary | null),
+      recap: row.kind === 'mate' ? (row.summaryJson as unknown as MateRecap | null) : null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -1128,7 +1146,7 @@ export class PrismaTiloraStore implements TiloraStore {
 
   public async listChatThreads(
     userId: string,
-    kind?: 'live_coach' | 'roleplay',
+    kind?: ThreadKind,
     limit = 30,
   ): Promise<ChatThreadRecord[]> {
     const rows = await this.prisma.chatThread.findMany({
@@ -1168,7 +1186,9 @@ export class PrismaTiloraStore implements TiloraStore {
             turnsJson: (input.turnsJson ?? existing.turnsJson) as unknown as Prisma.InputJsonValue,
             historyJson: (input.historyJson ??
               existing.historyJson) as unknown as Prisma.InputJsonValue,
-            summaryJson: input.summary as unknown as Prisma.InputJsonValue | undefined,
+            summaryJson: (input.recap ?? input.summary) as unknown as
+              | Prisma.InputJsonValue
+              | undefined,
           },
         });
         return this.mapThread(updated);
@@ -1450,6 +1470,39 @@ export class PrismaTiloraStore implements TiloraStore {
 
   public async deleteOwnScene(userId: string, id: string): Promise<boolean> {
     return (await this.prisma.ownScene.deleteMany({ where: { id, userId } })).count > 0;
+  }
+
+  public async listMateFacts(userId: string): Promise<MateFact[]> {
+    const rows = await this.prisma.mateFact.findMany({
+      where: { userId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    return rows.map((row) => this.mapMateFact(row));
+  }
+
+  public async addMateFacts(
+    userId: string,
+    facts: ReadonlyArray<Pick<MateFact, 'text' | 'date'>>,
+  ): Promise<MateFact[]> {
+    const added: MateFact[] = [];
+    for (const { text, date } of facts) {
+      added.push(this.mapMateFact(await this.prisma.mateFact.create({ data: { userId, text, date } })));
+    }
+    return added;
+  }
+
+  public async deleteMateFacts(userId: string, ids?: readonly string[]): Promise<number> {
+    const where = { userId, ...(ids ? { id: { in: [...ids] } } : {}) };
+    return (await this.prisma.mateFact.deleteMany({ where })).count;
+  }
+
+  private mapMateFact(row: {
+    id: string;
+    text: string;
+    date: string | null;
+    createdAt: Date;
+  }): MateFact {
+    return { id: row.id, text: row.text, date: row.date, createdAt: row.createdAt.toISOString() };
   }
 
   private mapOwnScene(row: {
@@ -1849,6 +1902,7 @@ export class InMemoryTiloraStore implements TiloraStore {
   protected readonly remindedOn = new Map<string, string>();
   protected readonly courses = new Map<string, SoundCourseRecord[]>();
   protected ownScenes: Array<OwnSceneRecord & { userId: string }> = [];
+  protected mateFacts: Array<MateFact & { userId: string }> = [];
   protected groups: GroupRecord[] = [];
   protected members: Array<{ groupId: string; userId: string }> = [];
   protected homework: HomeworkRecord[] = [];
@@ -2121,6 +2175,7 @@ export class InMemoryTiloraStore implements TiloraStore {
     this.phonemeStats.delete(userId);
     this.courses.delete(userId);
     this.ownScenes = this.ownScenes.filter((own) => own.userId !== userId);
+    this.mateFacts = this.mateFacts.filter((fact) => fact.userId !== userId);
     for (const group of this.groups.filter((item) => item.teacherId === userId)) {
       await this.deleteGroup(group.id);
     }
@@ -2188,6 +2243,7 @@ export class InMemoryTiloraStore implements TiloraStore {
     move(this.sessions);
     move(this.exams.values());
     move(this.ownScenes);
+    move(this.mateFacts);
     for (const group of this.groups) if (group.teacherId === fromId) group.teacherId = intoId;
     mergeMap(this.vocabWords, (word) => word.word, (word) => word.intervalDays);
     mergeMap(this.mistakes, mistakeKey, (mistake) => mistake.seenCount);
@@ -2316,7 +2372,7 @@ export class InMemoryTiloraStore implements TiloraStore {
 
   public async listChatThreads(
     userId: string,
-    kind?: 'live_coach' | 'roleplay',
+    kind?: ThreadKind,
     limit = 30,
   ): Promise<ChatThreadRecord[]> {
     return Array.from(this.chatThreads.values())
@@ -2350,6 +2406,7 @@ export class InMemoryTiloraStore implements TiloraStore {
         turnsJson: input.turnsJson ?? existing.turnsJson,
         historyJson: input.historyJson ?? existing.historyJson,
         summary: input.summary ?? existing.summary ?? null,
+        recap: input.recap ?? existing.recap ?? null,
         updatedAt: now,
       };
       this.chatThreads.set(updated.id, updated);
@@ -2374,6 +2431,7 @@ export class InMemoryTiloraStore implements TiloraStore {
       turnsJson: input.turnsJson ?? [],
       historyJson: input.historyJson ?? [],
       summary: input.summary ?? null,
+      recap: input.recap ?? null,
       createdAt: now,
       updatedAt: now,
     };
@@ -2822,6 +2880,37 @@ export class InMemoryTiloraStore implements TiloraStore {
     return structuredClone(own);
   }
 
+  public async listMateFacts(userId: string): Promise<MateFact[]> {
+    return this.mateFacts
+      .filter((fact) => fact.userId === userId)
+      .map(({ userId: _owner, ...fact }) => fact)
+      .reverse();
+  }
+
+  public async addMateFacts(
+    userId: string,
+    facts: ReadonlyArray<Pick<MateFact, 'text' | 'date'>>,
+  ): Promise<MateFact[]> {
+    const added = facts.map(({ text, date }) => ({
+      id: `fact_${randomUUID().slice(0, 12)}`,
+      text,
+      date,
+      createdAt: new Date().toISOString(),
+    }));
+    this.mateFacts.push(...added.map((fact) => ({ ...fact, userId })));
+    if (added.length > 0) this.onMutated();
+    return added;
+  }
+
+  public async deleteMateFacts(userId: string, ids?: readonly string[]): Promise<number> {
+    const before = this.mateFacts.length;
+    this.mateFacts = this.mateFacts.filter(
+      (fact) => fact.userId !== userId || (ids !== undefined && !ids.includes(fact.id)),
+    );
+    if (this.mateFacts.length !== before) this.onMutated();
+    return before - this.mateFacts.length;
+  }
+
   public async deleteOwnScene(userId: string, id: string): Promise<boolean> {
     const at = this.ownScenes.findIndex((own) => own.id === id && own.userId === userId);
     if (at < 0) return false;
@@ -2951,6 +3040,7 @@ interface PersistedSnapshot {
   plans?: Array<[string, PlanStep[]]>;
   courses?: Array<[string, SoundCourseRecord[]]>;
   ownScenes?: Array<OwnSceneRecord & { userId: string }>;
+  mateFacts?: Array<MateFact & { userId: string }>;
   groups?: GroupRecord[];
   members?: Array<{ groupId: string; userId: string }>;
   homework?: HomeworkRecord[];
@@ -3045,6 +3135,7 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
         this.courses.set(uid, courses);
       }
       this.ownScenes = data.ownScenes ?? [];
+      this.mateFacts = data.mateFacts ?? [];
       this.groups = data.groups ?? [];
       this.members = data.members ?? [];
       this.homework = data.homework ?? [];
@@ -3077,6 +3168,7 @@ export class FileBackedTiloraStore extends InMemoryTiloraStore {
       plans: Array.from(this.plans.entries()),
       courses: Array.from(this.courses.entries()),
       ownScenes: this.ownScenes,
+      mateFacts: this.mateFacts,
       groups: this.groups,
       members: this.members,
       homework: this.homework,

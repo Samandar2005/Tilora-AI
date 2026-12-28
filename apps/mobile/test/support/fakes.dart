@@ -216,6 +216,30 @@ class FakeServer {
       200,
       headers: {'content-type': 'audio/mpeg', 'x-tts-speed-applied': 'false'},
     ),
+    'GET /api/v1/mate': (_) => jsonAnswer(mate),
+    'POST /api/v1/mate/open': (request) => jsonAnswer({
+      'threadId': request.json['isPrivate'] == true ? '' : 'mate-1',
+      'reply': 'Assalomu alaykum! Bugun kuningiz qanday o‘tdi?',
+      'ideas': ['Yaxshi o‘tdi.', 'Biroz charchadim.'],
+    }),
+    'POST /api/v1/mate/turn': (_) => jsonAnswer(mateAnswer),
+    'GET /api/v1/mate/threads/mate-0': (_) => jsonAnswer({
+      'thread': {
+        'id': 'mate-0',
+        'person': 'temur',
+        'mode': 'debate',
+        'side': 'against',
+        'topic': 'Shahar hayoti qishloq hayotidan yaxshiroq',
+        'lines': [
+          {'role': 'ai', 'text': 'Men shahar tarafdoriman.'},
+          {'role': 'user', 'text': 'Qishloqda havo toza.'},
+        ],
+      },
+    }),
+    'DELETE /api/v1/mate/threads/mate-0': (_) => jsonAnswer({'ok': true}),
+    'DELETE /api/v1/mate/facts/f1': (_) => jsonAnswer({'facts': <Object>[]}),
+    'DELETE /api/v1/mate/facts/all': (_) => jsonAnswer({'facts': <Object>[]}),
+    'POST /api/v1/mate/threads/mate-1/recap': (_) => jsonAnswer({'recap': mateRecap}),
     'GET /api/v1/vocab/daily': (_) => jsonAnswer({'allWords': words, 'dueWords': words}),
     'GET /api/v1/mistakes': (_) => jsonAnswer({'mistakes': mistakes}),
     for (final id in ['w1', 'w2'])
@@ -315,6 +339,65 @@ class FakeServer {
 
   List<SentRequest> get coachTurns => to('POST /api/v1/coach/turn');
 }
+
+/// The first page of the Uzbek companion.
+const Map<String, Object?> mate = {
+  'person': 'zilola',
+  'people': [
+    {
+      'id': 'zilola',
+      'name': 'Zilola',
+      'about': 'Kitobxon, samimiy, yaxshi tinglaydi',
+      'voice': 'woman',
+      'thing': 'piyola',
+    },
+    {
+      'id': 'temur',
+      'name': 'Temur',
+      'about': 'Hazilkash, bahsni yaxshi ko‘radi',
+      'voice': 'man',
+      'thing': 'registan',
+    },
+  ],
+  'question': 'Yaxshi do‘st qanday bo‘ladi?',
+  'opinions': ['Baxt nima: erishishmi yoki qanoatmi?', 'Yaxshi do‘st qanday bo‘ladi?'],
+  'debates': [
+    'Shahar hayoti qishloq hayotidan yaxshiroq',
+    'Oliy ma’lumotsiz ham muvaffaqiyatga erishsa bo‘ladi',
+  ],
+  'facts': <Object>[],
+  'threads': [
+    {
+      'id': 'mate-0',
+      'title': 'Shahar hayoti qishloq hayotidan yaxshiroq',
+      'lastLine': 'Qishloqda havo toza.',
+      'person': 'temur',
+    },
+  ],
+};
+
+const Map<String, Object?> mateAnswer = {
+  'threadId': 'mate-1',
+  'heard': 'Men bankda ishlayman, bugun ishim ko‘p bo‘ldi',
+  'reply': 'Charchagandirsiz! Eng qiyini nima bo‘ldi?',
+  'ideas': ['Mijozlar ko‘p edi.', 'Hisobot yozdim.'],
+  'learned': [
+    {'id': 'f1', 'text': 'Bankda mijozlar bilan ishlaydi', 'date': '2027-01-02'},
+  ],
+};
+
+const Map<String, Object?> mateRecap = {
+  'summary': 'Shahar va qishloq haqida bahslashdik.',
+  'view': 'Siz qishloqni afzal ko‘rasiz.',
+  'question': 'Ish joyingiz istalgan yerda bo‘lsa-chi?',
+  'debate': {
+    'marks': {'argument': 7, 'proof': 5, 'answering': 6, 'manner': 9},
+    'total': 65,
+    'best': 'Havo haqidagi gapingiz.',
+    'weak': 'Raqam keltirmadingiz.',
+    'stronger': 'Aniq misol ayting.',
+  },
+};
 
 /// Somebody to talk to, with a text about as long as the real ones.
 Map<String, Object?> partner(String id, String name, String speaker, String thing) => {

@@ -153,6 +153,8 @@ export interface DualVoiceTurnResult {
 export async function synthesizeLocalizedCoachVoice(params: {
   text: string;
   uiLang: UiLang;
+  /** Only Uzbek has a man's voice too. */
+  voice?: 'woman' | 'man';
   timeoutMs?: number;
 }): Promise<{ buffer: Buffer; mimeType: string; provider: string }> {
   if (params.uiLang === 'en') {
@@ -170,6 +172,7 @@ export async function synthesizeLocalizedCoachVoice(params: {
       return await synthesizeLocalizedViaKokoro({
         text,
         uiLang: params.uiLang,
+        voice: params.voice,
         timeoutMs: params.timeoutMs ?? 8_000,
       });
     } catch {
@@ -177,16 +180,18 @@ export async function synthesizeLocalizedCoachVoice(params: {
     }
   }
 
-  const style =
-    params.uiLang === 'ru'
+  const isMan = params.voice === 'man' && params.uiLang !== 'ru';
+  const style = isMan
+    ? 'friendly Northern Uzbek man talking with a friend'
+    : params.uiLang === 'ru'
       ? 'calm, clear Russian female English pronunciation coach'
       : 'calm, clear Northern Uzbek female English mentor speaking direct concise Uzbek';
 
   return synthesizeGeminiTtsAudio({
     text,
     style,
-    voice: 'Kore',
-    cacheKey: `coach:${params.uiLang}:${text}`,
+    voice: isMan ? 'Charon' : 'Kore',
+    cacheKey: `coach:${params.uiLang}:${isMan ? 'man:' : ''}${text}`,
     timeoutMs: params.timeoutMs ?? 12_000,
     preferModels: ['gemini-3.8-flash-tts', env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-lite-tts'],
   });

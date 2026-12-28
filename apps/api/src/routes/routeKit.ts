@@ -20,7 +20,7 @@ import type {
 /** What a request was charged, to be given back when the work fails. */
 export interface Charge {
   quota: DailyQuotaState;
-  metric: 'accentTestsUsed' | 'voiceSecUsed' | 'textTurnsUsed' | 'vocabAiUsed';
+  metric: 'accentTestsUsed' | 'voiceSecUsed' | 'textTurnsUsed' | 'vocabAiUsed' | 'mateTurnsUsed';
   amount: number;
 }
 

@@ -13,6 +13,8 @@ import 'package:tilora_mobile/ui/features/coach/views/talk_summary_page.dart';
 import 'package:tilora_mobile/ui/features/home/view_models/app_view_model.dart';
 import 'package:tilora_mobile/ui/features/home/views/abr_tab_bar.dart';
 import 'package:tilora_mobile/ui/features/homework/homework_page.dart';
+import 'package:tilora_mobile/ui/features/mate/mate_page.dart';
+import 'package:tilora_mobile/ui/features/mate/mate_sheets.dart';
 import 'package:tilora_mobile/ui/features/scenes/views/drill_page.dart';
 import 'package:tilora_mobile/ui/features/scenes/views/scene_room.dart';
 import 'package:tilora_mobile/ui/features/settings/views/profile_page.dart';
@@ -1170,6 +1172,9 @@ void main() {
       'no cards': () => CardReviewPage(viewModel: vm, cards: const []),
       'an exam task': () => DrillPage(viewModel: vm, drill: vm.drills.first),
       'the summary': () => TalkSummaryPage(viewModel: vm, threadId: 'thread-1'),
+      'the companion': () => MatePage(viewModel: vm),
+      'a look back': () =>
+          MateRecapPage(viewModel: vm, threadId: 'mate-1', onEnglish: () {}, onNew: () {}),
     };
     expect(vm.canPlay(locked), isFalse);
 
@@ -1234,6 +1239,35 @@ void main() {
         if (name == 'cards') {
           await tap(tester, text(Tr.showAnswer));
           await expectFits('a turned card');
+        }
+        if (name == 'the companion') {
+          Future<void> toTop() async {
+            await tester.drag(find.byType(ListView).last, const Offset(0, 3000));
+            await pumps(tester);
+          }
+
+          await toTop();
+          await tap(tester, text(Tr.mateDebate));
+          await expectFits('a debate to choose');
+          await toTop();
+          await tap(tester, text(Tr.mateFree));
+          await tap(tester, text(Tr.mateBegin));
+          await tap(tester, button(Tr.typeInstead));
+          await tester.enterText(find.byType(TextField), 'Men bankda ishlayman');
+          await tap(tester, button(Tr.send));
+          expect(text(Tr.mateForget), findsOneWidget);
+          await expectFits('a talk in Uzbek');
+          await tap(tester, button(Tr.mateFacts));
+          await expectFits('what is known');
+          await tester.binding.handlePopRoute();
+          await pumps(tester);
+          await tester.binding.handlePopRoute(); // first out of the talk
+          await pumps(tester);
+          expect(text(Tr.mateBegin), findsOneWidget);
+          await tap(tester, button(Tr.mateHistory));
+          await expectFits('earlier talks');
+          await tester.binding.handlePopRoute();
+          await pumps(tester);
         }
         await tester.binding.handlePopRoute();
         await pumps(tester);

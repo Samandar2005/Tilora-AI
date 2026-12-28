@@ -19,6 +19,8 @@ export type CoachTask =
   | 'speaking_realtime'
   /** The corrections of one turn: wanted soon, but written in the learner's language. */
   | 'talk_analysis'
+  /** A talk in Uzbek: wanted as soon as in English, but only from models that write Uzbek well. */
+  | 'uz_talk'
   | 'long_context_analysis'
   | 'batch_vocab_uz';
 
@@ -1127,6 +1129,7 @@ const DEFAULT_TASK_CHAINS: Record<CoachTask, LlmProviderName[]> = {
   hints_fast: REALTIME_CHAIN,
   uz_feedback: FEEDBACK_CHAIN,
   talk_analysis: FEEDBACK_CHAIN,
+  uz_talk: FEEDBACK_CHAIN,
   // Deep context & cross-chat memory analysis (Row 2 -> Row 3 high-context -> Row 1 -> Row 4)
   long_context_analysis: [
     'gemini-flash-free',
@@ -1179,7 +1182,8 @@ export function resolveChainOrder(task: CoachTask, options: GenerateOptions = {}
   } else if (
     task === 'long_context_analysis' ||
     task === 'uz_feedback' ||
-    task === 'talk_analysis'
+    task === 'talk_analysis' ||
+    task === 'uz_talk'
   ) {
     envOverride = env.LLM_CHAIN_ANALYSIS.trim();
   } else if (task === 'batch_vocab_uz') {
@@ -1295,7 +1299,7 @@ export async function generateWithFallback(
   const attempts: RouterAttempt[] = [];
   let lastError: unknown;
   const totalStart = performance.now();
-  const isRealtimeTask = ENGLISH_TASKS.has(task) || task === 'talk_analysis';
+  const isRealtimeTask = ENGLISH_TASKS.has(task) || task === 'talk_analysis' || task === 'uz_talk';
   const totalBudgetMs = options.totalBudgetMs ?? (isRealtimeTask ? 22_000 : 32_000);
 
   /** Why a provider is not to be asked, or `null`. */

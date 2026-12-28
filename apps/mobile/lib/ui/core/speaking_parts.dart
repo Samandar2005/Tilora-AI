@@ -117,6 +117,7 @@ class SpeakingDock extends StatefulWidget {
     required this.strings,
     this.invitation = Tr.micIdle,
     this.hint = Tr.typeHint,
+    this.isEnglish = true,
   });
 
   final SpeakingViewModel viewModel;
@@ -127,6 +128,9 @@ class SpeakingDock extends StatefulWidget {
 
   /// What to write.
   final Tr hint;
+
+  /// The reading type is for English only.
+  final bool isEnglish;
 
   @override
   State<SpeakingDock> createState() => _SpeakingDockState();
@@ -183,7 +187,7 @@ class _SpeakingDockState extends State<SpeakingDock> {
             maxLength: 1000,
             minLines: 1,
             maxLines: 4,
-            style: AbrText.english(18),
+            style: widget.isEnglish ? AbrText.english(18) : const TextStyle(fontSize: 16.5),
             textInputAction: TextInputAction.send,
             onSubmitted: (_) => _sendText(),
             decoration: InputDecoration(counterText: '', hintText: s(widget.hint)),
@@ -270,13 +274,29 @@ class SpeakingStatus extends StatelessWidget {
 
 /// What the other person says. The latest line is large and arrives word by word.
 class PartnerLine extends StatelessWidget {
-  const PartnerLine(this.text, {super.key, required this.isLatest, this.listen});
+  const PartnerLine(
+    this.text, {
+    super.key,
+    required this.isLatest,
+    this.listen,
+    this.isEnglish = true,
+  });
 
   final String text;
   final bool isLatest;
 
   /// Reads the line aloud again.
   final Widget? listen;
+
+  /// The reading type is for English only.
+  final bool isEnglish;
+
+  TextStyle get _style => switch ((isEnglish, isLatest)) {
+    (true, true) => AbrText.english(21),
+    (true, false) => AbrText.english(18),
+    (false, true) => const TextStyle(fontSize: 18.5, height: 1.5),
+    (false, false) => const TextStyle(fontSize: 16.5, height: 1.5),
+  };
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -288,8 +308,8 @@ class PartnerLine extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.only(top: 6),
             child: isLatest
-                ? ArrivingText(text, style: AbrText.english(21))
-                : Text(text, style: AbrText.english(18).copyWith(color: Abr.of(context).muted)),
+                ? ArrivingText(text, style: _style)
+                : Text(text, style: _style.copyWith(color: Abr.of(context).muted)),
           ),
         ),
         ?listen,

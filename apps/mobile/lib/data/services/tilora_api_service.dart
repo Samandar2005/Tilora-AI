@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -8,6 +9,7 @@ import 'package:http_parser/http_parser.dart';
 import '../../domain/json_reader.dart';
 import '../../domain/models/account.dart';
 import '../../domain/models/coach_turn.dart';
+import '../../domain/models/mate.dart';
 import '../../domain/models/partner.dart';
 import '../../domain/models/voice_choice.dart';
 import '../../domain/models/phonetic_rule.dart';
@@ -299,7 +301,7 @@ class TiloraApiService {
     String text = '',
     required String threadId,
     String partnerId = '',
-    required CoachTopic topic,
+    required String topic,
     required String repeatTarget,
     required UiLang uiLang,
     required AccentTarget accent,
@@ -312,7 +314,7 @@ class TiloraApiService {
           ..fields.addAll({
             if (threadId.isNotEmpty) 'threadId': threadId,
             if (threadId.isEmpty && partnerId.isNotEmpty) 'partner': partnerId,
-            'conversationContext': topic.code,
+            'conversationContext': topic,
             if (repeatTarget.isNotEmpty) 'repairTarget': repeatTarget,
             'targetAccent': accent.code,
             'uiLang': uiLang.code,
@@ -378,7 +380,7 @@ class TiloraApiService {
   /// Lets the partner begin a new conversation.
   Future<PartnerReplied> openTalk({
     required String partnerId,
-    required CoachTopic topic,
+    required String topic,
     required UiLang uiLang,
     required AccentTarget accent,
   }) async => _partnerLine(
@@ -387,7 +389,7 @@ class TiloraApiService {
       '/api/v1/coach/open',
       body: {
         if (partnerId.isNotEmpty) 'partner': partnerId,
-        'conversationContext': topic.code,
+        'conversationContext': topic,
         'uiLang': uiLang.code,
         'targetAccent': accent.code,
       },
@@ -545,12 +547,20 @@ class TiloraApiService {
   }
 
   /// An explanation read in the learner's own language.
-  Future<VoiceClip> speakExplanation(String text, {required UiLang uiLang}) async {
+  Future<VoiceClip> speakExplanation(
+    String text, {
+    required UiLang uiLang,
+    bool isMan = false,
+  }) async {
     final json = await _json(
       'POST',
       '/api/v1/coach/speak-uz',
       timeout: _aiTimeout,
-      body: {'text': text.length > 400 ? text.substring(0, 400) : text, 'uiLang': uiLang.code},
+      body: {
+        'text': text.length > 480 ? text.substring(0, 480) : text,
+        'uiLang': uiLang.code,
+        if (isMan) 'voice': 'man',
+      },
     );
     try {
       final bytes = base64Decode(json.text('audioBase64'));
@@ -561,6 +571,108 @@ class TiloraApiService {
       throw const ApiException(ApiError.server);
     }
   }
+
+  // ---------- the Uzbek companion
+
+  Future<MateHome> fetchMate(UiLang uiLang) async =>
+      MateHome.fromJson(await _json('GET', '/api/v1/mate?uiLang=${uiLang.code}'));
+
+  /// Lets the companion begin. Without a thread the talk is not kept.
+  Future<({String threadId, String reply, List<String> ideas})> openMate(
+    MateSetting setting, {
+    required bool isPrivate,
+    required UiLang uiLang,
+  }) async {
+    final json = await _json(
+      'POST',
+      '/api/v1/mate/open',
+      body: {...setting.toJson(), 'isPrivate': isPrivate, 'uiLang': uiLang.code},
+      timeout: _aiTimeout,
+    );
+    return (threadId: json.text('threadId'), reply: json.text('reply'), ideas: json.texts('ideas'));
+  }
+
+  /// One line of the learner, aloud or in writing. The server knows a kept talk by its thread; of a
+  /// private one it gets the [history].
+  Future<
+    ({String threadId, String heard, String reply, List<String> ideas, List<MateFact> learned})
+  >
+  sendMateTurn(
+    MateSetting setting, {
+    required String threadId,
+    VoiceRecording? recording,
+    String text = '',
+    required bool isPrivate,
+    required List<ChatLine> history,
+    required UiLang uiLang,
+  }) async {
+    const path = '/api/v1/mate/turn';
+    final past = [
+      if (isPrivate)
+        for (final line in history.skip(math.max(0, history.length - 40))) line.toJson(),
+    ];
+    final common = {...setting.toJson(), 'threadId': threadId, 'uiLang': uiLang.code};
+    final json = recording == null
+        ? await _json(
+            'POST',
+            path,
+            body: {...common, 'text': text, 'isPrivate': isPrivate, 'history': past},
+            timeout: _aiTimeout,
+          )
+        : await _aboutClip(
+            recording,
+            (clip) => _send(
+              (uri) {
+                final request = http.MultipartRequest('POST', uri)
+                  ..fields.addAll({
+                    for (final MapEntry(:key, :value) in common.entries) key: '$value',
+                    if (isPrivate) 'isPrivate': 'true',
+                    if (past.isNotEmpty) 'history': jsonEncode(past),
+                  });
+                _addClip(request, recording, clip);
+                return request;
+              },
+              path,
+              timeout: _aiTimeout,
+            ),
+          );
+    if (json.text('reply').isEmpty) throw const ApiException(ApiError.server);
+    return (
+      threadId: json.text('threadId'),
+      heard: json.text('heard'),
+      reply: json.text('reply'),
+      ideas: json.texts('ideas'),
+      learned: [for (final fact in json.objects('learned')) MateFact.fromJson(fact)],
+    );
+  }
+
+  Future<({MateSetting setting, List<ChatLine> lines})> fetchMateThread(String id) async {
+    final thread = (await _json('GET', '/api/v1/mate/threads/${_part(id)}')).object('thread');
+    return (
+      setting: MateSetting.fromJson(thread),
+      lines: [
+        for (final line in thread.objects('lines'))
+          ChatLine(fromLearner: line.text('role') == 'user', text: line.text('text')),
+      ],
+    );
+  }
+
+  Future<void> deleteMateThread(String id) => _json('DELETE', '/api/v1/mate/threads/${_part(id)}');
+
+  Future<MateRecap> recapMate(String id, {required UiLang uiLang}) async => MateRecap.fromJson(
+    (await _json(
+      'POST',
+      '/api/v1/mate/threads/${_part(id)}/recap',
+      body: {'uiLang': uiLang.code},
+      timeout: _aiTimeout,
+    )).object('recap'),
+  );
+
+  /// Forgets one thing about the learner, or with `all` everything. Returns what is left.
+  Future<List<MateFact>> forgetMateFact(String id) async => [
+    for (final fact in (await _json('DELETE', '/api/v1/mate/facts/${_part(id)}')).objects('facts'))
+      MateFact.fromJson(fact),
+  ];
 
   // ---------- scenes
 

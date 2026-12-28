@@ -11,6 +11,7 @@ import '../../../core/silk.dart';
 import '../../auth/view_models/session_view_model.dart';
 import '../../auth/views/sign_in_view.dart';
 import '../../homework/homework_page.dart';
+import '../../mate/mate_page.dart';
 import '../../scenes/views/scenes_view.dart';
 import '../../sounds/sounds_view.dart';
 import '../../words/views/card_review_page.dart';
@@ -116,6 +117,17 @@ class _Today extends StatelessWidget {
               const SizedBox(height: 14),
             ],
             _Hero(viewModel: vm, s: s),
+            const SizedBox(height: 14),
+            RowsCard(
+              children: [
+                LinkRow(
+                  picture: const Thing('piyola'),
+                  title: s(Tr.mateTitle),
+                  text: s(Tr.mateSub),
+                  onTap: () => openPage<void>(context, MatePage(viewModel: vm)),
+                ),
+              ],
+            ),
             if (homework.isNotEmpty) ...[
               SectionTitle(s(Tr.homeworkTitle)),
               RowsCard(children: [for (final item in homework) _homeworkRow(context, item, s)]),

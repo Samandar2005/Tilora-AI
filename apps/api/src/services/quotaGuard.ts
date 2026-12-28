@@ -10,6 +10,8 @@ export interface DailyQuotaState {
   examsRemaining: number;
   /** Seconds of live talk left today, for Pro as well; without Pro those of the free trial. */
   liveSecRemaining: number;
+  /** Lines left today with the Uzbek companion. */
+  mateTurnsRemaining: number;
   isPro: boolean;
 }
 
@@ -22,6 +24,7 @@ export const QUOTA_METRICS = [
   'memoryAnalysesUsed',
   'examsUsed',
   'liveSecUsed',
+  'mateTurnsUsed',
   'refundsUsed',
 ] as const;
 
@@ -37,6 +40,7 @@ export const EMPTY_DAILY_USAGE: DailyUsage = {
   memoryAnalysesUsed: 0,
   examsUsed: 0,
   liveSecUsed: 0,
+  mateTurnsUsed: 0,
   refundsUsed: 0,
 };
 
@@ -74,7 +78,8 @@ export type QuotaType =
   | 'vocab_ai'
   | 'memory_analyses'
   | 'exams'
-  | 'live_seconds';
+  | 'live_seconds'
+  | 'mate_turns';
 
 export class QuotaExceededError extends Error {
   public readonly statusCode = 429;
@@ -100,6 +105,8 @@ export interface DailyLimits {
   freeLiveTrialSec: number;
   /** The only thing that Pro does not have without a limit. */
   proLiveSec: number;
+  /** Kept apart from the English talks, so that one does not eat up the other. */
+  freeMateTurns: number;
 }
 
 type MeteredMetric = Exclude<QuotaMetric, 'refundsUsed'>;
@@ -156,6 +163,11 @@ const METRIC_RULES: Record<
     quotaType: 'live_seconds',
     message: 'Bugungi jonli suhbat vaqti tugadi.',
   },
+  mateTurnsUsed: {
+    limitKey: 'freeMateTurns',
+    quotaType: 'mate_turns',
+    message: 'Bugungi bepul suhbat tugadi. Ertaga davom etamiz.',
+  },
 };
 
 /** Less live time than this is not enough to say hello and be answered. */
@@ -191,6 +203,7 @@ export class QuotaGuard {
       freeLiveSec: env.FREE_DAILY_LIVE_SEC,
       freeLiveTrialSec: env.FREE_LIVE_TRIAL_SEC,
       proLiveSec: env.PRO_DAILY_LIVE_SEC,
+      freeMateTurns: env.FREE_DAILY_MATE_TURNS,
       ...limits,
     };
   }
@@ -306,6 +319,9 @@ export class QuotaGuard {
         trialLeft,
         (isPro ? this.limits.proLiveSec : this.limits.freeLiveSec) - usage.liveSecUsed,
       ),
+      mateTurnsRemaining: isPro
+        ? 999
+        : Math.max(0, this.limits.freeMateTurns - usage.mateTurnsUsed),
       isPro,
     };
   }

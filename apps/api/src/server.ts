@@ -68,6 +68,7 @@ import type { Charge, RouteKit } from './routes/routeKit.js';
 import { registerGroupRoutes } from './routes/groupRoutes.js';
 import { registerLiveRoutes } from './routes/liveRoutes.js';
 import { registerClipRoutes } from './routes/clipRoutes.js';
+import { registerMateRoutes } from './routes/mateRoutes.js';
 import { registerSceneRoutes } from './routes/sceneRoutes.js';
 import { registerTalkRoutes } from './routes/talkRoutes.js';
 import { registerTelegramRoutes } from './routes/telegramRoutes.js';
@@ -353,11 +354,20 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   };
 
   const loadChatPersonalization = async (userId: string) => {
-    const [memory, allWords] = await Promise.all([
+    const [profile, allWords, told] = await Promise.all([
       deps.store.getLearnerMemoryProfile(userId),
       deps.store.listVocabWords(userId),
+      deps.store.listMateFacts(userId),
     ]);
     const targetVocab = selectActiveTargetVocabForChat(allWords, 5);
+    // What was told to the companion in Uzbek is news for the English partners too
+    const memory = profile && {
+      ...profile,
+      knownFacts: [
+        ...profile.knownFacts.slice(0, Math.max(3, 6 - told.length)),
+        ...told.slice(0, 3).map((fact) => fact.text),
+      ],
+    };
     return { memory, allWords, targetVocab };
   };
 
@@ -856,7 +866,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       user: serializePublicUser(user),
       quota,
       phonemeStats,
-      threadsCount: threads.length,
+      threadsCount: threads.filter((thread) => thread.kind !== 'mate').length,
     };
   });
 
@@ -888,7 +898,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       })
       .parse(req.query ?? {});
 
-    const rows = await deps.store.listChatThreads(claims.sub, query.kind, query.limit);
+    const rows = (await deps.store.listChatThreads(claims.sub, query.kind, query.limit)).filter(
+      (thread) => thread.kind !== 'mate',
+    );
     return {
       threads: rows.map((t) => {
         const lastTurn = t.turnsJson[t.turnsJson.length - 1];
@@ -1103,8 +1115,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const claims = await requireAuth(req);
     const body = z
       .object({
-        text: z.string().min(1).max(400),
+        text: z.string().min(1).max(600),
         uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).default('uz_latn'),
+        voice: z.enum(['woman', 'man']).default('woman'),
       })
       .parse(req.body ?? {});
     await consumeForUser(claims, 'ttsRequestsUsed');
@@ -1113,6 +1126,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
       const voice = await uzVoiceFn({
         text: body.text,
         uiLang: body.uiLang,
+        voice: body.voice,
       });
       return {
         audioBase64: voice.buffer.toString('base64'),
@@ -1368,6 +1382,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   registerClipRoutes(app, kit);
   registerTalkRoutes(app, kit);
   registerHelpRoutes(app, kit);
+  registerMateRoutes(app, kit);
   registerExamRoutes(app, kit);
   registerCoachRoutes(app, kit);
   registerGroupRoutes(app, kit);

@@ -62,7 +62,7 @@ function titleOf(context: string, firstWords: string): string {
   return start ? `${topic}: ${start}` : topic;
 }
 
-const newTurn = (
+export const newTurn = (
   heard: string,
   reply: string,
   more: Partial<ChatTurnRecord> = {},

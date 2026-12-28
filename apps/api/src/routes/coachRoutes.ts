@@ -157,6 +157,8 @@ export function registerCoachRoutes(app: FastifyInstance, kit: RouteKit): void {
         z.object({ clear: z.literal(true) }),
       ])
       .parse(req.body ?? {});
+    // "Forget everything" is meant for the companion as well
+    if ('clear' in body) await store.deleteMateFacts(user.id);
     const memory = await store.getLearnerMemoryProfile(user.id);
     if (!memory) throw httpError(404, 'AI hali hech narsa eslab qolmagan.', 'MEMORY_EMPTY');
 

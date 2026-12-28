@@ -486,6 +486,145 @@ class Segmented<T> extends StatelessWidget {
   }
 }
 
+/// Somebody to talk to. A thing stands for them.
+class PersonCard extends StatelessWidget {
+  const PersonCard({
+    super.key,
+    required this.name,
+    required this.about,
+    required this.thing,
+    required this.isChosen,
+    required this.onTap,
+  });
+
+  final String name;
+  final String about;
+  final String thing;
+  final bool isChosen;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final abr = Abr.of(context);
+    const shape = BorderRadius.all(Radius.circular(20));
+    return Semantics(
+      button: true,
+      selected: isChosen,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: shape,
+          boxShadow: abr.lift,
+          color: abr.surface,
+          gradient: isChosen ? abr.window : null,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: shape,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 6, 10, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: AnimatedScale(
+                      scale: isChosen ? 1.12 : 1,
+                      duration: motion(context, 260),
+                      curve: Curves.easeOutBack,
+                      child: SizedBox(height: 88, width: 112, child: Thing(thing)),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    name,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: isChosen ? Colors.white : null,
+                    ),
+                  ),
+                  Text(
+                    about,
+                    style: AbrText.small.copyWith(
+                      height: 1.35,
+                      color: isChosen ? const Color(0xFFDFE4FF) : abr.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One of several things to choose from, or something to say.
+class ChoiceBubble extends StatelessWidget {
+  const ChoiceBubble(this.text, {super.key, this.above = '', this.isChosen, required this.onTap});
+
+  final String text;
+
+  /// A few smaller words over it.
+  final String above;
+
+  /// `null` when it is no choice but something to do.
+  final bool? isChosen;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final abr = Abr.of(context);
+    final isOn = isChosen ?? false;
+    const shape = BorderRadius.all(Radius.circular(24));
+    return Semantics(
+      button: true,
+      selected: isChosen,
+      child: Material(
+        color: isOn ? abr.brand : abr.surface,
+        borderRadius: shape,
+        child: InkWell(
+          borderRadius: shape,
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (above.isNotEmpty)
+                    Text(
+                      above,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: isOn ? Colors.white : abr.brandText,
+                      ),
+                    ),
+                  Text(
+                    text,
+                    style: TextStyle(
+                      fontSize: 15,
+                      height: 1.5,
+                      fontWeight: FontWeight.w600,
+                      color: isOn ? Colors.white : null,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// A result out of 100, in the colour of its quality.
 class ScoreMark extends StatelessWidget {
   const ScoreMark(this.score, {super.key, this.suffix = ''});

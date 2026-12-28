@@ -1,5 +1,5 @@
-import type { AccentTarget, Speaker } from '../types.ts';
-import { synthesizeSpeechWithMeta } from './apiClient.ts';
+import type { AccentTarget, Speaker, UiLang } from '../types.ts';
+import { synthesizeSpeechWithMeta, synthesizeUzbekCoachSpeech } from './apiClient.ts';
 import { speechParts } from './sentences.ts';
 
 let activeAudioEl: HTMLAudioElement | null = null;
@@ -120,13 +120,41 @@ export async function playBase64Audio(
   mimeType: string,
   opts?: { playbackRate?: number },
 ): Promise<void> {
-  const bin = atob(base64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
-  await playAudioBlob(blob, opts);
+  await playAudioBlob(blobOf(base64, mimeType), opts);
+}
+
+function blobOf(base64: string, mimeType: string): Blob {
+  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+  return new Blob([bytes], { type: mimeType || 'audio/wav' });
+}
+
+/** Reads Uzbek aloud, sentence after sentence. A browser has no Uzbek voice, so without ours it is silent. */
+export async function playUzbek(params: {
+  token: string;
+  text: string;
+  uiLang: UiLang;
+  voice: 'woman' | 'man';
+}): Promise<void> {
+  if (!params.text.trim()) return;
+  const mine = takeTurn();
+  const { token, voice } = params;
+  // Only the script matters: in the Russian interface a Russian voice would read it
+  const uiLang = params.uiLang === 'uz_cyrl' ? 'uz_cyrl' : 'uz_latn';
+  const clips = speechParts(params.text).map((text) =>
+    synthesizeUzbekCoachSpeech({ token, text, uiLang, voice }),
+  );
+  for (const clip of clips) clip.catch(() => undefined); // looked at when its turn comes
+  const readAll = async () => {
+    for (const coming of clips) {
+      const clip = await coming.catch(() => null);
+      if (mine.over || !clip?.audioBase64) return;
+      const url = URL.createObjectURL(blobOf(clip.audioBase64, clip.mimeType));
+      await startAudio(url);
+      URL.revokeObjectURL(url);
+      if (mine.over) return;
+    }
+  };
+  await Promise.race([readAll(), mine.ended]);
 }
 
 const WOMEN =

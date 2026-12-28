@@ -110,12 +110,15 @@ async function runMemoryAnalysis(
   if (!user) return null;
   registerPiiIdentity(user);
 
-  const [threads, phonemeStats, vocabWords, existing] = await Promise.all([
-    store.listChatThreads(userId, undefined, 15),
+  const [allThreads, phonemeStats, vocabWords, existing] = await Promise.all([
+    store.listChatThreads(userId, undefined, 25),
     store.listPhonemeStats(userId),
     store.listVocabWords(userId),
     store.getLearnerMemoryProfile(userId),
   ]);
+
+  // The companion speaks Uzbek and remembers by itself: nothing there shows how somebody speaks English
+  const threads = allThreads.filter((thread) => thread.kind !== 'mate').slice(0, 15);
 
   const sessionUuid = createAnonymousSessionUuid();
 

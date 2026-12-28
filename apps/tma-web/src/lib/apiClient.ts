@@ -27,6 +27,11 @@ import type {
   HowToSay,
   LearnerMemoryProfile,
   LearningGroup,
+  MateFact,
+  MateHome,
+  MateLine,
+  MateRecap,
+  MateSetting,
   MistakeFix,
   MistakeNotebook,
   Partner,
@@ -870,16 +875,91 @@ export async function synthesizeUzbekCoachSpeech(params: {
   token: string;
   text: string;
   uiLang: UiLang;
+  voice?: 'woman' | 'man';
 }): Promise<{ audioBase64: string; mimeType: string; provider: string }> {
   return apiRequest(
     '/api/v1/coach/speak-uz',
     {
       method: 'POST',
-      body: JSON.stringify({ text: params.text, uiLang: params.uiLang }),
+      body: JSON.stringify({ text: params.text, uiLang: params.uiLang, voice: params.voice }),
     },
     params.token,
   );
 }
+
+// --- The companion: talks in Uzbek ---
+
+export const fetchMate = (token: string, uiLang: UiLang): Promise<MateHome> =>
+  apiRequest(`/api/v1/mate?uiLang=${uiLang}`, { method: 'GET' }, token);
+
+interface MateAnswer {
+  /** Empty when the talk is private: nothing of it is kept. */
+  threadId: string;
+  reply: string;
+  ideas: string[];
+  quota: DailyQuota;
+}
+
+export const openMate = (
+  token: string,
+  body: MateSetting & { isPrivate: boolean; uiLang: UiLang },
+): Promise<MateAnswer> =>
+  apiRequest('/api/v1/mate/open', { method: 'POST', body: JSON.stringify(body) }, token);
+
+export async function sendMateTurn(
+  token: string,
+  params: MateSetting & {
+    threadId: string;
+    isPrivate: boolean;
+    uiLang: UiLang;
+    /** Sent only with a private talk, which the server does not know. */
+    history: MateLine[];
+    clip?: SpokenClip;
+    text?: string;
+  },
+): Promise<MateAnswer & { heard: string; learned: MateFact[] }> {
+  const { clip, isPrivate, history, ...body } = params;
+  const path = '/api/v1/mate/turn';
+  const past = isPrivate ? history.slice(-40) : [];
+  if (clip) {
+    const fields = {
+      ...body,
+      isPrivate: isPrivate ? 'true' : undefined,
+      history: past.length > 0 ? JSON.stringify(past) : undefined,
+    };
+    return (await sendWithClip(path, clip, fields, token)).json();
+  }
+  return apiRequest(
+    path,
+    { method: 'POST', body: JSON.stringify({ ...body, isPrivate, history: past }) },
+    token,
+  );
+}
+
+export const fetchMateThread = (
+  token: string,
+  id: string,
+): Promise<{ thread: MateSetting & { id: string; title: string; lines: MateLine[] } }> =>
+  apiRequest(`/api/v1/mate/threads/${id}`, { method: 'GET' }, token);
+
+export async function deleteMateThread(token: string, id: string): Promise<void> {
+  await apiRequest(`/api/v1/mate/threads/${id}`, { method: 'DELETE' }, token);
+}
+
+export const recapMate = (
+  token: string,
+  id: string,
+  uiLang: UiLang,
+): Promise<{ recap: MateRecap }> =>
+  apiRequest(
+    `/api/v1/mate/threads/${id}/recap`,
+    { method: 'POST', body: JSON.stringify({ uiLang }) },
+    token,
+  );
+
+/** Forgets one thing, or with `all` everything. */
+export const forgetMateFact = (token: string, id: string): Promise<{ facts: MateFact[] }> =>
+  apiRequest(`/api/v1/mate/facts/${id}`, { method: 'DELETE' }, token);
 
 interface SpeechRequest {
   token: string;

@@ -152,6 +152,8 @@ export function TodayView(props: {
   /** The page is on screen again: what was done elsewhere has to be ticked off. */
   onShown: () => void;
   onTalk: () => void;
+  /** Opens the Uzbek companion. */
+  onMate: () => void;
   onReview: (deck: 'words' | 'mistakes') => void;
   onOpenSounds: (ruleId?: number) => void;
   onOpenExam: (kind: ExamKind) => void;
@@ -287,6 +289,19 @@ export function TodayView(props: {
           </span>
         </div>
       </button>
+
+      <div className="rows teacher-row">
+        <button type="button" className="row" onClick={props.onMate}>
+          <span className="plan-thing">
+            <Model subject={{ solid: 'piyola' }} />
+          </span>
+          <span className="row-main">
+            <strong>{t.mateTitle}</strong>
+            <span>{t.mateSub}</span>
+          </span>
+          <Icon name="right" />
+        </button>
+      </div>
 
       {props.teaching.length > 0 && (
         <div className="rows teacher-row">

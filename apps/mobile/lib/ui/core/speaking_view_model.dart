@@ -159,11 +159,16 @@ abstract class SpeakingViewModel extends ChangeNotifier {
     unawaited(sayLine(text, voice: voice, slow: slow));
   }
 
+  /// How the other person sounds: in English, if nothing else is said.
+  @protected
+  Future<void> read(String text, {String voice = '', bool slow = false}) =>
+      speaker.say(text, voice: voice, slow: slow);
+
   /// Reads a line aloud, once more or for the first time.
   Future<void> sayLine(String text, {String voice = '', bool slow = false}) async {
     final run = _run += 1;
     _show(SpeakingPhase.playing);
-    await speaker.say(text, voice: voice, slow: slow);
+    await read(text, voice: voice, slow: slow);
     if (run == _run) _show(SpeakingPhase.idle);
   }
 

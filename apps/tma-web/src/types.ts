@@ -66,7 +66,73 @@ export interface DailyQuota {
   examsRemaining: number;
   /** Seconds of live talk left today, for Pro as well; without Pro those of the free trial. */
   liveSecRemaining: number;
+  /** Lines left today with the Uzbek companion. */
+  mateTurnsRemaining?: number;
   isPro: boolean;
+}
+
+export type MateMode = 'free' | 'opinion' | 'debate';
+export type MateSide = 'for' | 'against';
+
+/** Somebody to talk to in Uzbek. */
+export interface MatePerson {
+  id: string;
+  name: string;
+  about: string;
+  voice: 'woman' | 'man';
+  thing: SolidName;
+}
+
+/** Something the learner has told the companion about themselves. */
+export interface MateFact {
+  id: string;
+  text: string;
+  date: string | null;
+}
+
+export interface MateLine {
+  role: 'user' | 'ai';
+  text: string;
+}
+
+/** What a talk with the companion is to be. */
+export interface MateSetting {
+  person: string;
+  mode: MateMode;
+  side: MateSide;
+  topic: string;
+}
+
+export interface MateThread extends Omit<MateSetting, 'topic'> {
+  id: string;
+  title: string;
+  lastLine: string;
+  updatedAt: string;
+}
+
+export interface MateHome {
+  /** Who they talked to last. */
+  person: string;
+  people: MatePerson[];
+  question: string;
+  opinions: string[];
+  debates: string[];
+  facts: MateFact[];
+  threads: MateThread[];
+  quota: DailyQuota;
+}
+
+export interface MateRecap {
+  summary: string;
+  view: string;
+  question: string;
+  debate: null | {
+    marks: Record<'argument' | 'proof' | 'answering' | 'manner', number>;
+    total: number;
+    best: string;
+    weak: string;
+    stronger: string;
+  };
 }
 
 export interface WordAssessment {

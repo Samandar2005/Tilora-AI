@@ -74,7 +74,7 @@ export async function markAsked(
   });
 }
 
-const partOfDay = (now: Date): string => {
+export const partOfDay = (now: Date): string => {
   const hour = Number(
     new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tashkent', hour: '2-digit' }).format(now),
   );

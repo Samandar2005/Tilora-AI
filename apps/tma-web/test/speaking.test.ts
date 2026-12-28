@@ -222,6 +222,10 @@ describe('A line that is read aloud', () => {
       'She said, “I love it here.”',
       'What about you?',
     ]);
+    expect(speechParts('Ассалому алайкум! Ўзингиз қандайсиз, ишлар яхшими?')).toEqual([
+      'Ассалому алайкум!',
+      'Ўзингиз қандайсиз, ишлар яхшими?',
+    ]);
     expect(speechParts('version 2.5 is out. go on')).toEqual(['version 2.5 is out. go on']);
     expect(speechParts('  ')).toEqual([]);
     const long = speechParts('This is one more sentence of the talk. '.repeat(40));

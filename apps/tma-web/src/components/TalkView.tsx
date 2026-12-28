@@ -83,6 +83,8 @@ interface TalkViewProps {
   /** Opens a new talk about this instead of going on with the last one. */
   startTopic: string | null;
   onTopicTaken: () => void;
+  /** Opens the Uzbek companion. */
+  onMate: () => void;
   onVocabUsedInChat: () => void;
   onQuotaUpdated: (q: DailyQuota) => void;
   onProgressUpdated: (p: UserProgressSnapshot) => void;
@@ -1006,6 +1008,18 @@ export function TalkView(props: TalkViewProps) {
                   secondsLeft={props.quota?.liveSecRemaining ?? null}
                   onCall={() => void call()}
                 />
+                <div className="rows">
+                  <button type="button" className="row" onClick={props.onMate}>
+                    <span className="plan-thing">
+                      <Model subject={{ solid: 'piyola' }} />
+                    </span>
+                    <span className="row-main">
+                      <strong>{t.mateTitle}</strong>
+                      <span>{t.mateSub}</span>
+                    </span>
+                    <Icon name="right" size={20} />
+                  </button>
+                </div>
                 {useWords}
               </TalkStart>
             )

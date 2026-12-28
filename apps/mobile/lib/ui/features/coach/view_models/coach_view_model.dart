@@ -55,6 +55,11 @@ class CoachViewModel extends SpeakingViewModel {
   int get answersCount => _turns.where((turn) => turn.learnerText.isNotEmpty).length;
   CoachTopic get topic => _topic;
 
+  /// Something else to talk about, in the learner's words; empty for one of the topics.
+  String get ownTopic => _ownTopic;
+  String _ownTopic = '';
+  String get _context => _ownTopic.isEmpty ? _topic.code : _ownTopic;
+
   /// The conversation on the server, or empty before the first answer.
   String get threadId => _threadId;
 
@@ -79,6 +84,14 @@ class CoachViewModel extends SpeakingViewModel {
 
   set topic(CoachTopic topic) {
     _topic = topic;
+    _ownTopic = '';
+    changed();
+  }
+
+  /// Leaves the talk for a new one about [topic].
+  Future<void> talkAbout(String topic) async {
+    await startOver();
+    _ownTopic = topic.trim();
     changed();
   }
 
@@ -124,6 +137,7 @@ class CoachViewModel extends SpeakingViewModel {
     _endHelp();
     _threadId = talk.id;
     _topic = talk.topic;
+    _ownTopic = '';
     if (talk.partnerId.isNotEmpty) _partnerId = talk.partnerId;
     _turns = _latest(talk.turns);
     _older = null;
@@ -150,7 +164,7 @@ class CoachViewModel extends SpeakingViewModel {
   Future<void> begin() => letThemBegin((isCurrent) async {
     final line = await _api.openTalk(
       partnerId: partner?.id ?? '',
-      topic: _topic,
+      topic: _context,
       uiLang: settings.uiLang,
       accent: settings.accent,
     );
@@ -287,6 +301,7 @@ class CoachViewModel extends SpeakingViewModel {
   Future<void> forgetLearner() {
     _optInDataset = false;
     _topic = CoachTopic.daily;
+    _ownTopic = '';
     _partnerId = '';
     _older = null;
     return startOver();
@@ -313,7 +328,7 @@ class CoachViewModel extends SpeakingViewModel {
       text: text,
       threadId: _threadId,
       partnerId: partner?.id ?? '',
-      topic: _topic,
+      topic: _context,
       repeatTarget: _repeatTarget,
       uiLang: settings.uiLang,
       accent: settings.accent,

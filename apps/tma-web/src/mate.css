@@ -1,0 +1,185 @@
+/* ==========================================================================
+   The companion: talks in Uzbek. The reading type is for English, so here the
+   lines stand in the type of the interface.
+   ========================================================================== */
+
+.mate .read {
+  font-family: var(--ui);
+  letter-spacing: -0.005em;
+}
+
+.mate .composer .text-input {
+  font-family: var(--ui);
+  font-size: 16.5px;
+}
+
+.mate .feed > .note {
+  max-width: 680px;
+  margin-inline: auto;
+}
+
+/* The last line of a talk only reminds of it */
+.mate .row-main > strong + span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.mate .partner .read {
+  font-size: 18.5px;
+  line-height: 1.5;
+}
+
+.mate .partner.past .read,
+.mate .learner .read {
+  font-size: 16.5px;
+  line-height: 1.5;
+}
+
+.mate .topics button small {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--brand-text);
+}
+
+.mate .topics button[aria-pressed='true'] small {
+  color: #ffffff;
+}
+
+.mate .topics .more {
+  background: none;
+  box-shadow: none;
+  color: var(--brand-text);
+}
+
+.mate .mate-ideas {
+  margin: 0 0 10px;
+}
+
+.mate h3 + .seg {
+  margin-top: 8px;
+}
+
+.mate-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.mate-check input {
+  width: 22px;
+  height: 22px;
+  margin: 2px 0 0;
+  flex: none;
+  accent-color: var(--brand);
+}
+
+.mate-check small {
+  display: block;
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.mate-private {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.mate-learned {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 2px -4px 6px -6px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 10px;
+  background: var(--brand-soft);
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+
+.mate-learned button {
+  flex: none;
+  min-height: 40px;
+  padding: 0 6px;
+  font-weight: 600;
+  color: var(--brand-text);
+}
+
+.mate-english {
+  padding-bottom: 6px;
+}
+
+.mate-english .phrase {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mate-english .english {
+  flex: 1;
+  font-family: var(--read);
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.mate-recap section > p {
+  margin-top: 3px;
+}
+
+.mate-score {
+  display: grid;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: var(--r-l);
+  background: var(--sunk);
+}
+
+.mate-score > div:first-child {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.mate-score strong {
+  font-size: 26px;
+  font-weight: 800;
+}
+
+.mate-mark {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 12px;
+  font-size: 14.5px;
+}
+
+.mate-mark > i {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.mate-mark > i > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--brand);
+}
+
+.mate-mark b {
+  text-align: right;
+}
+
+.mate-next {
+  display: grid;
+  gap: 8px;
+}

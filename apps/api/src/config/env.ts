@@ -101,6 +101,8 @@ const EnvSchema = z.object({
   /** Once for every account without Pro, not every day. */
   FREE_LIVE_TRIAL_SEC: z.coerce.number().int().min(0).default(60),
   PRO_DAILY_LIVE_SEC: z.coerce.number().int().min(0).default(360),
+  /** Lines to the Uzbek companion; Pro has no limit. */
+  FREE_DAILY_MATE_TURNS: z.coerce.number().int().positive().default(40),
 
   // --- Row 1 & Row 3: Daily / Weekly Recurring Free Providers ---
   GROQ_API_KEY: z.string().optional().default(''),
