@@ -6,7 +6,7 @@ import { toLatin } from '../domain/uzbekScript.js';
 import { castOf, DEFAULT_SPEAKER, type Speaker } from '../domain/voices.js';
 import {
   AZURE_VOICE_MIME,
-  azureVoiceTracker,
+  areAzureVoicesUsedUp,
   isAzureF0Configured,
   synthesizeWithAzureF0,
 } from './azureF0.js';
@@ -566,7 +566,7 @@ export async function synthesizeWithFallback(params: {
       name: 'azure-f0',
       voice: cast.hd[0],
       isReady: isAzureF0Configured(),
-      isUsedUp: azureVoiceTracker.isNearMonthlyLimit(),
+      isUsedUp: areAzureVoicesUsedUp(),
       appliesSpeed: true,
       patienceMs: 4_000 + text.length * 20,
       speak: async (timeoutMs) => ({

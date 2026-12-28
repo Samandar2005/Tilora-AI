@@ -3,6 +3,7 @@ import { env } from '../config/env.js';
 import type { AccentTarget } from '../domain/phonetics.js';
 import { ruleOfSound, soundSymbol, type MeasuredSound } from '../domain/sounds.js';
 import { castOf, type Speaker } from '../domain/voices.js';
+import { isAzurePaid, isAzureSpeechConfigured, throughAzure } from './azureDoor.js';
 
 interface AzureScores {
   PronScore?: number;
@@ -20,7 +21,9 @@ export interface AzurePronunciationAnswer {
   DisplayText?: string;
   Duration?: number;
   NBest?: Array<
-    Scored<{ Words?: Array<Scored<{ Word: string; Phonemes?: Array<Scored<{ Phoneme?: string }>> }>> }>
+    Scored<{
+      Words?: Array<Scored<{ Word: string; Phonemes?: Array<Scored<{ Phoneme?: string }>> }>>;
+    }>
   >;
 }
 
@@ -38,7 +41,10 @@ export interface MeasuredPronunciation {
   words: MeasuredWord[];
 }
 
-const scoresOf = (item: Scored<object>): AzureScores => ({ ...item, ...item.PronunciationAssessment });
+const scoresOf = (item: Scored<object>): AzureScores => ({
+  ...item,
+  ...item.PronunciationAssessment,
+});
 
 /**
  * Reads what Azure measured. Returns `null` when the clip holds no speech, and throws when there is
@@ -121,9 +127,11 @@ export class AzureF0QuotaTracker {
 
 export const azureQuotaTracker = new AzureF0QuotaTracker();
 
-export function isAzureF0Configured(): boolean {
-  return Boolean(env.AZURE_SPEECH_KEY.trim() && env.AZURE_SPEECH_REGION.trim());
-}
+export const isAzureF0Configured = isAzureSpeechConfigured;
+
+/** Whether the free minutes of listening are over; the paid service has no such limit. */
+export const isAzureListeningUsedUp = (tracker: AzureF0QuotaTracker = azureQuotaTracker): boolean =>
+  !isAzurePaid() && tracker.isNearMonthlyLimit();
 
 /** Whoever would wait longer than for these is better served by another provider. */
 const MOST_WAITING = 5;
@@ -158,11 +166,7 @@ export const AZURE_PRONUNCIATION_MAX_SEC = 30;
  * Never persists audio to disk; works strictly with in-memory Buffers.
  * Returns `null` when the clip holds no speech.
  */
-export const assessPronunciationWithAzureF0 = (
-  params: Parameters<typeof assess>[0],
-): ReturnType<typeof assess> => whenAzureIsFree(() => assess(params));
-
-async function assess(params: {
+export async function assessPronunciationWithAzureF0(params: {
   wavBuffer: Buffer;
   referenceText: string;
   /** The text is what was heard, not a sentence to read: words cannot be missing from it. */
@@ -186,26 +190,31 @@ async function assess(params: {
   };
   const paHeader = Buffer.from(JSON.stringify(paConfig), 'utf8').toString('base64');
 
-  const url = `https://${env.AZURE_SPEECH_REGION}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${locale}&format=detailed`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 12_000);
 
   try {
-    const response = await fetch(url, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Ocp-Apim-Subscription-Key': env.AZURE_SPEECH_KEY,
-        'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=16000',
-        Accept: 'application/json',
-        'Pronunciation-Assessment': paHeader,
-      },
-      body: new Uint8Array(params.wavBuffer),
-    });
+    let isPaid = false;
+    const response = await throughAzure((door) => {
+      ({ isPaid } = door);
+      return fetch(`${door.stt}?language=${locale}&format=detailed`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          ...door.headers,
+          'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=16000',
+          Accept: 'application/json',
+          'Pronunciation-Assessment': paHeader,
+        },
+        body: new Uint8Array(params.wavBuffer),
+      });
+    }, whenAzureIsFree);
 
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
-      const err = new Error(`Azure F0 HTTP ${response.status}: ${errText.slice(0, 200)}`) as Error & {
+      const err = new Error(
+        `Azure F0 HTTP ${response.status}: ${errText.slice(0, 200)}`,
+      ) as Error & {
         status?: number;
       };
       err.status = response.status;
@@ -213,7 +222,7 @@ async function assess(params: {
     }
 
     const answer = (await response.json()) as AzurePronunciationAnswer;
-    azureQuotaTracker.recordUsage(answer.Duration ? answer.Duration / 10_000_000 : 15);
+    if (!isPaid) azureQuotaTracker.recordUsage(answer.Duration ? answer.Duration / 10_000_000 : 15);
     return readAzurePronunciation(answer);
   } finally {
     clearTimeout(timer);
@@ -258,6 +267,9 @@ export const AZURE_VOICE_MIME = 'audio/mpeg';
 
 /** Characters read this month. A paid account goes on after the free ones, and that costs money. */
 export const azureVoiceTracker = new AzureF0QuotaTracker(env.AZURE_TTS_MONTHLY_CHARS, 1);
+const paidVoiceTracker = new AzureF0QuotaTracker(env.AZURE_PAID_TTS_MONTHLY_CHARS, 1);
+export const areAzureVoicesUsedUp = (): boolean =>
+  (isAzurePaid() ? paidVoiceTracker : azureVoiceTracker).isNearMonthlyLimit();
 
 /** Reads English aloud with one of Azure's voices. */
 export async function synthesizeWithAzureF0(
@@ -286,19 +298,23 @@ export async function synthesizeWithAzureF0(
   let status = 0;
   for (const [name, pace] of speed < SLOW ? [even] : [hd, even]) {
     const rate = Math.round((speed * (1 + pace / 100) - 1) * 100);
-    const answer = await ask(
-      `https://${env.AZURE_SPEECH_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`,
-      {
-        'Ocp-Apim-Subscription-Key': env.AZURE_SPEECH_KEY,
-        'Content-Type': 'application/ssml+xml',
-        'X-Microsoft-OutputFormat': AZURE_VOICE_FORMAT,
-        'User-Agent': 'TiloraAI/4.0',
-      },
-      `<speak version='1.0' xml:lang='${locale}'><voice name='${name}'><prosody rate='${rate < 0 ? '' : '+'}${rate}%'>${text}</prosody></voice></speak>`,
-      signal,
-    );
+    let isPaid = false;
+    const answer = await throughAzure((door) => {
+      ({ isPaid } = door);
+      return ask(
+        door.tts,
+        {
+          ...door.headers,
+          'Content-Type': 'application/ssml+xml',
+          'X-Microsoft-OutputFormat': AZURE_VOICE_FORMAT,
+          'User-Agent': 'TiloraAI/4.0',
+        },
+        `<speak version='1.0' xml:lang='${locale}'><voice name='${name}'><prosody rate='${rate < 0 ? '' : '+'}${rate}%'>${text}</prosody></voice></speak>`,
+        signal,
+      );
+    });
     if (answer.status === 200 && answer.body.byteLength > 0) {
-      azureVoiceTracker.recordUsage(params.text.length);
+      (isPaid ? paidVoiceTracker : azureVoiceTracker).recordUsage(params.text.length);
       return answer.body;
     }
     status = answer.status;

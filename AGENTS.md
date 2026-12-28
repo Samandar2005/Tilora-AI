@@ -89,7 +89,7 @@
 * `apps/api/src/audio/speechRhythm.ts` — Javobdagi pauzalar va gapirish tezligini ovozning o'zidan o'lchash
 * `apps/api/src/services/spokenAnswer.ts` — Ovozli javobni matn, sur'at va tushunarlilikka aylantirish (imtihon va uy vazifasi uchun umumiy)
 * `apps/api/src/routes/routeKit.ts` — Yangi endpointlar alohida `routes/*.ts` fayllarida yoziladi, umumiy narsalarni (kirish, kvota, AI zanjirlari) shu beradi
-* `apps/api/src/integrations/azureF0.ts` & `accentAnalyzer.ts` — Azure F0 (85% chegarada Gemini Native Audio ga o'tadi). Ovozni eshitadigan xizmat bo'lmasa ball berilmaydi (`503 PRONUNCIATION_UNAVAILABLE`). Bepul F0 bir vaqtda bitta ovozni tinglaydi, qolganini 429 bilan rad etadi: Azure'ga ovoz faqat `whenAzureIsFree` navbati orqali yuboriladi (`AZURE_SPEECH_AT_ONCE`)
+* `apps/api/src/integrations/azureDoor.ts` (Azure Speech'ga yo'l: pullik xizmat kalitsiz, bepuli zaxira), `azureF0.ts` & `accentAnalyzer.ts` — Azure F0 (85% chegarada Gemini Native Audio ga o'tadi). Ovozni eshitadigan xizmat bo'lmasa ball berilmaydi (`503 PRONUNCIATION_UNAVAILABLE`). Bepul F0 bir vaqtda bitta ovozni tinglaydi, qolganini 429 bilan rad etadi: Azure'ga ovoz faqat `whenAzureIsFree` navbati orqali yuboriladi (`AZURE_SPEECH_AT_ONCE`)
 * `apps/api/src/integrations/sttRouter.ts`, `ttsRouter.ts`, `r2Cache.ts` — STT/TTS fallback (birinchi Azure HD ovozi, uning ulanishi ochiq turadi: `azureF0.ts` dagi `askOverKeptConnection`; RAM kesh, `gemini-3.8-flash-lite-tts` <-> `gemini-3.8-flash-tts`, `401/403` cooldown) va Cloudflare R2 kesh
 * `apps/api/src/services/quotaGuard.ts`, & `accountService.ts` — Toshkent (`UTC+5`) kunlik kvota guard, akkaunt/profil/CEFR progression va faqat lokal (`APP_ENV=development` + `SEED_PRO_PASSWORD`) seed PRO akkaunt (`samandar_pro`)
 * `apps/api/src/store/tiloraStore.ts` — `PrismaTiloraStore`, `InMemoryTiloraStore` va zero-DB dev uchun diskka matnli chat/profil saqlovchi `FileBackedTiloraStore`
@@ -460,4 +460,10 @@ flutter build appbundle --release --dart-define=API_BASE_URL=https://<API_DOMENI
   * Limit tugasa yoki ovoz ishlamasa, qo'ng'iroq uzilmasdan jonli modelning o'z ovoziga o'tadi (`switchToNative`, suhbatni `callSoFar` bilan biladi) va oxirigacha shunda qoladi. Inglizcha qo'ng'iroq o'zgarmagan.
   * Haqiqiy AI bilan qo'ng'iroqda o'lchandi: javob 2,6-4 s (Google band va `flash-lite` limiti tugagan paytda), jonli modelda 1-1,1 s; gap bo'linganda 0,24 s da to'xtadi.
   * Tekshiruvlar: API `587/587` (bazaga bog'liq 20 tasidan tashqari; sxema o'zgarmagan), TMA `171/171`, `stress:50` `50/50`.
+* **[Yakunlandi] 50-Bosqich (Azure Krediti: Pullik Ovoz Xizmati, Kalitsiz):**
+  * Egasi qolgan Azure kreditini (2026-yil 29-dekabrda $197, 2027-yil 24-yanvargacha) ilovaga ishlatishni so'radi. Pullik `S0` Speech xizmati ochildi (`AZURE_SPEECH_ENDPOINT`): inglizcha HD ovozlar va talaffuz bahosida oylik limit va "bittadan" navbat yo'q (4 ta baho bir vaqtda 0,8 s).
+  * **Qoida (buzilmasin):** unga kalit ishlatilmaydi: server o'z guvohnomasi (managed identity) bilan kiradi va faqat shu xizmatdan foydalana oladi (`Cognitive Services Speech User`). Hamma so'rov `throughAzure` (`integrations/azureDoor.ts`) orqali o'tadi: pullik xizmatga kirib bo'lmasa (401/403/429/5xx yoki Azure'dan tashqarida), eski bepul kalit ishlaydi, shuning uchun kredit tugasa ham ilova to'xtamaydi.
+  * Xarajat chegarasi: `AZURE_PAID_TTS_MONTHLY_CHARS` (4 mln belgi, ko'pi bilan ~$88). Kreditdan taxminan $35 serverning o'ziga kerak.
+  * Azure'ning 212 ta ovozi o'zbekchani biladi (`voices/list` dagi `SecondaryLocaleList`), birinchi tovush 0,1-0,4 s. O'zbekcha ovozni egasi hali tanlamagan.
+  * Tekshiruvlar: API `592/592` (bazaga bog'liq 20 tasidan tashqari; sxema o'zgarmagan), TMA `171/171`, `stress:50` `50/50`.
 * **[Kutilmoqda — Yuridik bosqich]** Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

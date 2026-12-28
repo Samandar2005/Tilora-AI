@@ -22,6 +22,7 @@ import {
   AZURE_PRONUNCIATION_MAX_SEC,
   azureQuotaTracker,
   isAzureF0Configured,
+  isAzureListeningUsedUp,
   type AzureF0QuotaTracker,
   type MeasuredPronunciation,
   type MeasuredWord,
@@ -409,7 +410,7 @@ export async function analyzeAccent(params: {
   const sessionUuid = params.sessionUuid ?? createAnonymousSessionUuid();
   const tracker = params.quotaTracker ?? azureQuotaTracker;
 
-  if (isAzureF0Configured() && !tracker.isNearMonthlyLimit()) {
+  if (isAzureF0Configured() && !isAzureListeningUsedUp(tracker)) {
     try {
       const measured = await measureWithAzure(params);
       if (!measured) throw new NoSpeechError();
@@ -464,7 +465,7 @@ export async function rateVoice(params: {
   uiLang: UiLang;
   sessionUuid: string;
 }): Promise<VoiceRating> {
-  if (isAzureF0Configured() && !azureQuotaTracker.isNearMonthlyLimit()) {
+  if (isAzureF0Configured() && !isAzureListeningUsedUp()) {
     try {
       const measured = await assessPronunciationWithAzureF0({
         wavBuffer: params.wav,
@@ -522,7 +523,7 @@ export async function measureSounds(params: {
     words.flatMap((w) =>
       w.sounds.flatMap((s) => (s.ruleId ? [{ ruleId: s.ruleId, score: s.score }] : [])),
     );
-  if (isAzureF0Configured() && !azureQuotaTracker.isNearMonthlyLimit()) {
+  if (isAzureF0Configured() && !isAzureListeningUsedUp()) {
     try {
       const measured = await assessPronunciationWithAzureF0({
         wavBuffer: params.wav,

@@ -201,12 +201,16 @@ const EnvSchema = z.object({
 
   AZURE_SPEECH_KEY: z.string().optional().default(''),
   AZURE_SPEECH_REGION: z.string().optional().default(''),
+  /** A paid Speech service that the server enters with its own identity: there is no key. */
+  AZURE_SPEECH_ENDPOINT: z.string().optional().default(''),
   /** Clips Azure may listen to at the same time: one with F0, up to a hundred with S0. */
   AZURE_SPEECH_AT_ONCE: z.coerce.number().int().positive().default(1),
   AZURE_F0_MONTHLY_LIMIT_SEC: z.coerce.number().int().positive().default(18000),
   AZURE_F0_SWITCH_THRESHOLD: z.coerce.number().min(0.1).max(1).default(0.85),
   /** Characters Azure's voices may read in a month; then the next service speaks. */
   AZURE_TTS_MONTHLY_CHARS: z.coerce.number().int().positive().default(500_000),
+  /** The same for the paid service: a million letters cost up to $22. */
+  AZURE_PAID_TTS_MONTHLY_CHARS: z.coerce.number().int().positive().default(4_000_000),
 
   KOKORO_TTS_URL: z.string().optional().default(''),
 

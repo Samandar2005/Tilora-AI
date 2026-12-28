@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { detectAudioContainer, transcodeToWavInRam } from '../audio/ramTranscoder.js';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
+import { throughAzure } from './azureDoor.js';
 import { isAzureF0Configured, whenAzureIsFree } from './azureF0.js';
 import { audioProviderCooldown, llmProviderCooldown } from './providerCooldown.js';
 import {
@@ -148,19 +149,19 @@ async function transcribeWithAzureF0(
     throw new ProviderNotConfiguredError('azure-f0-transcode-unavailable');
   }
 
-  const url = `https://${env.AZURE_SPEECH_REGION}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${AZURE_LOCALE[language]}`;
-
   try {
-    const res = await whenAzureIsFree(() =>
-      fetch(url, {
-        method: 'POST',
-        signal: AbortSignal.timeout(timeoutMs),
-        headers: {
-          'Ocp-Apim-Subscription-Key': env.AZURE_SPEECH_KEY,
-          'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=16000',
-        },
-        body: new Uint8Array(wavBuf),
-      }),
+    const res = await throughAzure(
+      (door) =>
+        fetch(`${door.stt}?language=${AZURE_LOCALE[language]}`, {
+          method: 'POST',
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: {
+            ...door.headers,
+            'Content-Type': 'audio/wav; codecs=audio/pcm; samplerate=16000',
+          },
+          body: new Uint8Array(wavBuf),
+        }),
+      whenAzureIsFree,
     );
 
     if (!res.ok) {
@@ -200,7 +201,9 @@ async function listenWithGemini(
   const { key } = getActiveGeminiKey(env);
   if (!key) throw new ProviderNotConfiguredError('gemini-listener');
 
-  const models = [...new Set([env.GEMINI_FLASH_LITE_MODEL, env.GEMINI_SPARE_MODEL])].filter(Boolean);
+  const models = [...new Set([env.GEMINI_FLASH_LITE_MODEL, env.GEMINI_SPARE_MODEL])].filter(
+    Boolean,
+  );
   const awake = models.filter((model) => !llmProviderCooldown.isCoolingDown(geminiRestKey(model)));
   const allRest = () => everyModelRests(llmProviderCooldown, 'Gemini', models.map(geminiRestKey));
   if (awake.length === 0) throw allRest() ?? new ProviderNotConfiguredError('gemini-listener');
@@ -232,7 +235,8 @@ async function listenWithGemini(
         },
         { maxRetries: 0 },
       );
-      if (!output_text?.trim()) throw new ProviderUnavailableError(`${model} said nothing`, { status: 502 });
+      if (!output_text?.trim())
+        throw new ProviderUnavailableError(`${model} said nothing`, { status: 502 });
       return output_text
         .replace(/\[[^\]]*\]/g, ' ')
         .replace(/\s+/g, ' ')
@@ -482,15 +486,18 @@ export async function transcribeWithFallback(params: {
     },
     {
       name: 'gemini-transcribe',
-      fn: (timeoutMs) => transcribeWithGemini(params.audioBuffer, params.mimeType, timeoutMs, language),
+      fn: (timeoutMs) =>
+        transcribeWithGemini(params.audioBuffer, params.mimeType, timeoutMs, language),
     },
     {
       name: 'deepgram-nova',
-      fn: (timeoutMs) => transcribeWithDeepgram(params.audioBuffer, params.mimeType, timeoutMs, language),
+      fn: (timeoutMs) =>
+        transcribeWithDeepgram(params.audioBuffer, params.mimeType, timeoutMs, language),
     },
     {
       name: 'groq-whisper',
-      fn: (timeoutMs) => transcribeWithGroqWhisper(params.audioBuffer, params.mimeType, timeoutMs, language),
+      fn: (timeoutMs) =>
+        transcribeWithGroqWhisper(params.audioBuffer, params.mimeType, timeoutMs, language),
     },
     {
       name: 'cloudflare-whisper',
@@ -498,7 +505,8 @@ export async function transcribeWithFallback(params: {
     },
     {
       name: 'azure-f0',
-      fn: (timeoutMs) => transcribeWithAzureF0(params.audioBuffer, params.mimeType, timeoutMs, language),
+      fn: (timeoutMs) =>
+        transcribeWithAzureF0(params.audioBuffer, params.mimeType, timeoutMs, language),
     },
     {
       name: 'fireworks-whisper',
