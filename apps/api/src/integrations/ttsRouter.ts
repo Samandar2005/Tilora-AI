@@ -354,6 +354,9 @@ export async function synthesizeGeminiTtsAudio(params: {
 
 /** The quicker one is also the one whose Uzbek was liked best. */
 export const UZBEK_READERS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+/** Whether nobody of them can read at the moment. */
+export const areUzbekReadersResting = (): boolean =>
+  UZBEK_READERS.every((model) => audioProviderCooldown.isCoolingDown(`tts:gemini-model:${model}`));
 /** Whoever has not begun after this is left behind. */
 const FIRST_PIECE_MS = 4_000;
 

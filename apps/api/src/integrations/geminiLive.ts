@@ -2,6 +2,7 @@ import { GoogleGenAI, Modality, type LiveServerMessage } from '@google/genai';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import type { AccentTarget } from '../domain/phonetics.js';
 import { castOf, type Speaker } from '../domain/voices.js';
+import type { OpenEars } from '../services/readingCall.js';
 import { ProviderNotConfiguredError, withDeadline } from './zeroBudgetRouter.js';
 
 /** What a live voice does, as it happens. Audio is 16-bit mono PCM: 16 kHz to it, 24 kHz from it. */
@@ -13,6 +14,8 @@ export interface LiveVoiceEvents {
   onHeard: (text: string) => void;
   onSaid: (text: string) => void;
   onTurnEnd: () => void;
+  /** The learner begins (`true`) or stops to speak. */
+  onActivity?: (isSpeaking: boolean) => void;
   onClosed: (reason: string) => void;
 }
 
@@ -40,8 +43,23 @@ const CONNECT_MS = 10_000;
 /** Learners stop to look for an English word; in one's own language a pause is shorter. */
 const PAUSE_MS = { en: 1_000, uz: 700 };
 
+/** It comes as `type`, whatever the library calls it. */
+function activityOf({ voiceActivity }: LiveServerMessage): string | undefined {
+  const { type, voiceActivityType } = (voiceActivity ?? {}) as {
+    type?: string;
+    voiceActivityType?: string;
+  };
+  return type ?? voiceActivityType;
+}
+
 function pass(message: LiveServerMessage, events: LiveVoiceEvents): void {
-  const content = message.serverContent;
+  const activity = activityOf(message);
+  if (activity === 'ACTIVITY_START') events.onActivity?.(true);
+  passContent(message, events);
+  if (activity === 'ACTIVITY_END') events.onActivity?.(false); // after the words that go with it
+}
+
+function passContent({ serverContent: content }: LiveServerMessage, events: LiveVoiceEvents): void {
   if (!content) return;
   if (content.interrupted) events.onInterrupted();
   if (content.inputTranscription?.text) events.onHeard(content.inputTranscription.text);
@@ -66,6 +84,26 @@ export const openGeminiLive: OpenLiveVoice = async (params, events) => {
     return openWith(second, params, events);
   }
 };
+
+/** Only listens. The model has to answer something, and nobody hears it. */
+export const openGeminiEars: OpenEars = ({ onHeard, onActivity, onClosed }) =>
+  openWith(
+    env.GEMINI_UZBEK_LIVE_MODEL,
+    {
+      system:
+        'You only listen. Somebody speaks Uzbek on the phone. Whatever is said, answer with the single word "ha" and nothing else.',
+      uzbekVoice: 'Aoede',
+    },
+    {
+      onAudio: () => undefined,
+      onInterrupted: () => undefined,
+      onHeard,
+      onSaid: () => undefined,
+      onTurnEnd: () => undefined,
+      onActivity,
+      onClosed,
+    },
+  );
 
 async function openWith(
   model: string,

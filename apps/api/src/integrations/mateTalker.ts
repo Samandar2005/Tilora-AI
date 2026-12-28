@@ -123,7 +123,7 @@ const OPTIONS = { jsonSchema: REPLY_SHAPE, timeoutMs: 6_000, totalBudgetMs: 24_0
 /** Google answers in a second or so, and when it is busy in five or more. */
 const PATIENCE_MS = 2_000;
 /** Those that write Uzbek well enough to step in then; much quicker, but Google writes it better. */
-const STAND_INS: LlmProviderName[] = ['groq-llama-3.3', 'cerebras-llama'];
+export const STAND_INS: LlmProviderName[] = ['groq-llama-3.3', 'cerebras-llama'];
 
 /** Asks for a line of the companion. Whoever talks does not wait for a service that is busy. */
 async function askForLine(

@@ -456,6 +456,8 @@ flutter build appbundle --release --dart-define=API_BASE_URL=https://<API_DOMENI
   * Endi sayt va botda xabarlarni avval o'qib beruvchi model aytadi (`UZBEK_READERS`: `flash-lite`, keyin `flash`), sayt uchun oqim bilan (`streamGeminiTts`, `stream: true`): birinchi tovush 0,35-0,43 s (jonli modelda 0,75-0,95 s). Ikkalasi ham bo'lmasa jonli model (`sayLine`), oxirida oddiy bepul ovoz. Ohang (`styleOf`) unga gapdan alohida beriladi, ovoz chiqarib aytilmaydi.
   * Har kimning bitta ovozi bor (`liveVoice`), `readVoice` va `talksFirst` olib tashlandi. Temurning `fenrir` ovozida aksent bor edi, egasi o'rniga `zubenelgenubi` ni tanladi.
   * **Limit:** bepul tarifda har model kuniga 10 ta, daqiqasiga 3 ta gap, ya'ni butun server uchun kuniga 20 ta; keyin aksentli jonli model gapiradi. Pullik tarifda 10 soniyalik gap $0.0015, 2027-yil 1-yanvardan $0.003.
-  * Jonli qo'ng'iroq (`/live`) hali ham `gemini-4-live` da: aksent unda qolgan.
-  * Tekshiruvlar: API `581/581` (bazaga bog'liq 20 tasidan tashqari; sxema o'zgarmagan), TMA `171/171`, `stress:50` `50/50`.
+  * O'zbekcha jonli qo'ng'iroq ham shu ovozda (`services/readingCall.ts`): `gemini-4-live` faqat eshitadi (`openGeminiEars`, `voiceActivity` orqali gap boshlangani va tugaganini bildiradi), javobni xabarlardagi AI o'ylaydi (1,2 soniyadan keyin Groq ham so'raladi), o'qib beruvchi model gapiradi. Jonli modeldan matnli javob olib bo'lmaydi, so'zlari esa gapirish tezligida keladi. Gap bo'linsa, faqat eshitilgan qismi suhbatga yoziladi.
+  * Limit tugasa yoki ovoz ishlamasa, qo'ng'iroq uzilmasdan jonli modelning o'z ovoziga o'tadi (`switchToNative`, suhbatni `callSoFar` bilan biladi) va oxirigacha shunda qoladi. Inglizcha qo'ng'iroq o'zgarmagan.
+  * Haqiqiy AI bilan qo'ng'iroqda o'lchandi: javob 2,6-4 s (Google band va `flash-lite` limiti tugagan paytda), jonli modelda 1-1,1 s; gap bo'linganda 0,24 s da to'xtadi.
+  * Tekshiruvlar: API `587/587` (bazaga bog'liq 20 tasidan tashqari; sxema o'zgarmagan), TMA `171/171`, `stress:50` `50/50`.
 * **[Kutilmoqda — Yuridik bosqich]** Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

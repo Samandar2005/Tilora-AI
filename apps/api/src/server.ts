@@ -29,7 +29,7 @@ import {
   type AccentTarget,
   type UiLang,
 } from './domain/phonetics.js';
-import { deliveryOf, MATE_TONES, matePersonOf } from './domain/mate.js';
+import { deliveryOf, MATE_PEOPLE, MATE_TONES, matePersonOf } from './domain/mate.js';
 import { PARTNER_IDS, partnerOf } from './domain/partners.js';
 import { averageByRule, type RuleScore } from './domain/sounds.js';
 import {
@@ -39,7 +39,7 @@ import {
   type AccentAnalysisResult,
 } from './integrations/accentAnalyzer.js';
 import { isAzureF0Configured } from './integrations/azureF0.js';
-import { openGeminiLive, type OpenLiveVoice } from './integrations/geminiLive.js';
+import { openGeminiEars, openGeminiLive, type OpenLiveVoice } from './integrations/geminiLive.js';
 import {
   computeSm2ReviewUpdate,
   reviewMoment,
@@ -58,7 +58,11 @@ import {
   synthesizeLocalizedCoachVoice,
 } from './integrations/liveVoiceCoach.js';
 import { NoSpeechError, transcribeWithFallback } from './integrations/sttRouter.js';
-import { synthesizeWithFallback } from './integrations/ttsRouter.js';
+import {
+  areUzbekReadersResting,
+  streamGeminiTts,
+  synthesizeWithFallback,
+} from './integrations/ttsRouter.js';
 import {
   generateWithFallback,
   getLlmProvidersStatusSnapshot,
@@ -77,6 +81,7 @@ import { registerSceneRoutes } from './routes/sceneRoutes.js';
 import { registerTalkRoutes } from './routes/talkRoutes.js';
 import { registerTelegramRoutes } from './routes/telegramRoutes.js';
 import { ClipPieces } from './services/clipPieces.js';
+import { callWithReader } from './services/readingCall.js';
 import { EarlyEars } from './services/earlyEars.js';
 import { UsualVoice } from './services/usualVoice.js';
 import { registerWordRoutes } from './routes/wordRoutes.js';
@@ -1418,7 +1423,19 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   registerCoachRoutes(app, kit);
   registerGroupRoutes(app, kit);
   registerSceneRoutes(app, kit);
-  registerLiveRoutes(app, kit, openLiveVoice);
+  registerLiveRoutes(
+    app,
+    kit,
+    deps.openLiveVoiceFn ??
+      callWithReader({
+        native: openGeminiLive,
+        ears: openGeminiEars,
+        generate: kit.generate,
+        read: streamGeminiTts,
+        mannerOf: (name) => MATE_PEOPLE.find((it) => it.liveVoice === name)?.manner ?? '',
+        isResting: areUzbekReadersResting,
+      }),
+  );
   registerSoundRoutes(app, kit);
   registerWordRoutes(app, kit);
   registerTelegramRoutes(app, kit, {

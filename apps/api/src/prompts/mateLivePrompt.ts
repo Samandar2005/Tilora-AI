@@ -18,6 +18,10 @@ const withoutPii = (text: string) => removePiiTokens(sanitizeTextForFreeAi(text)
 const linesOf = (lines: readonly MateLine[]) =>
   lines.map(({ role, text }) => `${role === 'user' ? 'They' : 'You'}: ${text}`).join('\n');
 
+/** For a voice that takes over in the middle of a call. When the line was not cut, nobody noticed. */
+export const callSoFar = (lines: readonly MateLine[], wasCut = false): string =>
+  `\nTHE CALL SO FAR${wasCut ? '. The line was cut for a moment and is back; it is still the same call' : ''}:\n${withoutPii(linesOf(lines))}\nGo on from here. Do not greet again.`;
+
 /** The Uzbek companion on the phone: the same person as in writing, but one that can be interrupted. */
 export function buildMateLivePrompt(params: {
   meeting: Meeting;
@@ -47,11 +51,7 @@ HOW TO TALK:
 LIMITS:
 ${limitsOf(setting)}${lastTimeOf(meeting) && before.length === 0 ? `\n${lastTimeOf(meeting)}` : ''}${
     before.length > 0 ? `\nWHAT YOU TWO HAVE WRITTEN BEFORE THIS CALL:\n${linesOf(before)}` : ''
-  }${
-    soFar.length > 0
-      ? `\nTHE CALL SO FAR. The line was cut for a moment and is back; it is still the same call:\n${linesOf(soFar)}\nGo on from here. Do not greet again.`
-      : ''
-  }`;
+  }${soFar.length > 0 ? callSoFar(soFar, true) : ''}`;
   const begin =
     before.length > 0
       ? '[The call has just been answered. You were in the middle of a talk: go on with it in one or two sentences, without greeting.]'
