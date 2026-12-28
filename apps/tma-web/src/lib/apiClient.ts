@@ -982,7 +982,7 @@ export const recapMate = (
 /** A line of a companion while it is being spoken: 16-bit samples at 24 kHz. */
 export const sayAsTalking = (
   token: string,
-  line: { text: string; person: string; tone?: MateTone },
+  line: { text: string; person: string },
   signal: AbortSignal,
 ): Promise<Response> =>
   send('/api/v1/mate/say', { method: 'POST', body: JSON.stringify(line), signal }, token);

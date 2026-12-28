@@ -166,8 +166,8 @@ const spokenLines = new Map<string, ArrayBuffer[]>();
 const LINES_KEPT = 12;
 
 /** Says a line with a voice that talks, heard while it is still speaking. `false` when it is away. */
-async function talk({ token, text, person, tone }: UzbekLine, mine: Turn): Promise<boolean> {
-  const key = `${person}|${tone}|${text}`;
+async function talk({ token, text, person }: UzbekLine, mine: Turn): Promise<boolean> {
+  const key = `${person}|${text}`;
   const known = spokenLines.get(key);
   const leaving = new AbortController();
   void mine.ended.then(() => leaving.abort());
@@ -181,7 +181,7 @@ async function talk({ token, text, person, tone }: UzbekLine, mine: Turn): Promi
   try {
     if (known) for (const piece of known) player.play(piece);
     else {
-      const res = await sayAsTalking(token, { text, person, tone }, leaving.signal);
+      const res = await sayAsTalking(token, { text, person }, leaving.signal);
       const reader = res.body?.getReader();
       let half = new Uint8Array(0); // a sample may be cut in two on its way
       while (reader) {

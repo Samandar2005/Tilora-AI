@@ -448,6 +448,7 @@ flutter build appbundle --release --dart-define=API_BASE_URL=https://<API_DOMENI
   * O'zbekcha jonli suhbatda gap 0,7 soniya jimlikdan keyin tugaydi (inglizchada 1 soniya qoldi).
   * Botda matn tugmalari bilan darhol keladi, ovoz tayyor bo'lgach alohida keladi.
   * Topilgan xato: `gemini-4-live` tayyor gapni o'qiyotganda ba'zan o'z ko'rsatmasini ovoz chiqarib aytardi ("samimiy ohangda aytaman..."). Uning so'zlari ovozdan 0,8 soniya kech kelsa, u adashgan bo'ladi. `uzbekReader.ts` shunday ovozni eshittirmasdan to'xtatadi (`isOnLine`), gapni ikkinchi model aytadi; ortiqcha yoki takroriy davomi ham kesiladi. Jonli qo'ng'iroqda bu xato uchramadi.
-  * **Qoida (buzilmasin):** ovozga beriladigan buyruq matni o'zgartirilsa, kamida 15 ta gap haqiqiy AI bilan aytirib, eshitib tekshiriladi: kayfiyatni alohida yuborish va qisqaroq ko'rsatma gaplarni buzgan (ovozni oldindan ochish shu sabab qo'yilmadi).
+  * Xatoning sababi: buyruqda ohang haqida gapirilsa (fe'li, kayfiyati, "do'stdek"), model shuni ovoz chiqarib aytadi: 16 gapdan 4 tasida, bitta kayfiyat so'zi bilan ham 64 tadan 2 tasida. Hozirgi eng qisqa buyruq bilan (`ORDER`) 64 tadan birortasida ham yo'q; kayfiyatni model gapning o'zidan oladi. Himoya ehtiyot uchun qoldi.
+  * **Qoida (buzilmasin):** `ORDER` ga ohang yoki xarakter haqida hech narsa qo'shilmaydi. U yoki `gemini-4-live` o'zgartirilsa, kamida 60 ta gap haqiqiy AI bilan aytirib tekshiriladi.
   * Tekshiruvlar: API `580/580` (bazaga bog'liq 20 tasidan tashqari; sxema o'zgarmagan), TMA `171/171`, `stress:50` `50/50`.
 * **[Kutilmoqda — Yuridik bosqich]** Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

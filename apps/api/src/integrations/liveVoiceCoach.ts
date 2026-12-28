@@ -198,7 +198,7 @@ export async function synthesizeLocalizedCoachVoice(params: {
     const talk = async () => ({
       buffer: await clipAsTalking(openGeminiLive, {
         text,
-        voice: { ...actor, voiceName: actor.talkingVoice },
+        voiceName: actor.talkingVoice,
       }),
       mimeType: 'audio/wav',
       provider: 'gemini-live',

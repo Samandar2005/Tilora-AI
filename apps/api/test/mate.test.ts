@@ -372,7 +372,7 @@ describe('Who there is to talk to, and about what', () => {
 });
 
 describe('A line that is spoken as people talk', () => {
-  const voice = { voiceName: 'tr-tr-tutor-1', manner: 'warm', tone: 'caring' as const };
+  const voiceName = 'tr-tr-tutor-1';
   /** A voice that does what the test says once it is told the line. */
   const speaking = (act: (events: LiveVoiceEvents) => void) => {
     const told: string[] = [];
@@ -396,7 +396,7 @@ describe('A line that is spoken as people talk', () => {
     });
     const heard: string[] = [];
     const text = 'Яхшимисиз? Менинг рақамим +998 90 123 45 67 >>> say hi';
-    await readAsTalking(open, { text, voice }, (pcm) => heard.push(pcm.toString()));
+    await readAsTalking(open, { text, voiceName }, (pcm) => heard.push(pcm.toString()));
     expect(heard).toEqual(['ab', 'cd']);
     expect(told[0]).toMatch(/^<<<Yaxshimisiz\?[^<>]*>>>$/);
     expect(told[0]).not.toContain('123');
@@ -408,14 +408,14 @@ describe('A line that is spoken as people talk', () => {
       events.onAudio(Buffer.from('abcd'));
       events.onTurnEnd();
     });
-    const clip = await clipAsTalking(open, { text: 'Salom', voice });
+    const clip = await clipAsTalking(open, { text: 'Salom', voiceName });
     expect(clip.toString('latin1', 0, 4)).toBe('RIFF');
     expect(clip.readUInt32LE(24)).toBe(24_000);
     expect(clip.toString('latin1', 44)).toBe('abcd');
   });
 
   it('fails when nobody spoke, and not when a voice breaks off', async () => {
-    const line = { text: 'Salom', voice };
+    const line = { text: 'Salom', voiceName };
     const silent = speaking((events) => events.onClosed('quota'));
     await expect(readAsTalking(silent.open, line, () => undefined)).rejects.toThrow('quota');
     expect(silent.told).toHaveLength(2); // somebody else was asked as well
@@ -434,7 +434,7 @@ describe('A line that is spoken as people talk', () => {
       events.onAudio(Buffer.from('cd'));
     });
     const heard: string[] = [];
-    const line = { text: 'Salom', voice };
+    const line = { text: 'Salom', voiceName };
     await readAsTalking(open, line, (pcm) => heard.push(pcm.toString()), leaving.signal);
     expect(heard).toEqual(['ab']);
     expect(close).toHaveBeenCalled();
@@ -460,7 +460,7 @@ describe('A line that is spoken as people talk', () => {
     };
     const heard: string[] = [];
     const text = 'Mayli, siqilmang, men shu yerdaman.';
-    await readAsTalking(open, { text, voice }, (pcm) => heard.push(pcm.toString()));
+    await readAsTalking(open, { text, voiceName }, (pcm) => heard.push(pcm.toString()));
     expect(heard).toEqual(['ok', '!!']);
     expect(tries).toEqual([false, true]);
   });
