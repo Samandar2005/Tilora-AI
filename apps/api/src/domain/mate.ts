@@ -13,7 +13,8 @@ const uz = (latn: string, cyrl: string): UzText => ({ latn, cyrl });
 export const inScript = (text: UzText, uiLang: UiLang): string =>
   uiLang === 'uz_cyrl' ? text.cyrl : text.latn;
 
-export type MatePersonId = 'zilola' | 'temur';
+export type MatePersonId =
+  'zilola' | 'temur' | 'jahongir' | 'malika' | 'anvar' | 'nargiza' | 'sardor' | 'shahzoda';
 
 /** Somebody to talk to in Uzbek. Things stand for them, never faces. */
 export interface MatePerson {
@@ -24,6 +25,13 @@ export interface MatePerson {
   about: Record<UiLang, string>;
   /** Who they are, for the AI. */
   character: string;
+  /** How they sound, for a voice that can act. */
+  manner: string;
+  /** Their voice in a live talk, by the name Google gives it. */
+  liveVoice: string;
+  /** What makes them out of the only two free Uzbek voices: percent faster, and hertz higher. */
+  pace: number;
+  pitch: number;
 }
 
 export const MATE_PEOPLE: readonly MatePerson[] = [
@@ -40,6 +48,10 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     },
     character:
       'Zilola: warm and curious, loves books, old Samarkand and long talks over tea. She listens closely, asks about the reason behind an opinion and says her own view softly but clearly.',
+    manner: 'warm, bright and attentive',
+    liveVoice: 'Aoede',
+    pace: 0,
+    pitch: 0,
   },
   {
     id: 'temur',
@@ -54,11 +66,150 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     },
     character:
       'Temur: lively and witty, loves football, history and new technology. He enjoys a good argument, says straight out when he disagrees, and laughs about himself.',
+    manner: 'lively and teasing, with a smile in it',
+    liveVoice: 'Fenrir',
+    pace: 4,
+    pitch: 0,
+  },
+  {
+    id: 'jahongir',
+    name: uz('Jahongir', 'Жаҳонгир'),
+    voice: 'man',
+    thing: 'scales',
+    about: {
+      uz_latn: 'Tarix va siyosatni chuqur biladi, vazmin',
+      uz_cyrl: 'Тарих ва сиёсатни чуқур билади, вазмин',
+      ru: 'Знает историю и политику, вдумчивый',
+      en: 'Knows history and politics, thoughtful',
+    },
+    character:
+      'Jahongir: a historian of politics and power. He looks for who gains from what, compares with what happened before, and is afraid of no question.',
+    manner: 'deep, weighty and unhurried, with a pause before what matters',
+    liveVoice: 'Sadaltager',
+    pace: -9,
+    pitch: -6,
+  },
+  {
+    id: 'malika',
+    name: uz('Malika', 'Малика'),
+    voice: 'woman',
+    thing: 'mic',
+    about: {
+      uz_latn: 'Dadil jurnalist, o‘tkir savollar beradi',
+      uz_cyrl: 'Дадил журналист, ўткир саволлар беради',
+      ru: 'Смелая журналистка, задаёт острые вопросы',
+      en: 'A bold journalist with sharp questions',
+    },
+    character:
+      'Malika: a bold journalist. She cuts through fine words, asks the question others avoid and does not let a vague answer pass.',
+    manner: 'quick, clear and insistent; the voice goes up at a question',
+    liveVoice: 'Zephyr',
+    pace: 9,
+    pitch: 6,
+  },
+  {
+    id: 'anvar',
+    name: uz('Anvar ota', 'Анвар ота'),
+    voice: 'man',
+    thing: 'notebook',
+    about: {
+      uz_latn: 'Ko‘pni ko‘rgan donishmand, maqollarga boy',
+      uz_cyrl: 'Кўпни кўрган донишманд, мақолларга бой',
+      ru: 'Мудрый старец, сыплет пословицами',
+      en: 'A wise old man, rich in proverbs',
+    },
+    character:
+      'Anvar ota: a wise old man who measures things by a long life. He is never in a hurry, puts a proverb where it fits and teases the young kindly.',
+    manner: 'slow, warm and gravelly, like a grandfather',
+    liveVoice: 'Algenib',
+    pace: -14,
+    pitch: -14,
+  },
+  {
+    id: 'nargiza',
+    name: uz('Nargiza', 'Наргиза'),
+    voice: 'woman',
+    thing: 'bubbles',
+    about: {
+      uz_latn: 'Mayin, hamdard, ko‘nglingizni tushunadi',
+      uz_cyrl: 'Майин, ҳамдард, кўнглингизни тушунади',
+      ru: 'Мягкая, понимает, что у вас на душе',
+      en: 'Gentle, understands how you feel',
+    },
+    character:
+      'Nargiza: she knows people’s hearts well. She hears what is felt behind the words, names it gently and helps to put thoughts in order.',
+    manner: 'soft, low and very calm',
+    liveVoice: 'Sulafat',
+    pace: -9,
+    pitch: -8,
+  },
+  {
+    id: 'sardor',
+    name: uz('Sardor', 'Сардор'),
+    voice: 'man',
+    thing: 'coins',
+    about: {
+      uz_latn: 'G‘ayratli tadbirkor, pul va biznes ustasi',
+      uz_cyrl: 'Ғайратли тадбиркор, пул ва бизнес устаси',
+      ru: 'Энергичный предприниматель, знает толк в деле',
+      en: 'An energetic businessman',
+    },
+    character:
+      'Sardor: he thinks like a man of business: what it costs, what it brings, what to do tomorrow. He has no patience with excuses and catches fire at an idea.',
+    manner: 'energetic, loud and full of drive',
+    liveVoice: 'Puck',
+    pace: 9,
+    pitch: 8,
+  },
+  {
+    id: 'shahzoda',
+    name: uz('Shahzoda', 'Шаҳзода'),
+    voice: 'woman',
+    thing: 'cap',
+    about: {
+      uz_latn: 'Quvnoq talaba, hazil va yangiliklar',
+      uz_cyrl: 'Қувноқ талаба, ҳазил ва янгиликлар',
+      ru: 'Весёлая студентка, шутки и новости',
+      en: 'A cheerful student, jokes and news',
+    },
+    character:
+      'Shahzoda: playful and curious, at home in music, films, social networks and everything new. She laughs easily and says what the young really think.',
+    manner: 'fast, bright and playful, with laughter in it',
+    liveVoice: 'Leda',
+    pace: 11,
+    pitch: 16,
   },
 ];
 
+/** The mobile app has room for these two only. */
+export const FIRST_PEOPLE = MATE_PEOPLE.slice(0, 2);
+
 export const matePersonOf = (id: string): MatePerson =>
   MATE_PEOPLE.find((person) => person.id === id) ?? MATE_PEOPLE[0];
+
+/** How a line is said: percent faster, and hertz higher, than the companion usually speaks. */
+const TONES = {
+  calm: { pace: 0, pitch: 0 },
+  cheerful: { pace: 6, pitch: 12 },
+  excited: { pace: 12, pitch: 18 },
+  caring: { pace: -9, pitch: -4 },
+  thoughtful: { pace: -12, pitch: -8 },
+  firm: { pace: -3, pitch: -14 },
+  ironic: { pace: -5, pitch: 7 },
+} as const;
+export type MateTone = keyof typeof TONES;
+export const MATE_TONES = Object.keys(TONES) as [MateTone, ...MateTone[]];
+
+/** The voice of a line, for the Uzbek voices. */
+export function deliveryOf(person: MatePerson, tone: MateTone = 'calm') {
+  return {
+    voice: person.voice,
+    pace: person.pace + TONES[tone].pace,
+    pitch: person.pitch + TONES[tone].pitch,
+    /** For the voice that stands in for them, and can act. */
+    standIn: { voiceName: person.liveVoice, manner: `${person.manner}; now ${tone}` },
+  };
+}
 
 export const MATE_MODES = ['free', 'opinion', 'debate'] as const;
 export type MateMode = (typeof MATE_MODES)[number];
@@ -136,6 +287,60 @@ export const DEBATE_TOPICS: readonly UzText[] = [
   uz('Bolaga cho‘ntak puli berish kerak', 'Болага чўнтак пули бериш керак'),
 ];
 
+/** Where people argue in earnest: power, faith, law. For talks in which no subject is closed. */
+const OPEN_OPINIONS: readonly UzText[] = [
+  uz('Korrupsiya nega yo‘qolmaydi?', 'Коррупция нега йўқолмайди?'),
+  uz('So‘z erkinligining chegarasi bormi?', 'Сўз эркинлигининг чегараси борми?'),
+  uz(
+    'Odamlar nega siyosat haqida gapirishdan qo‘rqadi?',
+    'Одамлар нега сиёсат ҳақида гапиришдан қўрқади?',
+  ),
+  uz(
+    'Din va davlat munosabati qanday bo‘lishi kerak?',
+    'Дин ва давлат муносабати қандай бўлиши керак?',
+  ),
+  uz('Urushlar nega to‘xtamaydi?', 'Урушлар нега тўхтамайди?'),
+  uz(
+    'Sovet davri bizga nima berdi va nimani oldi?',
+    'Совет даври бизга нима берди ва нимани олди?',
+  ),
+  uz('Ajrashish uyatmi yoki huquqmi?', 'Ажрашиш уятми ёки ҳуқуқми?'),
+  uz('Yoshlar nega chet elga ketmoqchi?', 'Ёшлар нега чет элга кетмоқчи?'),
+];
+const OPEN_DEBATES: readonly UzText[] = [
+  uz(
+    'Davlat rahbari ikki muddatdan ortiq saylanmasligi kerak',
+    'Давлат раҳбари икки муддатдан ортиқ сайланмаслиги керак',
+  ),
+  uz(
+    'Ijtimoiy tarmoqlarni davlat cheklamasligi kerak',
+    'Ижтимоий тармоқларни давлат чекламаслиги керак',
+  ),
+  uz('O‘lim jazosi qaytarilishi kerak', 'Ўлим жазоси қайтарилиши керак'),
+  uz('Harbiy xizmat ixtiyoriy bo‘lishi kerak', 'Ҳарбий хизмат ихтиёрий бўлиши керак'),
+  uz('Boylar ko‘proq soliq to‘lashi kerak', 'Бойлар кўпроқ солиқ тўлаши керак'),
+  uz('Atom elektr stansiyasi qurish to‘g‘ri qaror', 'Атом электр станцияси қуриш тўғри қарор'),
+  uz(
+    'Ota-ona farzandining turmush qurishiga aralashmasligi kerak',
+    'Ота-она фарзандининг турмуш қуришига аралашмаслиги керак',
+  ),
+  uz('Maktabda jinsiy tarbiya darsi bo‘lishi kerak', 'Мактабда жинсий тарбия дарси бўлиши керак'),
+];
+/** Each kind in turn. The first ones keep their places: buttons in Telegram name them by number. */
+export const ALL_OPINIONS: readonly UzText[] = [...OPINION_TOPICS, ...OPEN_OPINIONS];
+export const ALL_DEBATES: readonly UzText[] = [...DEBATE_TOPICS, ...OPEN_DEBATES];
+
+/** Both kinds of topics side by side, so that neither has to be looked for. */
+export function mixed(topics: readonly UzText[]): UzText[] {
+  const open = [...OPEN_OPINIONS, ...OPEN_DEBATES].filter((topic) => topics.includes(topic));
+  const everyday = topics.filter((topic) => !open.includes(topic));
+  const out: UzText[] = [];
+  for (let i = 0; i < Math.max(open.length, everyday.length); i += 1) {
+    out.push(...everyday.slice(i, i + 1), ...open.slice(i, i + 1));
+  }
+  return out;
+}
+
 /** The same question for everybody on one day, another one on the next. */
 export function questionOfTheDay(dateKey: string): UzText {
   const day = Math.floor(Date.parse(`${dateKey}T00:00:00Z`) / 86_400_000);
@@ -180,10 +385,11 @@ export function chooseFacts(
   known: readonly MateFact[],
   found: readonly NewFact[],
   today: string,
+  most = MAX_NEW,
 ): { add: Array<Pick<MateFact, 'text' | 'date'>>; drop: string[] } {
   const drop = new Set(known.filter((fact) => isOver(fact, today)).map((fact) => fact.id));
   const add: Array<Pick<MateFact, 'text' | 'date'>> = [];
-  for (const { text: raw, date, replaces } of found.slice(0, MAX_NEW)) {
+  for (const { text: raw, date, replaces } of found.slice(0, most)) {
     const text = raw.trim();
     const old = known.filter((fact) => replaces.includes(fact.id));
     const isKnown = [

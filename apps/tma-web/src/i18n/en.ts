@@ -78,7 +78,10 @@ export const en: TranslationPack = {
   matePrivate: 'Do not remember',
   matePrivateSub: 'The talk is not saved and nothing about you is written down',
   matePrivateOn: 'This talk is not saved',
-  mateBegin: 'Start talking',
+  mateCall: 'Live talk',
+  mateWrite: 'Talk in messages',
+  mateOpen:
+    'Talk openly about anything: politics, faith, money, relationships. Each has a character and a tone of their own.',
   mateHistory: 'Earlier talks',
   mateHistoryEmpty: 'No talks yet.',
   mateFacts: 'What I know about you',

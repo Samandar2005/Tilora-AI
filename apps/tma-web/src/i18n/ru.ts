@@ -86,7 +86,10 @@ export const ru: TranslationPack = {
   matePrivate: 'Не запоминать',
   matePrivateSub: 'Беседа не сохранится, и о вас ничего не запишут',
   matePrivateOn: 'Эта беседа не сохраняется',
-  mateBegin: 'Начать беседу',
+  mateCall: 'Живой разговор',
+  mateWrite: 'Общаться сообщениями',
+  mateOpen:
+    'Говорите открыто о чём угодно: политика, вера, деньги, отношения. У каждого свой характер и тон.',
   mateHistory: 'Прошлые беседы',
   mateHistoryEmpty: 'Бесед пока нет.',
   mateFacts: 'Что я о вас знаю',

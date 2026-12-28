@@ -29,6 +29,7 @@ import {
   type AccentTarget,
   type UiLang,
 } from './domain/phonetics.js';
+import { deliveryOf, MATE_TONES, matePersonOf } from './domain/mate.js';
 import { PARTNER_IDS, partnerOf } from './domain/partners.js';
 import { averageByRule, type RuleScore } from './domain/sounds.js';
 import {
@@ -1119,6 +1120,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         text: z.string().min(1).max(600),
         uiLang: z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).default('uz_latn'),
         voice: z.enum(['woman', 'man']).default('woman'),
+        /** Somebody of the Uzbek companions, and how they say it. */
+        person: z.string().max(20).default(''),
+        tone: z.enum(MATE_TONES).catch('calm'),
       })
       .parse(req.body ?? {});
     await consumeForUser(claims, 'ttsRequestsUsed');
@@ -1128,6 +1132,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         text: body.text,
         uiLang: body.uiLang,
         voice: body.voice,
+        ...(body.person ? deliveryOf(matePersonOf(body.person), body.tone) : {}),
       });
       return {
         audioBase64: voice.buffer.toString('base64'),

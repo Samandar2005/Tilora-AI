@@ -1,4 +1,4 @@
-import type { AccentTarget, Speaker, UiLang } from '../types.ts';
+import type { AccentTarget, MateTone, Speaker, UiLang } from '../types.ts';
 import { synthesizeSpeechWithMeta, synthesizeUzbekCoachSpeech } from './apiClient.ts';
 import { speechParts } from './sentences.ts';
 
@@ -133,15 +133,17 @@ export async function playUzbek(params: {
   token: string;
   text: string;
   uiLang: UiLang;
-  voice: 'woman' | 'man';
+  /** Who of the companions says it, and how. */
+  person: string;
+  tone?: MateTone;
 }): Promise<void> {
   if (!params.text.trim()) return;
   const mine = takeTurn();
-  const { token, voice } = params;
+  const { token, person, tone } = params;
   // Only the script matters: in the Russian interface a Russian voice would read it
   const uiLang = params.uiLang === 'uz_cyrl' ? 'uz_cyrl' : 'uz_latn';
   const clips = speechParts(params.text).map((text) =>
-    synthesizeUzbekCoachSpeech({ token, text, uiLang, voice }),
+    synthesizeUzbekCoachSpeech({ token, text, uiLang, person, tone }),
   );
   for (const clip of clips) clip.catch(() => undefined); // looked at when its turn comes
   const readAll = async () => {

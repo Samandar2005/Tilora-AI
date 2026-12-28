@@ -24,7 +24,10 @@ export interface LiveVoice {
 }
 
 export type OpenLiveVoice = (
-  params: { system: string; targetAccent: AccentTarget; speaker: Speaker },
+  /** An English speaker, or by the name of its voice somebody who speaks Uzbek. */
+  params: { system: string } & (
+    { targetAccent: AccentTarget; speaker: Speaker } | { uzbekVoice: string }
+  ),
   events: LiveVoiceEvents,
 ) => Promise<LiveVoice>;
 
@@ -49,6 +52,7 @@ export const openGeminiLive: OpenLiveVoice = async (params, events) => {
   const { key } = getActiveGeminiKey(env);
   if (!key) throw new ProviderNotConfiguredError('gemini-live');
   const ai = new GoogleGenAI({ apiKey: key, httpOptions: { apiVersion: 'v1beta' } });
+  const isUzbek = 'uzbekVoice' in params;
   let isOpen = true;
   let isReady = false;
   let refuse: (err: Error) => void = () => undefined;
@@ -61,9 +65,13 @@ export const openGeminiLive: OpenLiveVoice = async (params, events) => {
       responseModalities: [Modality.AUDIO],
       systemInstruction: params.system,
       speechConfig: {
-        languageCode: params.targetAccent === 'UK' ? 'en-GB' : 'en-US',
+        languageCode: isUzbek ? 'uz-UZ' : params.targetAccent === 'UK' ? 'en-GB' : 'en-US',
         voiceConfig: {
-          prebuiltVoiceConfig: { voiceName: castOf(params.targetAccent, params.speaker).gemini },
+          prebuiltVoiceConfig: {
+            voiceName: isUzbek
+              ? params.uzbekVoice
+              : castOf(params.targetAccent, params.speaker).gemini,
+          },
         },
       },
       inputAudioTranscription: {},

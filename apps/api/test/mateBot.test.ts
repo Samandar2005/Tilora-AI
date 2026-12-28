@@ -154,7 +154,7 @@ describe('The Uzbek companion in Telegram', () => {
     const bot = await setup();
     const menu = await bot.write('/suhbatdosh');
     expect(menu[0].payload.text).toContain('<b>Zilola</b>');
-    const other = await bot.tap(menu, copy.mateOther('Temur'));
+    const other = await bot.tap(menu, 'Temur');
     expect(other[0].payload.text).toContain('<b>Temur</b>');
     const [opening] = await bot.tap(other, copy.mateFree);
     expect(opening).toMatchObject({
@@ -164,6 +164,7 @@ describe('The Uzbek companion in Telegram', () => {
     expect(bot.said).toEqual([
       { text: 'Assalomu alaykum! Kun qanday?', uiLang: 'uz_latn', voice: 'man' },
     ]);
+    expect(other[0].method).toBe('editMessageText');
 
     const [answer] = await bot.write('Zo‘r, rahmat');
     expect(answer.payload.caption).toBe('Qiziq &lt;fikr&gt;!');

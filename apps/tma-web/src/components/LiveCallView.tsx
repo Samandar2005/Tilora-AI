@@ -4,7 +4,7 @@ import type { TranslationPack } from '../i18n/translations.ts';
 import { micText } from '../lib/errorText.ts';
 import { triggerHaptic } from '../lib/apiClient.ts';
 import { clock } from '../lib/exam.ts';
-import { LiveCall } from '../lib/liveCall.ts';
+import { LiveCall, type MateCall } from '../lib/liveCall.ts';
 import { stopActiveAudioPlayback } from '../lib/speechFallback.ts';
 import type { AccentTarget, DailyQuota, LiveCallEnd } from '../types.ts';
 import { Icon } from './Icon.tsx';
@@ -38,6 +38,7 @@ export function LiveCallView(props: {
   context?: string;
   scenarioSlug?: string;
   partner?: string;
+  mate?: MateCall;
   onQuotaUpdated: (q: DailyQuota) => void;
   onOpenWaitlist: () => void;
   /** Goes back; with the finished talk when there is one to look at. */
@@ -72,6 +73,7 @@ export function LiveCallView(props: {
         context: props.context,
         scenarioSlug: props.scenarioSlug,
         partner: props.partner,
+        mate: props.mate,
       },
       {
         onReady: (secondsLeft) => {
@@ -174,7 +176,7 @@ export function LiveCallView(props: {
   return (
     <div
       ref={boxRef}
-      className="call"
+      className={props.mate ? 'call in-uzbek' : 'call'}
       role="dialog"
       aria-modal="true"
       aria-label={`${t.liveTitle}: ${props.who}`}
@@ -204,7 +206,7 @@ export function LiveCallView(props: {
           />
         )}
       </div>
-      <div className="call-log" ref={logRef} role="log" lang="en">
+      <div className="call-log" ref={logRef} role="log" lang={props.mate ? 'uz' : 'en'}>
         {lines.map((line, i) => (
           <p key={`${i}:${line.who}`} className={`read ${line.who}`}>
             {line.text}
@@ -219,7 +221,7 @@ export function LiveCallView(props: {
           <>
             {end?.threadId && (
               <button type="button" className="btn primary" onClick={() => props.onLeave(end)}>
-                {end.turnsCount > 1 ? t.summaryOpen : t.goOn}
+                {end.turnsCount > 1 && !props.mate ? t.summaryOpen : t.goOn}
               </button>
             )}
             {!props.isPro && (end?.reason === 'limit' || end?.reason === 'pro') && (

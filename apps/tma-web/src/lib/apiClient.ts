@@ -32,6 +32,7 @@ import type {
   MateLine,
   MateRecap,
   MateSetting,
+  MateTone,
   MistakeFix,
   MistakeNotebook,
   Partner,
@@ -875,13 +876,20 @@ export async function synthesizeUzbekCoachSpeech(params: {
   token: string;
   text: string;
   uiLang: UiLang;
-  voice?: 'woman' | 'man';
+  /** Who of the companions says it, and how. */
+  person?: string;
+  tone?: MateTone;
 }): Promise<{ audioBase64: string; mimeType: string; provider: string }> {
   return apiRequest(
     '/api/v1/coach/speak-uz',
     {
       method: 'POST',
-      body: JSON.stringify({ text: params.text, uiLang: params.uiLang, voice: params.voice }),
+      body: JSON.stringify({
+        text: params.text,
+        uiLang: params.uiLang,
+        person: params.person,
+        tone: params.tone,
+      }),
     },
     params.token,
   );
@@ -890,21 +898,29 @@ export async function synthesizeUzbekCoachSpeech(params: {
 // --- The companion: talks in Uzbek ---
 
 export const fetchMate = (token: string, uiLang: UiLang): Promise<MateHome> =>
-  apiRequest(`/api/v1/mate?uiLang=${uiLang}`, { method: 'GET' }, token);
+  apiRequest(`/api/v1/mate?all=1&uiLang=${uiLang}`, { method: 'GET' }, token);
 
 interface MateAnswer {
   /** Empty when the talk is private: nothing of it is kept. */
   threadId: string;
   reply: string;
+  tone: MateTone;
   ideas: string[];
   quota: DailyQuota;
 }
+
+/** On the site no subject is closed. */
+const OPEN = { isOpen: true };
 
 export const openMate = (
   token: string,
   body: MateSetting & { isPrivate: boolean; uiLang: UiLang },
 ): Promise<MateAnswer> =>
-  apiRequest('/api/v1/mate/open', { method: 'POST', body: JSON.stringify(body) }, token);
+  apiRequest(
+    '/api/v1/mate/open',
+    { method: 'POST', body: JSON.stringify({ ...body, ...OPEN }) },
+    token,
+  );
 
 export async function sendMateTurn(
   token: string,
@@ -924,6 +940,7 @@ export async function sendMateTurn(
   if (clip) {
     const fields = {
       ...body,
+      isOpen: 'true',
       isPrivate: isPrivate ? 'true' : undefined,
       history: past.length > 0 ? JSON.stringify(past) : undefined,
     };
@@ -931,7 +948,7 @@ export async function sendMateTurn(
   }
   return apiRequest(
     path,
-    { method: 'POST', body: JSON.stringify({ ...body, isPrivate, history: past }) },
+    { method: 'POST', body: JSON.stringify({ ...body, ...OPEN, isPrivate, history: past }) },
     token,
   );
 }

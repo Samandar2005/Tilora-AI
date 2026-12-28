@@ -13,7 +13,8 @@ import {
 
 const Lang = z.enum(['uz_latn', 'uz_cyrl', 'ru', 'en']).optional();
 const IdParams = z.object({ id: z.string().min(1).max(80) });
-const Talk = z.object({
+/** What a talk with the companion is to be. */
+export const MateTalk = z.object({
   person: z.string().max(20).default(''),
   mode: z.enum(MATE_MODES).default('free'),
   side: z.enum(['for', 'against']).default('for'),
@@ -23,6 +24,7 @@ const Talk = z.object({
   isPrivate: z
     .preprocess((value) => value === true || value === 'true', z.boolean())
     .default(false),
+  isOpen: z.preprocess((value) => value === true || value === 'true', z.boolean()).default(false),
 });
 
 /** The companion: talks in Uzbek, for the sake of talking. */
@@ -31,13 +33,13 @@ export function registerMateRoutes(app: FastifyInstance, kit: RouteKit): void {
 
   app.get('/api/v1/mate', async (req) => {
     const user = await kit.requireUser(req);
-    const { uiLang } = z.object({ uiLang: Lang }).parse(req.query);
-    return mate.home(user, uiLang ?? user.uiLang);
+    const { uiLang, all } = z.object({ uiLang: Lang, all: z.string().optional() }).parse(req.query);
+    return mate.home(user, uiLang ?? user.uiLang, all === '1');
   });
 
   app.post('/api/v1/mate/open', async (req) => {
     const user = await kit.requireUser(req);
-    const body = Talk.parse(req.body ?? {});
+    const body = MateTalk.parse(req.body ?? {});
     if (body.mode !== 'free' && !body.topic) throw httpError(400, 'Mavzu tanlanmagan.', 'NO_TOPIC');
     return mate.open(user, { ...body, uiLang: body.uiLang ?? user.uiLang });
   });
@@ -49,7 +51,7 @@ export function registerMateRoutes(app: FastifyInstance, kit: RouteKit): void {
       ? await readClip(req, (fields) => sentClip(kit, user.id, fields))
       : null;
     const raw = (clip?.fields ?? req.body ?? {}) as Record<string, unknown>;
-    const body = Talk.extend({
+    const body = MateTalk.extend({
       threadId: z.string().max(80).default(''),
       text: z.string().trim().max(1500).default(''),
     }).parse(raw);

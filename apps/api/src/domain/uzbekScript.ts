@@ -37,18 +37,22 @@ const FROM_CYRILLIC = new Map(
  * the many kinds of apostrophes, which the voice and the eye stumble over.
  */
 export function tidyLatin(text: string): string {
-  return text
-    .replace(/[A-Za-zЀ-ӿ'‘’ʻʼ`]+/g, (word) =>
-      /[A-Za-z]/.test(word)
-        ? word.replace(/[Ѐ-ӿ]/g, (letter) => {
-            const small = letter.toLowerCase();
-            const latn = FROM_CYRILLIC.get(small) ?? letter;
-            return letter === small ? latn : latn.charAt(0).toUpperCase() + latn.slice(1);
-          })
-        : word,
-    )
-    .replace(/([oOgG])['‘’ʻʼ`](?=[A-Za-z])/g, '$1‘')
-    .replace(/([A-Za-z])['ʻʼ`](?=[A-Za-z])/g, '$1’');
+  return (
+    text
+      // Speech recognition now and then drops in a letter of Gujarati or Thai
+      .replace(/[^\P{L}\p{Script=Latin}\p{Script=Cyrillic}]+/gu, '')
+      .replace(/[A-Za-zЀ-ӿ'‘’ʻʼ`]+/g, (word) =>
+        /[A-Za-z]/.test(word)
+          ? word.replace(/[Ѐ-ӿ]/g, (letter) => {
+              const small = letter.toLowerCase();
+              const latn = FROM_CYRILLIC.get(small) ?? letter;
+              return letter === small ? latn : latn.charAt(0).toUpperCase() + latn.slice(1);
+            })
+          : word,
+      )
+      .replace(/([oOgG])['‘’ʻʼ`](?=[A-Za-z])/g, '$1‘')
+      .replace(/([A-Za-z])['ʻʼ`](?=[A-Za-z])/g, '$1’')
+  );
 }
 
 const ONLY_CYRILLIC: Record<string, string> = { э: 'e', ц: 'ts', щ: 'sh', ы: 'i', ь: '' };
@@ -63,4 +67,26 @@ export function toLatin(text: string): string {
       return letter === small ? latn : latn.charAt(0).toUpperCase() + latn.slice(1);
     }),
   );
+}
+
+/**
+ * Turns words into Cyrillic while they are still coming. The last word waits for its end: "s" may
+ * become "sh", and an "e" is written in two ways.
+ */
+export class ScriptStream {
+  private waiting = '';
+
+  push(piece: string): string {
+    const text = this.waiting + piece;
+    const cut = text.search(/[A-Za-z'‘’ʻʼ`]+$/);
+    this.waiting = cut < 0 ? '' : text.slice(cut);
+    return toCyrillic(cut < 0 ? text : text.slice(0, cut));
+  }
+
+  /** Whatever was still waiting. */
+  end(): string {
+    const rest = toCyrillic(this.waiting);
+    this.waiting = '';
+    return rest;
+  }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import '../mate.css';
 import { TRANSLATIONS, type TranslationPack } from '../i18n/translations.ts';
 import {
@@ -14,8 +14,10 @@ import {
   triggerHaptic,
 } from '../lib/apiClient.ts';
 import { startHandsFreeVadCapture, type HandsFreeVadController } from '../lib/audioRecorder.ts';
+import { clock } from '../lib/exam.ts';
 import type { SpokenClip } from '../lib/clipUpload.ts';
 import { errorText, micText } from '../lib/errorText.ts';
+import { split } from '../lib/split.tsx';
 import { playUzbek, stopActiveAudioPlayback } from '../lib/speechFallback.ts';
 import { useFollowEnd } from '../lib/useFollowEnd.ts';
 import { useSay } from '../lib/useSay.ts';
@@ -23,11 +25,12 @@ import type {
   AccentTarget,
   DailyQuota,
   HowToSay,
+  LiveCallEnd,
   MateFact,
   MateHome,
   MateMode,
-  MatePerson,
   MateSetting,
+  MateTone,
   UiLang,
 } from '../types.ts';
 import { KeepPhrase } from './Correction.tsx';
@@ -38,12 +41,16 @@ import { useSilkSignal } from './Silk.tsx';
 import { Arriving, ListenButton, Segmented } from './ui.tsx';
 import { VoiceDock } from './VoiceDock.tsx';
 
+const LiveCallView = split(() => import('./LiveCallView.tsx').then((m) => m.LiveCallView));
+
 type Phase = 'idle' | 'listening' | 'hearing' | 'thinking' | 'playing';
 
 interface Line {
   id: number;
   role: 'user' | 'ai';
   text: string;
+  /** How the companion says it. */
+  tone?: MateTone;
   /** What the companion remembered from it. */
   learned?: MateFact[];
   /** The same in English, once it was asked for. */
@@ -68,6 +75,11 @@ export function MateView(props: {
   token: string;
   uiLang: UiLang;
   targetAccent: AccentTarget;
+  isPro: boolean;
+  quota: DailyQuota | null;
+  /** Who was chosen in Telegram already. */
+  startPerson: string | null;
+  onOpenWaitlist: () => void;
   onBack: () => void;
   onQuotaUpdated: (quota: DailyQuota) => void;
   /** Goes on about the same thing with an English partner. */
@@ -90,6 +102,7 @@ export function MateView(props: {
   const [phase, setPhase] = useState<Phase>('idle');
   const [sheet, setSheet] = useState<'history' | 'facts' | 'recap' | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [calling, setCalling] = useState(false);
 
   const threadId = useRef('');
   const mic = useRef<HandsFreeVadController | null>(null);
@@ -128,7 +141,11 @@ export function MateView(props: {
 
   useEffect(() => {
     mounted.current = true;
-    void load().then((next) => next && setSetting((now) => ({ ...now, person: next.person })));
+    void load().then((next) => {
+      const wanted = next?.people.find(({ id }) => id === props.startPerson);
+      if (next) setSetting((now) => ({ ...now, person: wanted?.id ?? next.person }));
+    });
+    void LiveCallView.preload().catch(() => undefined);
     return () => {
       mounted.current = false;
       stopActiveAudioPlayback();
@@ -144,16 +161,16 @@ export function MateView(props: {
     setPhase(mic.current ? 'listening' : 'idle');
   };
 
-  const speak = async (text: string, who: MatePerson | undefined) => {
+  const speak = async (text: string, tone?: MateTone) => {
     mic.current?.pause();
     setPhase('playing');
-    await playUzbek({ token, text, uiLang, voice: who?.voice ?? 'woman' });
+    await playUzbek({ token, text, uiLang, person: setting.person, tone });
   };
 
-  const readAgain = async (text: string) => {
+  const readAgain = async ({ text, tone }: Line) => {
     if (busy.current) return;
     busy.current = true;
-    await speak(text, person);
+    await speak(text, tone);
     settle();
   };
 
@@ -172,10 +189,10 @@ export function MateView(props: {
       const answer = await openMate(token, { ...setting, isPrivate, uiLang });
       if (!mounted.current || mine !== talk.current) return;
       threadId.current = answer.threadId;
-      setLines([newLine('ai', answer.reply, { fresh: true })]);
+      setLines([newLine('ai', answer.reply, { tone: answer.tone, fresh: true })]);
       setIdeas(answer.ideas);
       props.onQuotaUpdated(answer.quota);
-      await speak(answer.reply, person);
+      await speak(answer.reply, answer.tone);
     } catch (err) {
       if (!mounted.current || mine !== talk.current) return;
       setProblem(errorText(err, t));
@@ -209,14 +226,14 @@ export function MateView(props: {
       setLines((prev) => [
         ...(prev ?? []).filter((line) => line.id !== typed?.id),
         newLine('user', answer.heard, { learned, fresh: !typed }),
-        newLine('ai', answer.reply, { fresh: true }),
+        newLine('ai', answer.reply, { tone: answer.tone, fresh: true }),
       ]);
       setFacts((prev) => [...learned, ...prev]);
       setIdeas(answer.ideas);
       props.onQuotaUpdated(answer.quota);
       triggerHaptic('light');
       // Whoever writes may be where nobody should hear it
-      if (words.clip) await speak(answer.reply, person);
+      if (words.clip) await speak(answer.reply, answer.tone);
       if (mine === talk.current) settle();
       return true;
     } catch (err) {
@@ -276,6 +293,33 @@ export function MateView(props: {
     void load();
   };
 
+  /** On the phone: from the first page, or in the middle of a talk. */
+  const call = async () => {
+    if (!props.isPro && !props.quota?.liveSecRemaining) return props.onOpenWaitlist();
+    if (props.quota?.liveSecRemaining === 0) return setProblem(t.liveLimit);
+    talk.current += 1;
+    busy.current = false;
+    stopActiveAudioPlayback();
+    await closeMic();
+    setPhase('idle');
+    setProblem(null);
+    setCalling(true);
+  };
+
+  /** What was said on the phone is written down now, and can be gone on with. */
+  const hungUp = async (end: LiveCallEnd | null) => {
+    setCalling(false);
+    if (!end?.threadId) return lines === null ? void load() : undefined;
+    await goOn(end.threadId);
+    const learned = end.learned ?? [];
+    if (learned.length === 0 || !mounted.current) return;
+    setFacts((prev) => [...learned, ...prev]);
+    setLines((prev) => {
+      const last = prev?.filter((line) => line.role === 'user').at(-1)?.id;
+      return prev?.map((line) => (line.id === last ? { ...line, learned } : line)) ?? null;
+    });
+  };
+
   const goOn = async (id: string) => {
     setSheet(null);
     setProblem(null);
@@ -333,6 +377,31 @@ export function MateView(props: {
   const { mode, topic } = setting;
   const heading = mode === 'debate' && lines ? `${t.mateDebate}: ${topic}` : topic || t.mateFree;
 
+  if (calling && person) {
+    return (
+      <Suspense fallback={<div className="call" />}>
+        <LiveCallView
+          token={token}
+          t={t}
+          targetAccent={props.targetAccent}
+          isPro={props.isPro}
+          who={[person.name, topic].filter(Boolean).join(' · ')}
+          mate={{
+            ...setting,
+            topic: topic.trim(),
+            threadId: lines ? threadId.current : '',
+            uiLang,
+            isPrivate,
+            isOpen: true,
+          }}
+          onQuotaUpdated={props.onQuotaUpdated}
+          onOpenWaitlist={props.onOpenWaitlist}
+          onLeave={(end) => void hungUp(end)}
+        />
+      </Suspense>
+    );
+  }
+
   return (
     <section className="talk mate" aria-label={t.mateTitle}>
       <header className="talk-head with-back">
@@ -356,6 +425,18 @@ export function MateView(props: {
           </h1>
         ) : (
           <h1 className="talk-topic">{t.mateTitle}</h1>
+        )}
+        {lines && !isPrivate && (
+          <button
+            type="button"
+            className="icon-btn brand"
+            aria-label={t.mateCall}
+            title={t.mateCall}
+            disabled={!isResting}
+            onClick={() => void call()}
+          >
+            <Icon name="phone" />
+          </button>
         )}
         {lines ? (
           said > 1 &&
@@ -424,7 +505,7 @@ export function MateView(props: {
                     className="icon-btn brand"
                     aria-label={`${t.listen}: ${line.text}`}
                     disabled={!isResting}
-                    onClick={() => void readAgain(line.text)}
+                    onClick={() => void readAgain(line)}
                   >
                     <Icon name="play" />
                   </button>
@@ -558,10 +639,22 @@ export function MateView(props: {
               type="button"
               className="btn primary dock-begin"
               disabled={!home || (mode !== 'free' && !topic.trim())}
+              onClick={() => void call()}
+            >
+              <Icon name="phone" />
+              {t.mateCall}
+              {props.quota && props.quota.liveSecRemaining > 0 && (
+                <small className="num">{clock(props.quota.liveSecRemaining)}</small>
+              )}
+            </button>
+            <button
+              type="button"
+              className="btn dock-begin"
+              disabled={!home || (mode !== 'free' && !topic.trim())}
               onClick={() => void begin()}
             >
               <Icon name="talk" />
-              {t.mateBegin}
+              {t.mateWrite}
             </button>
           </div>
         </div>
@@ -636,24 +729,24 @@ function MateStart(props: {
     <div className="feed-inner">
       <section>
         <h2 className="start-about">{t.partnerPickTitle}</h2>
-        <div className="partners">
-          {home.people.map((person) => (
-            <div key={person.id}>
-              <button
-                type="button"
-                className="who"
-                aria-pressed={person.id === setting.person}
-                onClick={() => onSetting({ person: person.id })}
-              >
-                <span className="partner-thing">
-                  <Model subject={{ solid: person.thing }} />
-                </span>
-                <strong>{person.name}</strong>
-                <span>{person.about}</span>
-              </button>
-            </div>
+        <div className="mate-people">
+          {home.people.map(({ id, name, thing }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={id === setting.person}
+              onClick={() => onSetting({ person: id })}
+            >
+              <span>
+                <Model subject={{ solid: thing }} />
+              </span>
+              <strong>{name}</strong>
+            </button>
           ))}
         </div>
+        <p className="mate-about" aria-live="polite">
+          {home.people.find(({ id }) => id === setting.person)?.about}
+        </p>
       </section>
 
       <section className="stack" style={{ gap: 14 }}>
@@ -713,6 +806,7 @@ function MateStart(props: {
             />
           </div>
         )}
+        <p className="small muted">{t.mateOpen}</p>
         <label className="mate-check">
           <input
             type="checkbox"

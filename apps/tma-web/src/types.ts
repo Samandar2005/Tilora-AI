@@ -73,6 +73,8 @@ export interface DailyQuota {
 
 export type MateMode = 'free' | 'opinion' | 'debate';
 export type MateSide = 'for' | 'against';
+/** How a line of the companion is said; the server knows what that sounds like. */
+export type MateTone = string;
 
 /** Somebody to talk to in Uzbek. */
 export interface MatePerson {
@@ -432,6 +434,8 @@ export interface LiveCallEnd {
   goalsDone: string[];
   /** The voice is being listened to; the conversation says a little later how it sounded. */
   isRating: boolean;
+  /** What the Uzbek companion has remembered from it. */
+  learned?: MateFact[];
   quota: DailyQuota | null;
 }
 

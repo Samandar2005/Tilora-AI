@@ -1,10 +1,14 @@
 import { weekdayOf, whenIs } from '../domain/learnerEvents.js';
 import {
   chooseFacts,
+  ALL_DEBATES,
+  ALL_OPINIONS,
   DEBATE_TOPICS,
+  FIRST_PEOPLE,
   inScript,
   isOver,
   MATE_PEOPLE,
+  mixed,
   matePersonOf,
   OPINION_TOPICS,
   presetOf,
@@ -22,6 +26,7 @@ import {
   lookBack,
   replyAsMate,
   type MateLine,
+  type Meeting,
   type MateReply,
   type MateSetting,
 } from '../integrations/mateTalker.js';
@@ -44,7 +49,7 @@ const RECENT_LINES = 16;
 const MAX_EARLIER = 25;
 const SHORT = 110;
 /** What is kept of one talk. */
-const MAX_LINES = 400;
+export const MAX_LINES = 400;
 const FACTS_FOR_AI = 40;
 
 /** What a new talk is to be. A talk that is kept has all this with it. */
@@ -56,6 +61,8 @@ export interface MateRequest {
   uiLang: UiLang;
   /** Nothing of the talk is kept, neither its lines nor what is said in them. */
   isPrivate: boolean;
+  /** No subject is closed. */
+  isOpen: boolean;
   /** Said in Telegram: the next message there goes on with this talk. */
   via?: 'bot';
 }
@@ -78,7 +85,7 @@ function cleaned(text: string): string {
   return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
 
-const titleOf = (topic: string, firstWords: string) =>
+export const titleOf = (topic: string, firstWords: string) =>
   shorten(topic || firstWords || 'Suhbat').slice(0, 118);
 
 /** When nobody can begin for the companion. */
@@ -99,8 +106,10 @@ function preparedLine(request: MateRequest): MateReply {
             'Assalomu alaykum! Bugun kuningiz qanday o‘tyapti?',
             'Ассалому алайкум! Бугун кунингиз қандай ўтяпти?',
           ];
-  return { reply: inScript({ latn, cyrl }, uiLang), ideas: [], remember: [] };
+  return { reply: inScript({ latn, cyrl }, uiLang), tone: 'cheerful', ideas: [], remember: [] };
 }
+
+const isAnswered = (thread: ChatThreadRecord) => thread.turnsJson.some((turn) => turn.heardText);
 
 /** Talks in Uzbek: about anything, about a question, or as a debate. */
 export function createMate(kit: RouteKit) {
@@ -108,7 +117,7 @@ export function createMate(kit: RouteKit) {
 
   const settingOf = async (
     user: UserRecord,
-    request: Pick<MateRequest, 'person' | 'mode' | 'side' | 'topic' | 'uiLang'>,
+    request: Pick<MateRequest, 'person' | 'mode' | 'side' | 'topic' | 'uiLang' | 'isOpen'>,
     now: Date,
   ): Promise<{ setting: MateSetting; facts: MateFact[] }> => {
     const today = getTashkentDateKey(now);
@@ -125,6 +134,7 @@ export function createMate(kit: RouteKit) {
         side: request.side,
         topic: request.topic,
         uiLang: request.uiLang,
+        isOpen: request.isOpen,
         today: `${today}, ${weekdayOf(today)}`,
         facts: facts.map(({ text, date }) => ({ text, when: date && whenIs(date, today) })),
         alsoKnown: (profile?.knownFacts ?? []).slice(0, 5),
@@ -138,6 +148,7 @@ export function createMate(kit: RouteKit) {
     seen: readonly MateFact[],
     found: MateReply['remember'],
     now: Date,
+    most?: number,
   ): Promise<MateFact[]> => {
     if (found.length === 0) return [];
     const { add, drop } = chooseFacts(
@@ -148,40 +159,55 @@ export function createMate(kit: RouteKit) {
         replaces: replaces.flatMap((n) => seen[n - 1]?.id ?? []),
       })),
       getTashkentDateKey(now),
+      most,
     );
     if (drop.length > 0) await store.deleteMateFacts(userId, drop);
     return store.addMateFacts(userId, add);
   };
 
-  /** Begins a talk; the companion says the first line. */
-  const open = async (user: UserRecord, request: MateRequest, now = new Date()) => {
-    const quota = await quotaGuard.consume(user.id, user.isPro, 'mateTurnsUsed');
-    const [{ setting }, threads] = await Promise.all([
+  /** What two people know of each other when a talk begins, and talks that nobody has answered. */
+  const meet = async (
+    user: UserRecord,
+    request: Parameters<typeof settingOf>[1],
+    now: Date,
+  ): Promise<{ meeting: Meeting; facts: MateFact[]; unanswered: ChatThreadRecord[] }> => {
+    const [{ setting, facts }, threads] = await Promise.all([
       settingOf(user, request, now),
       store.listChatThreads(user.id, 'mate', 12),
     ]);
-    const isAnswered = (thread: ChatThreadRecord) =>
-      thread.turnsJson.some((turn) => turn.heardText);
     const answered = threads.filter(isAnswered);
     const last = answered.at(0);
-    const today = getTashkentDateKey(now);
+    return {
+      facts,
+      unanswered: threads.filter((thread) => !isAnswered(thread)),
+      meeting: {
+        setting,
+        haveMet: answered.some((thread) => thread.partner === setting.person.id),
+        partOfDay: partOfDay(now),
+        lastTime: last
+          ? {
+              when: whenIs(getTashkentDateKey(new Date(last.updatedAt)), getTashkentDateKey(now)),
+              topic: last.customContext,
+              lines: last.turnsJson
+                .map((turn) => turn.heardText)
+                .filter(Boolean)
+                .slice(-4)
+                .map(shorten),
+            }
+          : null,
+      },
+    };
+  };
+
+  /** Begins a talk; the companion says the first line. */
+  const open = async (user: UserRecord, request: MateRequest, now = new Date()) => {
+    const quota = await quotaGuard.consume(user.id, user.isPro, 'mateTurnsUsed');
+    const { meeting, unanswered } = await meet(user, request, now);
+    const { setting } = meeting;
     const answer = await kit
       .refundOnFailure(user.id, { quota, metric: 'mateTurnsUsed', amount: 1 }, () =>
         beginAsMate({
-          setting,
-          haveMet: answered.some((thread) => thread.partner === setting.person.id),
-          partOfDay: partOfDay(now),
-          lastTime: last
-            ? {
-                when: whenIs(getTashkentDateKey(new Date(last.updatedAt)), today),
-                topic: last.customContext,
-                lines: last.turnsJson
-                  .map((turn) => turn.heardText)
-                  .filter(Boolean)
-                  .slice(-4)
-                  .map(shorten),
-              }
-            : null,
+          ...meeting,
           sessionUuid: createAnonymousSessionUuid(),
           generate: kit.generate,
         }),
@@ -208,7 +234,7 @@ export function createMate(kit: RouteKit) {
       });
       threadId = thread.id;
       // Talks nobody answered are not worth a place in the list
-      for (const { id } of threads.filter((thread) => !isAnswered(thread))) {
+      for (const { id } of unanswered) {
         await inThreadOrder(id, async () => {
           const old = await store.getChatThread(user.id, id);
           if (old && !isAnswered(old)) await store.deleteChatThread(user.id, id);
@@ -218,6 +244,7 @@ export function createMate(kit: RouteKit) {
     return {
       threadId,
       reply: answer.reply,
+      tone: answer.tone,
       ideas: answer.ideas,
       quota: await quotaGuard.getQuotaState(user.id, user.isPro),
     };
@@ -238,6 +265,7 @@ export function createMate(kit: RouteKit) {
             topic: thread.customContext,
             uiLang: asked.uiLang,
             isPrivate: false,
+            isOpen: asked.isOpen,
             via: asked.via,
           }
         : asked;
@@ -302,6 +330,7 @@ export function createMate(kit: RouteKit) {
           person: setting.person.id,
           heard,
           reply: answer.reply,
+          tone: answer.tone,
           ideas: answer.ideas,
           learned: [],
           quota,
@@ -341,6 +370,7 @@ export function createMate(kit: RouteKit) {
         person: setting.person.id,
         heard,
         reply: answer.reply,
+        tone: answer.tone,
         ideas: answer.ideas,
         learned,
         quota,
@@ -377,7 +407,14 @@ export function createMate(kit: RouteKit) {
   };
 
   /** Everything the first page of the companion shows. */
-  const home = async (user: UserRecord, uiLang: UiLang, now = new Date()) => {
+  const home = async (
+    user: UserRecord,
+    uiLang: UiLang,
+    /** Whether everybody and every subject is there, or what the mobile app knows. */
+    isWhole = false,
+    now = new Date(),
+  ) => {
+    const people = isWhole ? MATE_PEOPLE : FIRST_PEOPLE;
     const today = getTashkentDateKey(now);
     const [threads, facts, quota] = await Promise.all([
       store.listChatThreads(user.id, 'mate', 30),
@@ -385,8 +422,8 @@ export function createMate(kit: RouteKit) {
       quotaGuard.getQuotaState(user.id, user.isPro),
     ]);
     return {
-      person: matePersonOf(threads.at(0)?.partner ?? '').id,
-      people: MATE_PEOPLE.map(({ id, name, voice, thing, about }) => ({
+      person: (people.find(({ id }) => id === threads.at(0)?.partner) ?? people[0]).id,
+      people: people.map(({ id, name, voice, thing, about }) => ({
         id,
         voice,
         thing,
@@ -394,8 +431,12 @@ export function createMate(kit: RouteKit) {
         about: about[uiLang],
       })),
       question: inScript(questionOfTheDay(today), uiLang),
-      opinions: OPINION_TOPICS.map((topic) => inScript(topic, uiLang)),
-      debates: DEBATE_TOPICS.map((topic) => inScript(topic, uiLang)),
+      opinions: (isWhole ? mixed(ALL_OPINIONS) : OPINION_TOPICS).map((topic) =>
+        inScript(topic, uiLang),
+      ),
+      debates: (isWhole ? mixed(ALL_DEBATES) : DEBATE_TOPICS).map((topic) =>
+        inScript(topic, uiLang),
+      ),
       facts: facts.filter((fact) => !isOver(fact, today)),
       threads: threads
         .filter((thread) => thread.turnsJson.some((item) => item.heardText))
@@ -426,5 +467,5 @@ export function createMate(kit: RouteKit) {
     };
   };
 
-  return { home, read, open, turn, recap };
+  return { home, read, open, turn, recap, settingOf, meet, remember };
 }

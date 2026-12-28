@@ -1,13 +1,16 @@
 import {
-  DEBATE_TOPICS,
+  ALL_DEBATES,
+  ALL_OPINIONS,
+  deliveryOf,
   inScript,
   MATE_PEOPLE,
   matePersonOf,
-  OPINION_TOPICS,
+  mixed,
   questionOfTheDay,
   type MateFact,
   type MateMode,
   type MateSide,
+  type MateTone,
 } from '../domain/mate.js';
 import type { UiLang } from '../domain/phonetics.js';
 import type { RouteKit } from '../routes/routeKit.js';
@@ -26,7 +29,8 @@ const FACTS_SHOWN = 20;
 /** A caption has 1024 characters, and the answer matters more than what was heard. */
 const QUOTE = 250;
 
-const TOPICS = { opinion: OPINION_TOPICS, debate: DEBATE_TOPICS };
+const TOPICS = { opinion: ALL_OPINIONS, debate: ALL_DEBATES };
+const PEOPLE_IN_A_ROW = 4;
 type TopicMode = keyof typeof TOPICS;
 const topicModeOf = (text: string): TopicMode => (text === 'debate' ? 'debate' : 'opinion');
 
@@ -49,6 +53,8 @@ export function createMateBot(options: {
   kit: RouteKit;
   api: TelegramApi;
   toVoice: (audio: Buffer) => Promise<Buffer>;
+  /** Where the app is: a bot cannot talk on the phone, so live talks are held there. */
+  appUrl?: string;
   /** The next message of this chat is a topic. */
   expectTopic: (chatId: number, wish: MateWish) => void;
   /** Says a line of the learner in English. */
@@ -88,7 +94,7 @@ export function createMateBot(options: {
     chatId: number,
     uiLang: UiLang,
     personId: string,
-    text: string,
+    { reply: text, tone }: { reply: string; tone: MateTone },
     caption: string,
     buttons: ReturnType<typeof keyboard>,
   ) => {
@@ -97,7 +103,7 @@ export function createMateBot(options: {
         text,
         // Only the script matters: for Russian a Russian voice would read it
         uiLang: uiLang === 'uz_cyrl' ? 'uz_cyrl' : 'uz_latn',
-        voice: matePersonOf(personId).voice,
+        ...deliveryOf(matePersonOf(personId), tone),
       });
       const status = await api.sendVoice(chatId, await options.toVoice(buffer), {
         caption,
@@ -128,7 +134,6 @@ export function createMateBot(options: {
     const copy = BOT_COPY[user.uiLang];
     const [last] = personId ? [] : await store.listChatThreads(user.id, 'mate', 1);
     const person = matePersonOf(personId ?? last?.partner ?? '');
-    const other = MATE_PEOPLE.find((it) => it.id !== person.id) ?? person;
     const nameOf = (it: typeof person) => inScript(it.name, user.uiLang);
     return {
       text: `${copy.mateWelcome}\n\n<b>${nameOf(person)}</b>: ${person.about[user.uiLang]}`,
@@ -138,7 +143,16 @@ export function createMateBot(options: {
           { text: copy.mateOpinion, callback_data: `m|list|${person.id}|opinion|0` },
           { text: copy.mateDebate, callback_data: `m|list|${person.id}|debate|0` },
         ],
-        [{ text: copy.mateOther(nameOf(other)), callback_data: `m|menu|${other.id}` }],
+        ...(options.appUrl?.startsWith('https://')
+          ? [[{ text: copy.mateLive, web_app: { url: `${options.appUrl}/?mate=${person.id}` } }]]
+          : []),
+        ...inRows(
+          MATE_PEOPLE.filter((it) => it.id !== person.id).map((it): Button => ({
+            text: nameOf(it),
+            callback_data: `m|who|${it.id}`,
+          })),
+          PEOPLE_IN_A_ROW,
+        ),
         [{ text: copy.mateFacts, callback_data: 'm|facts' }],
       ),
     };
@@ -148,15 +162,14 @@ export function createMateBot(options: {
     const copy = BOT_COPY[user.uiLang];
     const topics = TOPICS[mode];
     // The question of the day comes first, the others after it
-    const first =
-      mode === 'opinion' ? OPINION_TOPICS.indexOf(questionOfTheDay(getTashkentDateKey())) : 0;
-    const shown = Array.from(
-      { length: TOPICS_SHOWN },
-      (_, i) => (first + from + i) % topics.length,
+    const today = mode === 'opinion' ? questionOfTheDay(getTashkentDateKey()) : null;
+    const inOrder = [...new Set([...(today ? [today] : []), ...mixed(topics)])];
+    const shown = Array.from({ length: TOPICS_SHOWN }, (_, i) =>
+      topics.indexOf(inOrder[(from + i) % inOrder.length]),
     );
     const lines = shown.map((at, i) => {
       const text = `<b>${i + 1}.</b> ${escapeHtml(inScript(topics[at], user.uiLang))}`;
-      return mode === 'opinion' && at === first ? `${text} (${copy.mateToday})` : text;
+      return topics[at] === today ? `${text} (${copy.mateToday})` : text;
     });
     const next = (from + TOPICS_SHOWN) % topics.length;
     return {
@@ -182,19 +195,20 @@ export function createMateBot(options: {
     within(chatId, user, async () => {
       await api.call('sendChatAction', { chat_id: chatId, action: 'record_voice' });
       const copy = BOT_COPY[user.uiLang];
-      const { reply } = await mate.open(user, {
+      const { reply, tone } = await mate.open(user, {
         side: 'for',
         topic: '',
         ...talk,
         uiLang: user.uiLang,
         isPrivate: false,
+        isOpen: true,
         via: 'bot',
       });
       await speak(
         chatId,
         user.uiLang,
         talk.person,
-        reply,
+        { reply, tone },
         escapeHtml(reply),
         keyboard([
           { text: copy.mateChange, callback_data: `m|menu|${talk.person}` },
@@ -269,6 +283,7 @@ export function createMateBot(options: {
         side: 'for',
         topic: '',
         isPrivate: false,
+        isOpen: true,
       });
       const quote = said.audio
         ? `${copy.heard}: <i>${escapeHtml(shorten(answer.heard, QUOTE))}</i>\n\n`
@@ -277,7 +292,7 @@ export function createMateBot(options: {
         chatId,
         user.uiLang,
         answer.person,
-        answer.reply,
+        answer,
         `${quote}${escapeHtml(answer.reply)}`,
         keyboard([
           { text: copy.mateEnglish, callback_data: `m|en|${answer.threadId}|${answer.turnId}` },
@@ -356,6 +371,11 @@ export function createMateBot(options: {
         await send(chatId, text, buttons);
         return;
       }
+      case 'who': {
+        const { text, buttons } = await menu(user, a);
+        await edit(chatId, messageId, text, buttons);
+        return;
+      }
       case 'free':
         return begin(chatId, user, { person: a, mode: 'free' });
       case 'list': {
@@ -377,7 +397,7 @@ export function createMateBot(options: {
         return;
       }
       case 'side': {
-        const found = b === 'own' ? undefined : DEBATE_TOPICS.at(Number(b));
+        const found = b === 'own' ? undefined : ALL_DEBATES.at(Number(b));
         const topic = found ? inScript(found, user.uiLang) : ownTopics.get(chatId);
         if (!topic) {
           // The server has a new version since: the topic has to be written again

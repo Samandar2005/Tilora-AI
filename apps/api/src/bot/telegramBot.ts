@@ -493,6 +493,7 @@ export function createBot(options: {
     kit,
     api,
     toVoice,
+    appUrl: options.tmaWebUrl?.replace(/\/+$/, ''),
     expectTopic: (chatId, wish) => expect(chatId, undefined, wish),
     sayInEnglish: (chatId, user, text) => answerHow(chatId, user, { audio: null, text }),
     talkInEnglish: (chatId, user, topic) => beginTalk(chatId, user, '', `daily_life: ${topic}`),

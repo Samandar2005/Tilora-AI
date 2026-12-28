@@ -105,6 +105,8 @@ async function callKokoroServerSpeech(params: {
   speed?: number;
   /** The free voice that reads while the service has no weights for Kokoro, and its pace. */
   standIn?: [name: string, pace: number];
+  /** Hertz higher or lower. */
+  pitch?: number;
   timeoutMs: number;
 }): Promise<{ buffer: Buffer; mimeType: string; engine: string }> {
   const baseUrl = resolveKokoroServiceUrl();
@@ -129,6 +131,7 @@ async function callKokoroServerSpeech(params: {
         response_format: 'wav',
         edge_voice: params.standIn?.[0],
         edge_pace: params.standIn?.[1],
+        pitch: params.pitch,
       }),
     });
 
@@ -154,6 +157,9 @@ export async function synthesizeLocalizedViaKokoro(params: {
   text: string;
   uiLang: UiLang;
   voice?: 'woman' | 'man';
+  /** Percent faster and hertz higher than the voice is by itself. */
+  pace?: number;
+  pitch?: number;
   timeoutMs?: number;
 }): Promise<{ buffer: Buffer; mimeType: string; provider: string }> {
   const isRu = params.uiLang === 'ru';
@@ -161,6 +167,8 @@ export async function synthesizeLocalizedViaKokoro(params: {
     text: isRu ? params.text : toLatin(params.text),
     voice: isRu ? 'ru_svetlana' : params.voice === 'man' ? 'uz_sardor' : 'uz_madina',
     lang: isRu ? 'ru' : 'uz',
+    speed: 1 + (params.pace ?? 0) / 100,
+    pitch: params.pitch,
     timeoutMs: params.timeoutMs ?? 8_000,
   });
   return { ...res, provider: isRu ? 'edge-neural-ru' : 'edge-neural-uz' };

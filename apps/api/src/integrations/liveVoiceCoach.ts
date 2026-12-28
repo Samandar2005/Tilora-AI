@@ -34,7 +34,14 @@ import { generateWithFallback, isFallbackEligibleError } from './zeroBudgetRoute
 export { parseJsonClean };
 
 const UzRuleIdSchema = z.preprocess((val) => {
-  if (val === null || val === undefined || val === '' || val === 0 || val === '0' || val === 'correct') {
+  if (
+    val === null ||
+    val === undefined ||
+    val === '' ||
+    val === 0 ||
+    val === '0' ||
+    val === 'correct'
+  ) {
     return null;
   }
   const n = Number(val);
@@ -155,6 +162,11 @@ export async function synthesizeLocalizedCoachVoice(params: {
   uiLang: UiLang;
   /** Only Uzbek has a man's voice too. */
   voice?: 'woman' | 'man';
+  /** Percent faster and hertz higher than the voice is by itself. */
+  pace?: number;
+  pitch?: number;
+  /** Who speaks when Google has to: the name of the voice, and how it is to sound. */
+  standIn?: { voiceName: string; manner: string };
   timeoutMs?: number;
 }): Promise<{ buffer: Buffer; mimeType: string; provider: string }> {
   if (params.uiLang === 'en') {
@@ -173,6 +185,8 @@ export async function synthesizeLocalizedCoachVoice(params: {
         text,
         uiLang: params.uiLang,
         voice: params.voice,
+        pace: params.pace,
+        pitch: params.pitch,
         timeoutMs: params.timeoutMs ?? 8_000,
       });
     } catch {
@@ -181,17 +195,20 @@ export async function synthesizeLocalizedCoachVoice(params: {
   }
 
   const isMan = params.voice === 'man' && params.uiLang !== 'ru';
-  const style = isMan
-    ? 'friendly Northern Uzbek man talking with a friend'
-    : params.uiLang === 'ru'
-      ? 'calm, clear Russian female English pronunciation coach'
-      : 'calm, clear Northern Uzbek female English mentor speaking direct concise Uzbek';
+  const { standIn } = params;
+  const style = standIn
+    ? `Uzbek ${isMan ? 'man' : 'woman'} talking with a friend, ${standIn.manner}`
+    : isMan
+      ? 'friendly Northern Uzbek man talking with a friend'
+      : params.uiLang === 'ru'
+        ? 'calm, clear Russian female English pronunciation coach'
+        : 'calm, clear Northern Uzbek female English mentor speaking direct concise Uzbek';
 
   return synthesizeGeminiTtsAudio({
     text,
     style,
-    voice: isMan ? 'Charon' : 'Kore',
-    cacheKey: `coach:${params.uiLang}:${isMan ? 'man:' : ''}${text}`,
+    voice: standIn?.voiceName ?? (isMan ? 'Charon' : 'Kore'),
+    cacheKey: `coach:${params.uiLang}:${standIn ? `${standIn.voiceName}:${standIn.manner}:` : isMan ? 'man:' : ''}${text}`,
     timeoutMs: params.timeoutMs ?? 12_000,
     preferModels: ['gemini-3.8-flash-tts', env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-lite-tts'],
   });
@@ -297,7 +314,10 @@ export async function runDualVoiceCoachTurn(params: {
     };
   };
 
-  const runSttLlmFallback = async (): Promise<{ analysis: LiveVoiceAnalysis; provider: string }> => {
+  const runSttLlmFallback = async (): Promise<{
+    analysis: LiveVoiceAnalysis;
+    provider: string;
+  }> => {
     const sttFn = params.transcribeFallbackFn ?? transcribeWithFallback;
     const stt = await sttFn({
       audioBuffer: audioBuf,
@@ -506,17 +526,23 @@ export async function runDualVoiceCoachTurn(params: {
       ? analysis.native_demo_phrase || analysis.retry_target || analysis.intended_english
       : analysis.ai_partner_reply || analysis.native_demo_phrase || analysis.intended_english;
 
-  const hasSeparateEnglishTts =
-    Boolean(resolveKokoroServiceUrl()) || isAzureF0Configured();
+  const hasSeparateEnglishTts = Boolean(resolveKokoroServiceUrl()) || isAzureF0Configured();
 
-  const runUzbekTtsSafe = async (): Promise<{ buffer: Buffer; mimeType: string; provider: string }> => {
+  const runUzbekTtsSafe = async (): Promise<{
+    buffer: Buffer;
+    mimeType: string;
+    provider: string;
+  }> => {
     try {
       return await feedbackTtsFn({
         text: analysis.spoken_feedback_localized,
         uiLang: params.uiLang,
       });
     } catch (err) {
-      console.warn('[LiveVoiceCoach] Uzbek TTS band/xato, matn rejimida davom etiladi:', err instanceof Error ? err.message : err);
+      console.warn(
+        '[LiveVoiceCoach] Uzbek TTS band/xato, matn rejimida davom etiladi:',
+        err instanceof Error ? err.message : err,
+      );
       return { buffer: Buffer.alloc(0), mimeType: 'audio/wav', provider: 'text-fallback' };
     }
   };
@@ -529,7 +555,10 @@ export async function runDualVoiceCoachTurn(params: {
         preferSecondaryGemini: !hasSeparateEnglishTts,
       });
     } catch (err) {
-      console.warn('[LiveVoiceCoach] English TTS band/xato, brauzer ovoziga o‘tilmoqda:', err instanceof Error ? err.message : err);
+      console.warn(
+        '[LiveVoiceCoach] English TTS band/xato, brauzer ovoziga o‘tilmoqda:',
+        err instanceof Error ? err.message : err,
+      );
       return {
         audioBuffer: Buffer.alloc(0),
         mimeType: 'audio/wav',

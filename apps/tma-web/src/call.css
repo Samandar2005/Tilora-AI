@@ -225,3 +225,10 @@
     height: 84px;
   }
 }
+
+/* The reading type is for English */
+.call.in-uzbek .read {
+  font-family: var(--ui);
+  font-size: 18px;
+  line-height: 1.45;
+}

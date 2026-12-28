@@ -9,6 +9,7 @@ import { LiveLine } from '../services/liveLine.js';
 import { allFinished } from '../services/liveRating.js';
 import { LiveTalk, type LiveEnd, type LiveEndMessage } from '../services/liveTalk.js';
 import type { UserRecord } from '../store/tiloraStore.js';
+import { MateTalk } from './mateRoutes.js';
 import type { RouteKit } from './routeKit.js';
 
 const PATH = '/api/v1/live';
@@ -33,6 +34,8 @@ const FirstMessage = z.discriminatedUnion('type', [
     targetAccent: z.enum(['US', 'UK']).optional(),
     /** Whether the client knows how to go on after a lost connection. */
     canComeBack: z.boolean().default(false),
+    /** The Uzbek companion instead of an English partner. */
+    mate: MateTalk.extend({ threadId: z.string().max(80).default('') }).optional(),
   }),
   z.object({
     type: z.literal('back'),
@@ -114,6 +117,10 @@ export function registerLiveRoutes(
     calls.set(user.id, call);
     onCall(call);
     const { context, scenarioSlug, partner, targetAccent } = message;
+    const mate = message.mate && {
+      ...message.mate,
+      uiLang: message.mate.uiLang ?? user.uiLang,
+    };
     call.talk = await LiveTalk.start({
       kit,
       openVoice,
@@ -124,6 +131,7 @@ export function registerLiveRoutes(
         scenarioSlug,
         partner,
         targetAccent: targetAccent ?? user.targetAccent,
+        mate: mate ?? null,
       },
       onEnd: (end) => {
         if (calls.get(user.id) === call) calls.delete(user.id);

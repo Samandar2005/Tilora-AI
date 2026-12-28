@@ -61,6 +61,9 @@ const WordsView = split(() => import('./components/WordsView.tsx').then((m) => m
 const SoundsView = split(() => import('./components/SoundsView.tsx').then((m) => m.SoundsView));
 const ScenesView = split(() => import('./components/ScenesView.tsx').then((m) => m.ScenesView));
 const TeacherView = split(() => import('./components/TeacherView.tsx').then((m) => m.TeacherView));
+/** "?mate=temur": the bot has sent somebody here for a live talk in Uzbek. */
+const WANTED_MATE = new URLSearchParams(window.location.search).get('mate');
+
 const MateView = split(() => import('./components/MateView.tsx').then((m) => m.MateView));
 const HomeworkSpeak = split(() =>
   import('./components/HomeworkSpeak.tsx').then((m) => m.HomeworkSpeak),
@@ -110,7 +113,7 @@ export function App() {
     return saved && TRANSLATIONS[saved] ? saved : 'uz_latn'; // loaded in main.tsx
   });
   const [targetAccent, setTargetAccent] = useState<AccentTarget>('US');
-  const [tab, setTab] = useState<Tab>('today');
+  const [tab, setTab] = useState<Tab>(WANTED_MATE ? 'mate' : 'today');
 
   const [resetToken, setResetToken] = useState<string | null>(takeResetToken);
   const [booting, setBooting] = useState(true);
@@ -664,6 +667,10 @@ export function App() {
               token={token}
               uiLang={uiLang}
               targetAccent={targetAccent}
+              isPro={user.isPro}
+              quota={quota}
+              startPerson={WANTED_MATE}
+              onOpenWaitlist={openWaitlist}
               onBack={() => void go('today')}
               onQuotaUpdated={setQuota}
               onEnglish={(topic) => {

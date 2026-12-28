@@ -79,7 +79,7 @@ export interface BotCopy {
   mateFree: string;
   mateOpinion: string;
   mateDebate: string;
-  mateOther: (name: string) => string;
+  mateLive: string;
   mateFacts: string;
   mateTopicAsk: string;
   mateDebateAsk: string;
@@ -200,11 +200,11 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     doorTaken: 'Bu Telegram boshqa akkauntga ulangan.',
     mateBtn: 'Suhbatdosh (o‘zbekcha)',
     mateWelcome:
-      'O‘zbek tilida gaplashamiz: shunchaki suhbat, fikr almashish yoki bahs. Aytganlaringizni eslab qolaman, ilovada ham shu suhbat davom etadi.',
+      'O‘zbek tilida istalgan mavzuda ochiq gaplashamiz: shunchaki suhbat, fikr almashish yoki bahs. Har bir suhbatdoshning o‘z fe’li va ohangi bor. Aytganlaringizni eslab qolaman, ilovada ham shu suhbat davom etadi.',
     mateFree: 'Erkin suhbat',
     mateOpinion: 'Fikr',
     mateDebate: 'Bahs',
-    mateOther: (name) => `${name} bilan gaplashish`,
+    mateLive: 'Jonli suhbat (qo‘ng‘iroq)',
     mateFacts: 'Siz haqingizda bilganlarim',
     mateTopicAsk: 'Qaysi savol haqida gaplashamiz?',
     mateDebateAsk: 'Nima haqida bahslashamiz?',
@@ -327,11 +327,11 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     doorTaken: 'Бу Telegram бошқа аккаунтга уланган.',
     mateBtn: 'Суҳбатдош (ўзбекча)',
     mateWelcome:
-      'Ўзбек тилида гаплашамиз: шунчаки суҳбат, фикр алмашиш ёки баҳс. Айтганларингизни эслаб қоламан, иловада ҳам шу суҳбат давом этади.',
+      'Ўзбек тилида исталган мавзуда очиқ гаплашамиз: шунчаки суҳбат, фикр алмашиш ёки баҳс. Ҳар бир суҳбатдошнинг ўз феъли ва оҳанги бор. Айтганларингизни эслаб қоламан, иловада ҳам шу суҳбат давом этади.',
     mateFree: 'Эркин суҳбат',
     mateOpinion: 'Фикр',
     mateDebate: 'Баҳс',
-    mateOther: (name) => `${name} билан гаплашиш`,
+    mateLive: 'Жонли суҳбат (қўнғироқ)',
     mateFacts: 'Сиз ҳақингизда билганларим',
     mateTopicAsk: 'Қайси савол ҳақида гаплашамиз?',
     mateDebateAsk: 'Нима ҳақида баҳслашамиз?',
@@ -454,11 +454,11 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     doorTaken: 'Этот Telegram привязан к другому аккаунту.',
     mateBtn: 'Собеседник (на узбекском)',
     mateWelcome:
-      'Поговорим на узбекском: просто так, о мнениях или поспорим. Я запоминаю, что вы рассказываете, и эта же беседа есть в приложении.',
+      'Поговорим на узбекском открыто и о чём угодно: просто так, о мнениях или поспорим. У каждого собеседника свой характер и тон. Я запоминаю, что вы рассказываете, и эта же беседа есть в приложении.',
     mateFree: 'Свободно',
     mateOpinion: 'Мнения',
     mateDebate: 'Спор',
-    mateOther: (name) => `Выбрать: ${name}`,
+    mateLive: 'Живой разговор (звонок)',
     mateFacts: 'Что я о вас знаю',
     mateTopicAsk: 'О чём поговорим?',
     mateDebateAsk: 'О чём поспорим?',
@@ -581,11 +581,11 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     doorTaken: 'This Telegram is connected to another account.',
     mateBtn: 'Companion (in Uzbek)',
     mateWelcome:
-      'We talk in Uzbek: just so, about opinions, or in a debate. I remember what you tell me, and the same talk goes on in the app.',
+      'We talk in Uzbek, openly and about anything: just so, about opinions, or in a debate. Each companion has a character and a tone of their own. I remember what you tell me, and the same talk goes on in the app.',
     mateFree: 'Free talk',
     mateOpinion: 'Opinions',
     mateDebate: 'Debate',
-    mateOther: (name) => `Talk to ${name}`,
+    mateLive: 'Live talk (a call)',
     mateFacts: 'What I know about you',
     mateTopicAsk: 'Which question shall we talk about?',
     mateDebateAsk: 'What shall we debate?',

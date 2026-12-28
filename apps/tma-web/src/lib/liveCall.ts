@@ -1,4 +1,4 @@
-import type { AccentTarget, LiveCallEnd } from '../types.ts';
+import type { AccentTarget, LiveCallEnd, MateSetting, UiLang } from '../types.ts';
 import { liveAddress } from './apiClient.ts';
 import { openMicrophone, type Microphone } from './audioRecorder.ts';
 
@@ -101,11 +101,21 @@ export interface LiveCallEvents {
   onEnd: (end: LiveCallEnd) => void;
 }
 
+export interface MateCall extends MateSetting {
+  /** A talk to go on with; empty for a new one. */
+  threadId: string;
+  uiLang: UiLang;
+  isPrivate: boolean;
+  isOpen: boolean;
+}
+
 interface CallStart {
   token: string;
   context?: string;
   scenarioSlug?: string;
   partner?: string;
+  /** The Uzbek companion instead, and what the talk is to be. */
+  mate?: MateCall;
   targetAccent: AccentTarget;
 }
 

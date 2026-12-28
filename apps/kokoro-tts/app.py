@@ -50,6 +50,8 @@ class SpeechRequest(BaseModel):
     # Who reads English while there are no weights for Kokoro, and how many percent slower or faster
     edge_voice: str = Field(default="", pattern=r"^(en-[A-Z]{2}-[A-Za-z]+Neural)?$")
     edge_pace: int = Field(default=0, ge=-40, le=40)
+    # Hertz higher or lower, so that two Uzbek voices can be eight people
+    pitch: int = Field(default=0, ge=-50, le=50)
     response_format: Literal["wav", "mp3"] = "wav"
 
 
@@ -63,12 +65,12 @@ def health():
     }
 
 
-async def _synthesize_edge_neural(text: str, edge_voice: str, speed: float) -> tuple[bytes, str]:
+async def _synthesize_edge_neural(text: str, edge_voice: str, speed: float, pitch: int = 0) -> tuple[bytes, str]:
     import edge_tts
 
     rate_pct = int(round((speed - 1.0) * 100))
     rate_str = f"{rate_pct:+d}%"
-    comm = edge_tts.Communicate(text, edge_voice, rate=rate_str)
+    comm = edge_tts.Communicate(text, edge_voice, rate=rate_str, pitch=f"{pitch:+d}Hz")
     audio = bytearray()
     async for chunk in comm.stream():
         if chunk["type"] == "audio":
@@ -111,7 +113,7 @@ async def synthesize_speech(req: SpeechRequest):
         voice, lang = req.voice.strip().lower(), req.lang.strip().lower()
         edge_voice = EDGE_VOICES.get(voice) or EDGE_VOICES.get(lang) or EDGE_VOICES["en-us"]
         speed = req.speed
-    audio_bytes, mime = await _synthesize_edge_neural(clean_text, edge_voice, speed)
+    audio_bytes, mime = await _synthesize_edge_neural(clean_text, edge_voice, speed, req.pitch)
     latency_ms = int((time.perf_counter() - started) * 1000)
     return Response(
         content=audio_bytes,

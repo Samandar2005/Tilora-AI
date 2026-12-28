@@ -92,7 +92,9 @@ async function setup(
     provider: 'groq-llama-3.3' as const,
     data: options?.systemInstruction?.startsWith('# GOAL CHECK')
       ? '{"goals_done":["g1","g9"]}'
-      : '{}',
+      : options?.systemInstruction?.startsWith('# NOTES AFTER A CALL')
+        ? '{"remember":[{"text":"Shifokor bo‘lib ishlaydi","date":null,"replaces":[1]}]}'
+        : '{}',
     sessionUuid: 's',
     latencyMs: 1,
     attempts: [],
@@ -194,6 +196,103 @@ async function setup(
     events: () => events,
   };
 }
+
+describe('A call with the Uzbek companion', () => {
+  const mate = { person: 'jahongir', mode: 'free', uiLang: 'uz_latn', isOpen: true };
+
+  it('speaks Uzbek with a voice of its own, and stays apart from the English talks', async () => {
+    const { call, openVoice, voice, events, store, userId, usage, rate } = await setup();
+    await store.addMateFacts(userId, [{ text: 'Bankda ishlaydi', date: null }]);
+    const line = await call({ mate });
+    await line.hear('ready');
+    const wanted = openVoice.mock.calls[0][0];
+    expect(wanted).toMatchObject({ uzbekVoice: 'Sadaltager' });
+    expect(wanted.system).toContain('only in Uzbek');
+    expect(wanted.system).toContain('Bankda ishlaydi');
+    expect(wanted.system).toContain('No subject is closed');
+    expect(wanted.system).not.toMatch(/undefined|\[object/);
+    expect(voice.sendText.mock.calls[0][0]).toContain('Jahongir');
+
+    events().onSaid('Assalomu alaykum!');
+    events().onTurnEnd();
+    for (const piece of speech(4)) line.ws.send(piece);
+    events().onHeard("Men endi shifokorman, siyosat haqida gaplashsak bo'ladimi?");
+    events().onSaid("Bo'ladi-da!");
+    events().onTurnEnd();
+    line.ws.send(JSON.stringify({ type: 'stop' }));
+    const end = await line.hear('end');
+    expect(end).toMatchObject({ reason: 'stop', turnsCount: 1, isRating: false });
+    expect(end.learned.map((fact) => fact.text)).toEqual(['Shifokor bo‘lib ishlaydi']);
+    expect((await store.listMateFacts(userId)).map((fact) => fact.text)).toEqual([
+      'Shifokor bo‘lib ishlaydi', // instead of the bank
+    ]);
+    const [thread] = await store.listChatThreads(userId, 'mate');
+    expect(thread).toMatchObject({ id: end.threadId, partner: 'jahongir', contextPreset: 'free' });
+    expect(thread.historyJson).toEqual([
+      { role: 'ai', text: 'Assalomu alaykum!' },
+      { role: 'user', text: 'Men endi shifokorman, siyosat haqida gaplashsak bo‘ladimi?' },
+      { role: 'ai', text: 'Bo‘ladi-da!' },
+    ]);
+    expect(await store.listChatThreads(userId, 'live_coach')).toEqual([]);
+    expect(rate).not.toHaveBeenCalled(); // nobody judges how Uzbek is pronounced
+    expect((await usage()).liveSecUsed).toBe(5);
+  });
+
+  it('goes on with a talk that was held in writing', async () => {
+    const { call, openVoice, voice, events, store, userId } = await setup();
+    const before = await store.upsertChatThread({
+      userId,
+      kind: 'mate',
+      title: 'Soliqlar',
+      contextPreset: 'debate_against',
+      customContext: 'Boylar ko‘proq soliq to‘lashi kerak',
+      partner: 'malika',
+      turnsJson: [],
+      historyJson: [{ role: 'user', text: 'Bu adolatsizlik' }],
+    });
+    const line = await call({ mate: { ...mate, threadId: before.id } });
+    await line.hear('ready');
+    const wanted = openVoice.mock.calls[0][0];
+    expect(wanted).toMatchObject({ uzbekVoice: 'Zephyr' });
+    expect(wanted.system).toContain('They: Bu adolatsizlik');
+    expect(wanted.system).toContain('The learner is AGAINST it');
+    expect(voice.sendText.mock.calls[0][0]).toContain('without greeting');
+    events().onHeard('Davom etamiz');
+    line.ws.send(JSON.stringify({ type: 'stop' }));
+    expect((await line.hear('end')).threadId).toBe(before.id);
+    const after = await store.getChatThread(userId, before.id);
+    expect(after).toMatchObject({ title: 'Soliqlar', contextPreset: 'debate_against' });
+    expect(after?.historyJson).toHaveLength(2);
+  });
+
+  it('leaves nothing behind when it is private', async () => {
+    const { call, events, store, userId, generate } = await setup();
+    const line = await call({ mate: { ...mate, isPrivate: true } });
+    await line.hear('ready');
+    events().onHeard('Men shifokorman');
+    line.ws.send(JSON.stringify({ type: 'stop' }));
+    expect(await line.hear('end')).toMatchObject({ threadId: null, turnsCount: 1, learned: [] });
+    expect(await store.listChatThreads(userId, 'mate')).toEqual([]);
+    expect(await store.listMateFacts(userId)).toEqual([]);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('shows the words in Cyrillic to those who read it, however they are cut', async () => {
+    const { call, events, store, userId } = await setup();
+    const line = await call({ mate: { ...mate, uiLang: 'uz_cyrl' } });
+    await line.hear('ready');
+    for (const piece of ['Yax', 's', "hi, o'", 'zingiz', ' eshit', 'ing']) events().onSaid(piece);
+    events().onTurnEnd();
+    await line.hear('turn');
+    const said = line.told.flatMap((it) => (it.type === 'said' ? [it.text] : [])).join('');
+    expect(said).toBe('Яхши, ўзингиз эшитинг');
+    events().onHeard('Rahmat');
+    line.ws.send(JSON.stringify({ type: 'stop' }));
+    await line.hear('end');
+    const [thread] = await store.listChatThreads(userId, 'mate');
+    expect(thread.historyJson.map(({ text }) => text)).toEqual(['Яхши, ўзингиз эшитинг', 'Раҳмат']);
+  });
+});
 
 describe('Putting a live talk together', () => {
   it('pairs what was said with what was answered, also when one interrupts', () => {

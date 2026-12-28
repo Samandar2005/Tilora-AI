@@ -77,7 +77,10 @@ export const uz_latn = {
   matePrivate: 'Eslab qolinmasin',
   matePrivateSub: 'Suhbat saqlanmaydi, siz haqingizda hech narsa yozib qo‘yilmaydi',
   matePrivateOn: 'Bu suhbat saqlanmaydi',
-  mateBegin: 'Suhbatni boshlash',
+  mateCall: 'Jonli suhbat',
+  mateWrite: 'Xabar bilan gaplashish',
+  mateOpen:
+    'Istalgan mavzuda ochiq gaplashing: siyosat, din, pul, munosabatlar. Har birining o‘z fe’li va ohangi bor.',
   mateHistory: 'Oldingi suhbatlar',
   mateHistoryEmpty: 'Hali suhbat yo‘q.',
   mateFacts: 'Siz haqingizda bilganlarim',

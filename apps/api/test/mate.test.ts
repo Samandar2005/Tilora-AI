@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ALL_DEBATES,
+  ALL_OPINIONS,
   chooseFacts,
-  DEBATE_TOPICS,
+  deliveryOf,
+  MATE_PEOPLE,
+  MATE_TONES,
   MAX_FACTS,
-  OPINION_TOPICS,
   questionOfTheDay,
   readPreset,
   totalOf,
@@ -128,7 +131,7 @@ describe('What the companion remembers', () => {
 
 describe('The topics', () => {
   it('stand in both scripts, and change from day to day', () => {
-    for (const { latn, cyrl } of [...OPINION_TOPICS, ...DEBATE_TOPICS]) {
+    for (const { latn, cyrl } of [...ALL_OPINIONS, ...ALL_DEBATES]) {
       expect(latn).not.toMatch(/[А-Яа-яЎўҚқҒғҲҳ]/);
       expect(cyrl).not.toMatch(/[A-Za-z]/);
     }
@@ -309,6 +312,54 @@ describe('A talk in Uzbek', () => {
       expect((await call('POST', '/mate/turn', { threadId: id, text: 'Salom' })).statusCode).toBe(
         404,
       );
+    }
+  });
+});
+
+describe('Who there is to talk to, and about what', () => {
+  it('shows everybody and every subject on the site, and to the mobile app what it knows', async () => {
+    const { call, answers } = await setup();
+    const whole = (await call('GET', '/mate?all=1')).json();
+    const app = (await call('GET', '/mate')).json();
+    expect(whole.people).toHaveLength(8);
+    expect(app.people.map((it: { id: string }) => it.id)).toEqual(['zilola', 'temur']);
+    expect(whole.debates.length).toBeGreaterThan(app.debates.length);
+    expect(whole.debates).toEqual(expect.arrayContaining(app.debates));
+    expect(app.debates.join()).not.toContain('Davlat rahbari');
+
+    // Talked to on the site, unknown to the app: it goes back to somebody it can show
+    answers.push(answer('Salom'), answer('Mayli'));
+    const { threadId } = (await call('POST', '/mate/open', { person: 'malika' })).json();
+    await call('POST', '/mate/turn', { threadId, text: 'Salom' });
+    expect((await call('GET', '/mate?all=1')).json().person).toBe('malika');
+    expect((await call('GET', '/mate')).json().person).toBe('zilola');
+  });
+
+  it('closes no subject where that is asked for', async () => {
+    const { call, answers, prompts } = await setup();
+    answers.push(answer('Salom'), answer('Salom'));
+    await call('POST', '/mate/open', {});
+    await call('POST', '/mate/open', { isOpen: true });
+    expect(prompts[0].system).not.toContain('No subject is closed');
+    expect(prompts[1].system).toContain('No subject is closed');
+    // Whatever the subject, these stay
+    for (const { system } of prompts) {
+      expect(system).toContain('Never make up facts');
+      expect(system).toContain('You are an AI');
+    }
+  });
+
+  it('gives everybody a voice of their own, which changes with the mood', () => {
+    const calm = MATE_PEOPLE.map((person) => deliveryOf(person));
+    expect(new Set(calm.map((it) => `${it.voice} ${it.pace} ${it.pitch}`)).size).toBe(8);
+    expect(new Set(MATE_PEOPLE.map((person) => person.liveVoice)).size).toBe(8);
+    for (const person of MATE_PEOPLE) {
+      for (const tone of MATE_TONES) {
+        const { pace, pitch } = deliveryOf(person, tone);
+        expect(Math.abs(pace)).toBeLessThanOrEqual(40); // the voice service takes no more
+        expect(Math.abs(pitch)).toBeLessThanOrEqual(50);
+      }
+      expect(deliveryOf(person, 'excited').pace).toBeGreaterThan(deliveryOf(person, 'caring').pace);
     }
   });
 });
