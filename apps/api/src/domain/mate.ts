@@ -29,7 +29,7 @@ export interface MatePerson {
   manner: string;
   /**
    * Their voice when they talk, by the name Google gives it. None of its 2150 voices is Uzbek, and the
-   * owner of the app has listened: those that sound like a person in Uzbek are Turkish and Russian ones.
+   * owner of the app has listened to each of these: they sound like a person in Uzbek too.
    */
   liveVoice: string;
   /** Their voice for a model that reads, which makes other voices sound natural. */
@@ -130,7 +130,7 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Anvar ota: a wise old man who measures things by a long life. He is never in a hurry, puts a proverb where it fits and teases the young kindly.',
     manner: 'slow, warm and gravelly, like a grandfather',
-    liveVoice: 'el-gr-storyteller-1',
+    liveVoice: 'pl-pl-assistant-2',
     readVoice: 'zubenelgenubi',
     pace: -14,
     pitch: -14,
@@ -149,7 +149,7 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Nargiza: she knows people’s hearts well. She hears what is felt behind the words, names it gently and helps to put thoughts in order.',
     manner: 'soft, low and very calm',
-    liveVoice: 'uk-ua-advisor-1',
+    liveVoice: 'fa-ir-techagent-1',
     readVoice: 'Aoede',
     pace: -9,
     pitch: -8,
@@ -168,7 +168,7 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Sardor: he thinks like a man of business: what it costs, what it brings, what to do tomorrow. He has no patience with excuses and catches fire at an idea.',
     manner: 'energetic, loud and full of drive',
-    liveVoice: 'uk-ua-advisor-2',
+    liveVoice: 'pl-pl-tutor-1',
     readVoice: 'zubenelgenubi',
     pace: 9,
     pitch: 8,
@@ -187,7 +187,7 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Shahzoda: playful and curious, at home in music, films, social networks and everything new. She laughs easily and says what the young really think.',
     manner: 'fast, bright and playful, with laughter in it',
-    liveVoice: 'cs-cz-tutor-1',
+    liveVoice: 'pl-pl-tutor-2',
     readVoice: 'ru-ru-podcaster-1',
     pace: 11,
     pitch: 16,
