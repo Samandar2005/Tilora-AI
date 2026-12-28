@@ -27,8 +27,13 @@ export interface MatePerson {
   character: string;
   /** How they sound, for a voice that can act. */
   manner: string;
-  /** Their voice in a live talk, by the name Google gives it. */
+  /**
+   * Their voice when they talk, by the name Google gives it. None of its 2150 voices is Uzbek, and the
+   * owner of the app has listened: those that sound like a person in Uzbek are Turkish and Russian ones.
+   */
   liveVoice: string;
+  /** Their voice for a model that reads, which makes other voices sound natural. */
+  readVoice: string;
   /** What makes them out of the only two free Uzbek voices: percent faster, and hertz higher. */
   pace: number;
   pitch: number;
@@ -49,7 +54,8 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Zilola: warm and curious, loves books, old Samarkand and long talks over tea. She listens closely, asks about the reason behind an opinion and says her own view softly but clearly.',
     manner: 'warm, bright and attentive',
-    liveVoice: 'Aoede',
+    liveVoice: 'tr-tr-tutor-1',
+    readVoice: 'Aoede',
     pace: 0,
     pitch: 0,
   },
@@ -67,7 +73,8 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Temur: lively and witty, loves football, history and new technology. He enjoys a good argument, says straight out when he disagrees, and laughs about himself.',
     manner: 'lively and teasing, with a smile in it',
-    liveVoice: 'Fenrir',
+    liveVoice: 'fenrir',
+    readVoice: 'fenrir',
     pace: 4,
     pitch: 0,
   },
@@ -85,7 +92,8 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Jahongir: a historian of politics and power. He looks for who gains from what, compares with what happened before, and is afraid of no question.',
     manner: 'deep, weighty and unhurried, with a pause before what matters',
-    liveVoice: 'Sadaltager',
+    liveVoice: 'ru-ru-concierge-1',
+    readVoice: 'ru-ru-concierge-1',
     pace: -9,
     pitch: -6,
   },
@@ -103,7 +111,8 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Malika: a bold journalist. She cuts through fine words, asks the question others avoid and does not let a vague answer pass.',
     manner: 'quick, clear and insistent; the voice goes up at a question',
-    liveVoice: 'Zephyr',
+    liveVoice: 'pl-pl-podcaster-3',
+    readVoice: 'ru-ru-podcaster-1',
     pace: 9,
     pitch: 6,
   },
@@ -121,7 +130,8 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Anvar ota: a wise old man who measures things by a long life. He is never in a hurry, puts a proverb where it fits and teases the young kindly.',
     manner: 'slow, warm and gravelly, like a grandfather',
-    liveVoice: 'Algenib',
+    liveVoice: 'el-gr-storyteller-1',
+    readVoice: 'zubenelgenubi',
     pace: -14,
     pitch: -14,
   },
@@ -139,7 +149,8 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Nargiza: she knows people’s hearts well. She hears what is felt behind the words, names it gently and helps to put thoughts in order.',
     manner: 'soft, low and very calm',
-    liveVoice: 'Sulafat',
+    liveVoice: 'uk-ua-advisor-1',
+    readVoice: 'Aoede',
     pace: -9,
     pitch: -8,
   },
@@ -157,7 +168,8 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Sardor: he thinks like a man of business: what it costs, what it brings, what to do tomorrow. He has no patience with excuses and catches fire at an idea.',
     manner: 'energetic, loud and full of drive',
-    liveVoice: 'Puck',
+    liveVoice: 'uk-ua-advisor-2',
+    readVoice: 'zubenelgenubi',
     pace: 9,
     pitch: 8,
   },
@@ -175,7 +187,8 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Shahzoda: playful and curious, at home in music, films, social networks and everything new. She laughs easily and says what the young really think.',
     manner: 'fast, bright and playful, with laughter in it',
-    liveVoice: 'Leda',
+    liveVoice: 'cs-cz-tutor-1',
+    readVoice: 'ru-ru-podcaster-1',
     pace: 11,
     pitch: 16,
   },
@@ -206,8 +219,13 @@ export function deliveryOf(person: MatePerson, tone: MateTone = 'calm') {
     voice: person.voice,
     pace: person.pace + TONES[tone].pace,
     pitch: person.pitch + TONES[tone].pitch,
-    /** For the voice that stands in for them, and can act. */
-    standIn: { voiceName: person.liveVoice, manner: `${person.manner}; now ${tone}` },
+    /** Who says it when it is to sound like a person. */
+    actor: {
+      voiceName: person.readVoice,
+      talkingVoice: person.liveVoice,
+      manner: person.manner,
+      tone,
+    },
   };
 }
 

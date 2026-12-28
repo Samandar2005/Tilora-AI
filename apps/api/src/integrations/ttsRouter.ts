@@ -14,6 +14,7 @@ import { removePiiTokens, sanitizeTextForFreeAi } from '../security/piiFilter.js
 import { audioProviderCooldown } from './providerCooldown.js';
 import { buildR2AudioObjectKey, getCachedAudioFromR2, putCachedAudioToR2 } from './r2Cache.js';
 import {
+  askedToWaitMs,
   isFallbackEligibleError,
   ProviderNotConfiguredError,
   ProviderUnavailableError,
@@ -76,7 +77,9 @@ export function prepareSpeechText(text: string): string {
   const { sanitizedText } = sanitizeTextForFreeAi(text, undefined, PARTNER_NAMES);
   const speech = removePiiTokens(sanitizedText);
   if (/[\p{L}\p{N}]/u.test(speech)) return speech;
-  throw Object.assign(new Error("Bu matnda ovozga aylantiriladigan so'z yo'q."), { statusCode: 422 });
+  throw Object.assign(new Error("Bu matnda ovozga aylantiriladigan so'z yo'q."), {
+    statusCode: 422,
+  });
 }
 
 export interface TtsResult {
@@ -224,7 +227,9 @@ async function synthesizeWithDeepgramAura(
     );
 
     if (!res.ok) {
-      throw new ProviderUnavailableError(`Deepgram Aura HTTP ${res.status}`, { status: res.status });
+      throw new ProviderUnavailableError(`Deepgram Aura HTTP ${res.status}`, {
+        status: res.status,
+      });
     }
 
     return { buffer: Buffer.from(await res.arrayBuffer()), mimeType: 'audio/wav' };
@@ -332,7 +337,7 @@ export async function synthesizeGeminiTtsAudio(params: {
       if (code === 429 || code === 401 || code === 403) {
         audioProviderCooldown.markCooldown(
           `tts:gemini-model:${model}`,
-          15 * 60_000,
+          askedToWaitMs(err) ?? 15 * 60_000, // some limits are for a minute only
           `HTTP ${code}`,
         );
       }

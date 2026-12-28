@@ -1,3 +1,4 @@
+import { wavOf } from '../audio/wavOf.js';
 import { httpError } from '../routes/routeKit.js';
 
 /** Raw sound as the clients send it: 16-bit mono PCM at 16 kHz, without a header. */
@@ -15,25 +16,6 @@ interface OpenClip {
   pieces: Map<number, Buffer>;
   bytes: number;
   touchedAt: number;
-}
-
-/** A WAV file around raw sound. */
-export function wavOf(pieces: Buffer[]): Buffer {
-  const length = pieces.reduce((sum, piece) => sum + piece.byteLength, 0);
-  const header = Buffer.alloc(44);
-  header.write('RIFF', 0, 'ascii');
-  header.writeUInt32LE(36 + length, 4);
-  header.write('WAVEfmt ', 8, 'ascii');
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20); // PCM
-  header.writeUInt16LE(1, 22); // mono
-  header.writeUInt32LE(SAMPLE_RATE, 24);
-  header.writeUInt32LE(BYTES_PER_SEC, 28);
-  header.writeUInt16LE(2, 32);
-  header.writeUInt16LE(16, 34);
-  header.write('data', 36, 'ascii');
-  header.writeUInt32LE(length, 40);
-  return Buffer.concat([header, ...pieces]);
 }
 
 /**

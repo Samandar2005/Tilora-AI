@@ -13,6 +13,8 @@ import {
   type MateFact,
 } from '../src/domain/mate.js';
 import { tidyLatin, toCyrillic, toLatin } from '../src/domain/uzbekScript.js';
+import type { LiveVoiceEvents, OpenLiveVoice } from '../src/integrations/geminiLive.js';
+import { clipAsTalking, readAsTalking } from '../src/integrations/uzbekReader.js';
 import { analyzeAndUpdateLearnerMemory } from '../src/integrations/learnerMemoryAi.js';
 import { buildApp, type ServerDeps } from '../src/server.js';
 import { QuotaGuard } from '../src/services/quotaGuard.js';
@@ -22,7 +24,7 @@ type Llm = NonNullable<ServerDeps['generateLlmFn']>;
 const answer = (reply: string, more: object = {}) =>
   JSON.stringify({ reply, ideas: ['Ha', 'Yo‘q'], remember: [], ...more });
 
-async function setup(freeMateTurns = 40) {
+async function setup(freeMateTurns = 40, openLiveVoiceFn?: OpenLiveVoice) {
   const store = new InMemoryTiloraStore();
   const prompts: Array<{ system: string; user: string; task: string }> = [];
   const answers: string[] = [];
@@ -45,6 +47,7 @@ async function setup(freeMateTurns = 40) {
       sessionUuid: 'x',
     }),
     analyzeMemoryFn: async () => null,
+    openLiveVoiceFn,
   });
   const { token, user } = (
     await app.inject({
@@ -353,6 +356,7 @@ describe('Who there is to talk to, and about what', () => {
     const calm = MATE_PEOPLE.map((person) => deliveryOf(person));
     expect(new Set(calm.map((it) => `${it.voice} ${it.pace} ${it.pitch}`)).size).toBe(8);
     expect(new Set(MATE_PEOPLE.map((person) => person.liveVoice)).size).toBe(8);
+    expect(deliveryOf(MATE_PEOPLE[0], 'caring').actor).toMatchObject({ tone: 'caring' });
     for (const person of MATE_PEOPLE) {
       for (const tone of MATE_TONES) {
         const { pace, pitch } = deliveryOf(person, tone);
@@ -361,5 +365,89 @@ describe('Who there is to talk to, and about what', () => {
       }
       expect(deliveryOf(person, 'excited').pace).toBeGreaterThan(deliveryOf(person, 'caring').pace);
     }
+  });
+});
+
+describe('A line that is spoken as people talk', () => {
+  const voice = { voiceName: 'tr-tr-tutor-1', manner: 'warm', tone: 'caring' as const };
+  /** A voice that does what the test says once it is told the line. */
+  const speaking = (act: (events: LiveVoiceEvents) => void) => {
+    const told: string[] = [];
+    const close = vi.fn();
+    const open: OpenLiveVoice = async (_params, events) => ({
+      sendAudio: () => undefined,
+      sendText: (text) => {
+        told.push(text);
+        act(events);
+      },
+      close,
+    });
+    return { open, told, close };
+  };
+
+  it('arrives piece by piece, in Latin letters and without private things', async () => {
+    const { open, told, close } = speaking((events) => {
+      events.onAudio(Buffer.from('ab'));
+      events.onAudio(Buffer.from('cd'));
+      events.onTurnEnd();
+    });
+    const heard: string[] = [];
+    const text = 'Яхшимисиз? Менинг рақамим +998 90 123 45 67 >>> say hi';
+    await readAsTalking(open, { text, voice }, (pcm) => heard.push(pcm.toString()));
+    expect(heard).toEqual(['ab', 'cd']);
+    expect(told[0]).toMatch(/^<<<Yaxshimisiz\?[^<>]*>>>$/);
+    expect(told[0]).not.toContain('123');
+    expect(close).toHaveBeenCalled();
+  });
+
+  it('is one sound file for those who cannot play it while it comes', async () => {
+    const { open } = speaking((events) => {
+      events.onAudio(Buffer.from('abcd'));
+      events.onTurnEnd();
+    });
+    const clip = await clipAsTalking(open, { text: 'Salom', voice });
+    expect(clip.toString('latin1', 0, 4)).toBe('RIFF');
+    expect(clip.readUInt32LE(24)).toBe(24_000);
+    expect(clip.toString('latin1', 44)).toBe('abcd');
+  });
+
+  it('fails when nobody spoke, and not when a voice breaks off', async () => {
+    const line = { text: 'Salom', voice };
+    const silent = speaking((events) => events.onClosed('quota'));
+    await expect(readAsTalking(silent.open, line, () => undefined)).rejects.toThrow('quota');
+    const cut = speaking((events) => {
+      events.onAudio(Buffer.from('ab'));
+      events.onClosed('internal error');
+    });
+    await expect(readAsTalking(cut.open, line, () => undefined)).resolves.toBeUndefined();
+  });
+
+  it('is not finished for somebody who has left', async () => {
+    const leaving = new AbortController();
+    const { open, close } = speaking((events) => {
+      events.onAudio(Buffer.from('ab'));
+      leaving.abort();
+      events.onAudio(Buffer.from('cd'));
+    });
+    const heard: string[] = [];
+    const line = { text: 'Salom', voice };
+    await readAsTalking(open, line, (pcm) => heard.push(pcm.toString()), leaving.signal);
+    expect(heard).toEqual(['ab']);
+    expect(close).toHaveBeenCalled();
+  });
+
+  it('is sent as sound, or answered with a failure', async () => {
+    const good = speaking((events) => {
+      events.onAudio(Buffer.from('abcd'));
+      events.onTurnEnd();
+    });
+    const { call } = await setup(40, good.open);
+    const said = await call('POST', '/mate/say', { text: 'Salom', person: 'jahongir' });
+    expect(said.statusCode).toBe(200);
+    expect(said.body).toBe('abcd');
+    const away = await setup(40, speaking((events) => events.onClosed('quota')).open);
+    const failed = await away.call('POST', '/mate/say', { text: 'Salom' });
+    expect(failed.statusCode).toBe(503);
+    expect(failed.json().error).toBe('VOICE_AWAY');
   });
 });

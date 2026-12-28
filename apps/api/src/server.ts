@@ -53,7 +53,10 @@ import {
   analyzeAndUpdateLearnerMemory,
   triggerBackgroundMemoryAnalysis,
 } from './integrations/learnerMemoryAi.js';
-import { runDualVoiceCoachTurn, synthesizeLocalizedCoachVoice } from './integrations/liveVoiceCoach.js';
+import {
+  runDualVoiceCoachTurn,
+  synthesizeLocalizedCoachVoice,
+} from './integrations/liveVoiceCoach.js';
 import { NoSpeechError, transcribeWithFallback } from './integrations/sttRouter.js';
 import { synthesizeWithFallback } from './integrations/ttsRouter.js';
 import {
@@ -412,7 +415,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         todayCount: todayWords.length,
         dueTodayCount: dueWords.length,
         dailyTarget: 10,
-        learnedCount: allWords.filter((w) => w.status === 'learning' || w.status === 'mastered').length,
+        learnedCount: allWords.filter((w) => w.status === 'learning' || w.status === 'mastered')
+          .length,
         masteredCount: allWords.filter((w) => w.status === 'mastered').length,
         totalChatReuses: allWords.reduce((sum, w) => sum + w.usageCountInChat, 0),
       },
@@ -561,7 +565,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   // 1b) Internal AI Provider Telemetry (secret-free status for all 18 providers)
   app.get('/api/v1/internal/providers/status', async (req, reply) => {
-    if (!matchesSharedSecret(req.headers['x-internal-gateway-secret'], env.INTERNAL_GATEWAY_SECRET)) {
+    if (
+      !matchesSharedSecret(req.headers['x-internal-gateway-secret'], env.INTERNAL_GATEWAY_SECRET)
+    ) {
       return reply.status(403).send({ error: 'FORBIDDEN_GATEWAY' });
     }
 
@@ -575,7 +581,9 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   // 1c) Reset Cooldown/Exhausted Lock After Credit Top-Up or Key Refresh
   app.post('/api/v1/internal/providers/reset', async (req, reply) => {
-    if (!matchesSharedSecret(req.headers['x-internal-gateway-secret'], env.INTERNAL_GATEWAY_SECRET)) {
+    if (
+      !matchesSharedSecret(req.headers['x-internal-gateway-secret'], env.INTERNAL_GATEWAY_SECRET)
+    ) {
       return reply.status(403).send({ error: 'FORBIDDEN_GATEWAY' });
     }
 
@@ -634,7 +642,8 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     let user = await deps.store.upsertTelegramUser({
       telegramId: tgId,
       uiLang: body.uiLang,
-      displayName: body.demoUserNumber === 7777 ? 'Samandar PRO QA' : `Learner ${body.demoUserNumber}`,
+      displayName:
+        body.demoUserNumber === 7777 ? 'Samandar PRO QA' : `Learner ${body.demoUserNumber}`,
     });
     const targetPro = body.isPro ?? body.demoUserNumber === 7777;
     if (body.isPro !== undefined || body.demoUserNumber === 7777) {
@@ -817,11 +826,7 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
     const account = await confirmPassword(reply, claims.sub, body.currentPassword);
     if (!account) return reply;
     if (!account.passwordHash) return refuseWithoutPassword(reply);
-    const user = await deps.store.setPassword(
-      claims.sub,
-      body.newPassword,
-      account.sessionVersion,
-    );
+    const user = await deps.store.setPassword(claims.sub, body.newPassword, account.sessionVersion);
     if (!user) throw unauthorized('Sessiya tugagan, iltimos qayta kiring.');
     return buildAuthSessionResponse(deps.quotaGuard, user);
   });
@@ -1123,16 +1128,20 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
         /** Somebody of the Uzbek companions, and how they say it. */
         person: z.string().max(20).default(''),
         tone: z.enum(MATE_TONES).catch('calm'),
+        /** For the whole line at once; the mobile app sends sentences and needs them quickly. */
+        isNatural: z.boolean().default(false),
       })
       .parse(req.body ?? {});
     await consumeForUser(claims, 'ttsRequestsUsed');
 
+    const { actor, ...simple } = deliveryOf(matePersonOf(body.person), body.tone);
     try {
       const voice = await uzVoiceFn({
         text: body.text,
         uiLang: body.uiLang,
         voice: body.voice,
-        ...(body.person ? deliveryOf(matePersonOf(body.person), body.tone) : {}),
+        ...(body.person ? simple : {}),
+        ...(body.person && body.isNatural ? { actor } : {}),
       });
       return {
         audioBase64: voice.buffer.toString('base64'),
@@ -1388,12 +1397,13 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
   registerClipRoutes(app, kit);
   registerTalkRoutes(app, kit);
   registerHelpRoutes(app, kit);
-  registerMateRoutes(app, kit);
+  const openLiveVoice = deps.openLiveVoiceFn ?? openGeminiLive;
+  registerMateRoutes(app, kit, openLiveVoice);
   registerExamRoutes(app, kit);
   registerCoachRoutes(app, kit);
   registerGroupRoutes(app, kit);
   registerSceneRoutes(app, kit);
-  registerLiveRoutes(app, kit, deps.openLiveVoiceFn ?? openGeminiLive);
+  registerLiveRoutes(app, kit, openLiveVoice);
   registerSoundRoutes(app, kit);
   registerWordRoutes(app, kit);
   registerTelegramRoutes(app, kit, {

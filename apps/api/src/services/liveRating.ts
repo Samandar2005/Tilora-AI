@@ -9,7 +9,7 @@ import { NoSpeechError } from '../integrations/sttRouter.js';
 import type { RouteKit } from '../routes/routeKit.js';
 import { createAnonymousSessionUuid } from '../security/piiFilter.js';
 import type { UserRecord } from '../store/tiloraStore.js';
-import { wavOf } from './clipPieces.js';
+import { wavOf } from '../audio/wavOf.js';
 import { rateTurns } from './talkThread.js';
 
 /** Azure scores clips of up to 30 s; the cut falls into a pause before that. */

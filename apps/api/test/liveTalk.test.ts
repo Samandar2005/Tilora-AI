@@ -206,7 +206,7 @@ describe('A call with the Uzbek companion', () => {
     const line = await call({ mate });
     await line.hear('ready');
     const wanted = openVoice.mock.calls[0][0];
-    expect(wanted).toMatchObject({ uzbekVoice: 'Sadaltager' });
+    expect(wanted).toMatchObject({ uzbekVoice: 'ru-ru-concierge-1' });
     expect(wanted.system).toContain('only in Uzbek');
     expect(wanted.system).toContain('Bankda ishlaydi');
     expect(wanted.system).toContain('No subject is closed');
@@ -253,7 +253,7 @@ describe('A call with the Uzbek companion', () => {
     const line = await call({ mate: { ...mate, threadId: before.id } });
     await line.hear('ready');
     const wanted = openVoice.mock.calls[0][0];
-    expect(wanted).toMatchObject({ uzbekVoice: 'Zephyr' });
+    expect(wanted).toMatchObject({ uzbekVoice: 'pl-pl-podcaster-3' });
     expect(wanted.system).toContain('They: Bu adolatsizlik');
     expect(wanted.system).toContain('The learner is AGAINST it');
     expect(voice.sendText.mock.calls[0][0]).toContain('without greeting');

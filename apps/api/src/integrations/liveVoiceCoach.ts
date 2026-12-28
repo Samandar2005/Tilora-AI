@@ -5,6 +5,7 @@ import { env, getActiveGeminiKey } from '../config/env.js';
 import { MistakeListSchema } from '../domain/mistakes.js';
 import { isSameSpeech } from '../domain/learnerText.js';
 import { givesAway } from '../domain/selfCorrection.js';
+import { toLatin } from '../domain/uzbekScript.js';
 import { getRuleById, type AccentTarget, type UiLang } from '../domain/phonetics.js';
 import {
   buildCalibratedLiveVoiceCoachPrompt,
@@ -17,6 +18,8 @@ import {
   restorePii,
   sanitizeTextForFreeAi,
 } from '../security/piiFilter.js';
+import { openGeminiLive } from './geminiLive.js';
+import { clipAsTalking, type Actor } from './uzbekReader.js';
 import { isAzureF0Configured } from './azureF0.js';
 import { scoreToColor } from './accentAnalyzer.js';
 import { parseJsonClean } from './jsonExtractor.js';
@@ -165,8 +168,8 @@ export async function synthesizeLocalizedCoachVoice(params: {
   /** Percent faster and hertz higher than the voice is by itself. */
   pace?: number;
   pitch?: number;
-  /** Who speaks when Google has to: the name of the voice, and how it is to sound. */
-  standIn?: { voiceName: string; manner: string };
+  /** Somebody who is to sound like a person: asked first, before the simple free voices. */
+  actor?: Actor;
   timeoutMs?: number;
 }): Promise<{ buffer: Buffer; mimeType: string; provider: string }> {
   if (params.uiLang === 'en') {
@@ -179,6 +182,30 @@ export async function synthesizeLocalizedCoachVoice(params: {
   }
 
   const text = prepareSpeechText(params.text);
+  const { actor } = params;
+  if (actor) {
+    try {
+      return await synthesizeGeminiTtsAudio({
+        text: toLatin(text),
+        style: `A native speaker from Tashkent talking with a close friend; the voice is ${actor.manner}, and now ${actor.tone}. Living everyday Uzbek with real feeling, small pauses and breaths. Never read aloud, never like an announcer.`,
+        voice: actor.voiceName,
+        cacheKey: `mate:${actor.voiceName}:${actor.manner}:${actor.tone}:${text}`,
+        timeoutMs: params.timeoutMs ?? 12_000,
+        preferModels: ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'],
+      });
+    } catch (err) {
+      console.warn('[UzbekVoice]', err instanceof Error ? err.message.slice(0, 160) : err);
+    }
+    try {
+      // It has limits of its own, and there are only a few lines a minute for the model above
+      const voice = { ...actor, voiceName: actor.talkingVoice };
+      const buffer = await clipAsTalking(openGeminiLive, { text, voice });
+      return { buffer, mimeType: 'audio/wav', provider: 'gemini-live' };
+    } catch (err) {
+      // The words are heard at least, in a simple voice
+      console.warn('[UzbekVoice]', err instanceof Error ? err.message.slice(0, 160) : err);
+    }
+  }
   if (resolveKokoroServiceUrl()) {
     try {
       return await synthesizeLocalizedViaKokoro({
@@ -195,20 +222,17 @@ export async function synthesizeLocalizedCoachVoice(params: {
   }
 
   const isMan = params.voice === 'man' && params.uiLang !== 'ru';
-  const { standIn } = params;
-  const style = standIn
-    ? `Uzbek ${isMan ? 'man' : 'woman'} talking with a friend, ${standIn.manner}`
-    : isMan
-      ? 'friendly Northern Uzbek man talking with a friend'
-      : params.uiLang === 'ru'
-        ? 'calm, clear Russian female English pronunciation coach'
-        : 'calm, clear Northern Uzbek female English mentor speaking direct concise Uzbek';
+  const style = isMan
+    ? 'friendly Northern Uzbek man talking with a friend'
+    : params.uiLang === 'ru'
+      ? 'calm, clear Russian female English pronunciation coach'
+      : 'calm, clear Northern Uzbek female English mentor speaking direct concise Uzbek';
 
   return synthesizeGeminiTtsAudio({
     text,
     style,
-    voice: standIn?.voiceName ?? (isMan ? 'Charon' : 'Kore'),
-    cacheKey: `coach:${params.uiLang}:${standIn ? `${standIn.voiceName}:${standIn.manner}:` : isMan ? 'man:' : ''}${text}`,
+    voice: isMan ? 'Charon' : 'Kore',
+    cacheKey: `coach:${params.uiLang}:${isMan ? 'man:' : ''}${text}`,
     timeoutMs: params.timeoutMs ?? 12_000,
     preferModels: ['gemini-3.8-flash-tts', env.GEMINI_TTS_MODEL, 'gemini-3.8-flash-lite-tts'],
   });

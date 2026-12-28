@@ -68,6 +68,8 @@ const EnvSchema = z.object({
   GEMINI_TTS_MODEL: z.string().default('gemini-3.8-flash-lite-tts'),
   GEMINI_TRANSCRIBE_MODEL: z.string().default('gemini-3.5-transcribe'),
   GEMINI_LIVE_MODEL: z.string().default('gemini-live-1'),
+  /** Speaks Uzbek like a person; the one above stands in for it. */
+  GEMINI_UZBEK_LIVE_MODEL: z.string().default('gemini-4-live'),
 
   TELEGRAM_BOT_USERNAME: z.string().default('tiloraAi_bot'),
   TELEGRAM_BOT_TOKEN: z.string().optional().default(''),

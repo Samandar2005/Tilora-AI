@@ -1,6 +1,9 @@
+import { PassThrough } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { MATE_MODES } from '../domain/mate.js';
+import { MATE_MODES, MATE_TONES, matePersonOf } from '../domain/mate.js';
+import type { OpenLiveVoice } from '../integrations/geminiLive.js';
+import { readAsTalking } from '../integrations/uzbekReader.js';
 import { createMate } from '../services/mateTalk.js';
 import {
   HistorySchema,
@@ -28,7 +31,11 @@ export const MateTalk = z.object({
 });
 
 /** The companion: talks in Uzbek, for the sake of talking. */
-export function registerMateRoutes(app: FastifyInstance, kit: RouteKit): void {
+export function registerMateRoutes(
+  app: FastifyInstance,
+  kit: RouteKit,
+  openVoice: OpenLiveVoice,
+): void {
   const mate = createMate(kit);
 
   app.get('/api/v1/mate', async (req) => {
@@ -84,6 +91,45 @@ export function registerMateRoutes(app: FastifyInstance, kit: RouteKit): void {
     const user = await kit.requireUser(req);
     const { uiLang } = z.object({ uiLang: Lang }).parse(req.body ?? {});
     return { recap: await mate.recap(user, IdParams.parse(req.params).id, uiLang ?? user.uiLang) };
+  });
+
+  /**
+   * A line of a companion as it is spoken: 16-bit samples at 24 kHz that arrive while the voice is still
+   * talking. Before the first of them comes, a failure is an answer like any other.
+   */
+  app.post('/api/v1/mate/say', async (req, reply) => {
+    const user = await kit.requireUser(req);
+    const { text, person, tone } = z
+      .object({
+        text: z.string().trim().min(1).max(1000),
+        person: z.string().max(20).default(''),
+        tone: z.enum(MATE_TONES).catch('calm'),
+      })
+      .parse(req.body ?? {});
+    await kit.quotaGuard.consume(user.id, user.isPro, 'ttsRequestsUsed');
+    const { liveVoice: voiceName, manner } = matePersonOf(person);
+    const sound = new PassThrough();
+    const leaving = new AbortController();
+    // Whoever has closed the page, or listens to something else by now
+    reply.raw.on('close', () => leaving.abort());
+    await new Promise<void>((resolve, reject) => {
+      readAsTalking(
+        openVoice,
+        { text, voice: { voiceName, manner, tone } },
+        (pcm) => {
+          sound.write(pcm);
+          resolve();
+        },
+        leaving.signal,
+      ).then(
+        () => sound.end(),
+        (err: unknown) => {
+          console.warn('[MateSay]', err instanceof Error ? err.message.slice(0, 160) : err);
+          reject(httpError(503, 'Ovoz hozir ishlamayapti.', 'VOICE_AWAY'));
+        },
+      );
+    });
+    return reply.type('application/octet-stream').header('Cache-Control', 'no-store').send(sound);
   });
 
   /** Forgets one thing, or everything. */

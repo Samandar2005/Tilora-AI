@@ -49,6 +49,22 @@ function pass(message: LiveServerMessage, events: LiveVoiceEvents): void {
 
 /** Opens a talk by voice with Google's live model, in which either side may interrupt the other. */
 export const openGeminiLive: OpenLiveVoice = async (params, events) => {
+  if (!('uzbekVoice' in params)) return openWith(env.GEMINI_LIVE_MODEL, params, events);
+  try {
+    return await openWith(env.GEMINI_UZBEK_LIVE_MODEL, params, events);
+  } catch (err) {
+    if (err instanceof ProviderNotConfiguredError) throw err;
+    // Every model has limits of its own on the same key
+    console.warn('[GeminiLive]', err instanceof Error ? err.message.slice(0, 160) : err);
+    return openWith(env.GEMINI_LIVE_MODEL, params, events);
+  }
+};
+
+async function openWith(
+  model: string,
+  params: Parameters<OpenLiveVoice>[0],
+  events: LiveVoiceEvents,
+): Promise<LiveVoice> {
   const { key } = getActiveGeminiKey(env);
   if (!key) throw new ProviderNotConfiguredError('gemini-live');
   const ai = new GoogleGenAI({ apiKey: key, httpOptions: { apiVersion: 'v1beta' } });
@@ -60,7 +76,7 @@ export const openGeminiLive: OpenLiveVoice = async (params, events) => {
     refuse = reject;
   });
   const opening = ai.live.connect({
-    model: env.GEMINI_LIVE_MODEL,
+    model,
     config: {
       responseModalities: [Modality.AUDIO],
       systemInstruction: params.system,
@@ -118,4 +134,4 @@ export const openGeminiLive: OpenLiveVoice = async (params, events) => {
       session.close();
     },
   };
-};
+}

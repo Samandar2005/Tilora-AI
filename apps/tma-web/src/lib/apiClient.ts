@@ -889,6 +889,7 @@ export async function synthesizeUzbekCoachSpeech(params: {
         uiLang: params.uiLang,
         person: params.person,
         tone: params.tone,
+        isNatural: Boolean(params.person),
       }),
     },
     params.token,
@@ -973,6 +974,14 @@ export const recapMate = (
     { method: 'POST', body: JSON.stringify({ uiLang }) },
     token,
   );
+
+/** A line of a companion while it is being spoken: 16-bit samples at 24 kHz. */
+export const sayAsTalking = (
+  token: string,
+  line: { text: string; person: string; tone?: MateTone },
+  signal: AbortSignal,
+): Promise<Response> =>
+  send('/api/v1/mate/say', { method: 'POST', body: JSON.stringify(line), signal }, token);
 
 /** Forgets one thing, or with `all` everything. */
 export const forgetMateFact = (token: string, id: string): Promise<{ facts: MateFact[] }> =>
