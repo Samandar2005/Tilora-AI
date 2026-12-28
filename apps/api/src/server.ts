@@ -77,6 +77,7 @@ import { registerSceneRoutes } from './routes/sceneRoutes.js';
 import { registerTalkRoutes } from './routes/talkRoutes.js';
 import { registerTelegramRoutes } from './routes/telegramRoutes.js';
 import { ClipPieces } from './services/clipPieces.js';
+import { EarlyEars } from './services/earlyEars.js';
 import { UsualVoice } from './services/usualVoice.js';
 import { registerWordRoutes } from './routes/wordRoutes.js';
 import {
@@ -457,16 +458,30 @@ export async function buildApp(deps: ServerDeps): Promise<FastifyInstance> {
 
   const usualVoice = new UsualVoice(ttsFn);
   const clips = new ClipPieces();
-  const sweeping = setInterval(() => clips.sweep(), 30_000);
+  const ears = new EarlyEars(async (audioBuffer) => {
+    const { transcript } = await sttFn({
+      audioBuffer,
+      mimeType: 'audio/wav',
+      language: 'uz',
+      sessionUuid: createAnonymousSessionUuid(),
+    });
+    return transcript;
+  });
+  const sweeping = setInterval(() => {
+    clips.sweep();
+    ears.sweep();
+  }, 30_000);
   sweeping.unref();
   app.addHook('onClose', async () => {
     clearInterval(sweeping);
+    ears.clear();
     clips.clear();
   });
 
   const kit: RouteKit = {
     speakTo: (userId, params) => usualVoice.speakTo(userId, params),
     clips,
+    ears,
     store: deps.store,
     quotaGuard: deps.quotaGuard,
     requireAuth,

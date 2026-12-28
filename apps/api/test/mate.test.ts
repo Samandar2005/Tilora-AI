@@ -14,7 +14,8 @@ import {
 } from '../src/domain/mate.js';
 import { tidyLatin, toCyrillic, toLatin } from '../src/domain/uzbekScript.js';
 import type { LiveVoiceEvents, OpenLiveVoice } from '../src/integrations/geminiLive.js';
-import { clipAsTalking, readAsTalking } from '../src/integrations/uzbekReader.js';
+import { replyAsMate } from '../src/integrations/mateTalker.js';
+import { clipAsTalking, isOnLine, readAsTalking } from '../src/integrations/uzbekReader.js';
 import { analyzeAndUpdateLearnerMemory } from '../src/integrations/learnerMemoryAi.js';
 import { buildApp, type ServerDeps } from '../src/server.js';
 import { QuotaGuard } from '../src/services/quotaGuard.js';
@@ -417,6 +418,7 @@ describe('A line that is spoken as people talk', () => {
     const line = { text: 'Salom', voice };
     const silent = speaking((events) => events.onClosed('quota'));
     await expect(readAsTalking(silent.open, line, () => undefined)).rejects.toThrow('quota');
+    expect(silent.told).toHaveLength(2); // somebody else was asked as well
     const cut = speaking((events) => {
       events.onAudio(Buffer.from('ab'));
       events.onClosed('internal error');
@@ -438,6 +440,42 @@ describe('A line that is spoken as people talk', () => {
     expect(close).toHaveBeenCalled();
   });
 
+  it('is stopped before it is heard when the voice says something else, and another one speaks', async () => {
+    const tries: Array<boolean | undefined> = [];
+    const open: OpenLiveVoice = async (params, events) => {
+      const isSecondTry = 'uzbekVoice' in params && params.isSecondTry;
+      tries.push(isSecondTry);
+      return {
+        sendAudio: () => undefined,
+        sendText: () => {
+          events.onAudio(Buffer.from(isSecondTry ? 'ok' : 'no'));
+          events.onSaid(isSecondTry ? '<<<Mayli, siqilmang' : ' va tabiiy ohangda, xuddi do‘stdek');
+          events.onAudio(Buffer.from(isSecondTry ? '!!' : '--'));
+          if (isSecondTry) events.onSaid(', men shu yerdaman.>>> Yana nima aytay sizga');
+          events.onAudio(Buffer.from('++')); // after the line is over
+          events.onTurnEnd();
+        },
+        close: () => undefined,
+      };
+    };
+    const heard: string[] = [];
+    const text = 'Mayli, siqilmang, men shu yerdaman.';
+    await readAsTalking(open, { text, voice }, (pcm) => heard.push(pcm.toString()));
+    expect(heard).toEqual(['ok', '!!']);
+    expect(tries).toEqual([false, true]);
+  });
+
+  it('knows a line by its first words', () => {
+    const text = 'Bunday tuyg‘ularni his qilishingiz juda tabiiy';
+    expect(isOnLine('Bunday ', text)).toBe(true);
+    expect(isOnLine(' tuyg‘ularni', text)).toBe(true); // the first word is sometimes left out
+    expect(isOnLine('Сани,', 'Qani, boshidan aytib bering-chi.')).toBe(true); // a slip
+    expect(isOnLine('<<<', text)).toBeNull();
+    expect(isOnLine(' biror', text)).toBeNull();
+    expect(isOnLine(' Tashkent, speaking', text)).toBe(false);
+    expect(isOnLine(' va qat’iy ohangda.', 'Chunki nazorat yo‘q va jazo')).toBe(false);
+  });
+
   it('is sent as sound, or answered with a failure', async () => {
     const good = speaking((events) => {
       events.onAudio(Buffer.from('abcd'));
@@ -452,4 +490,42 @@ describe('A line that is spoken as people talk', () => {
     expect(failed.statusCode).toBe(503);
     expect(failed.json().error).toBe('VOICE_AWAY');
   });
+});
+
+it('asks somebody else as well when Google takes long, and nobody else when it does not', async () => {
+  const asked: string[] = [];
+  const line = (reply: string) => ({
+    provider: 'gemini-flash-free' as const,
+    data: answer(reply),
+    sessionUuid: 'x',
+    latencyMs: 1,
+    attempts: [],
+  });
+  const generate =
+    (googleMs: number): Llm =>
+    async (_prompt, _task, options) => {
+      asked.push(options?.customChain?.[0] ?? 'google');
+      if (options?.customChain) return line('Groq');
+      await new Promise((resolve) => setTimeout(resolve, googleMs));
+      return line('Google');
+    };
+  const say = async (googleMs: number) =>
+    (
+      await replyAsMate({
+        setting: {
+          person: MATE_PEOPLE[0], mode: 'free', side: 'for', topic: '', uiLang: 'uz_latn',
+          isOpen: true, today: '2026-12-29', facts: [], alsoKnown: [],
+        }, // prettier-ignore
+        history: [],
+        earlier: [],
+        heard: 'Salom',
+        isPrivate: false,
+        sessionUuid: 'x',
+        generate: generate(googleMs),
+      })
+    ).reply;
+  expect(await say(10)).toBe('Google');
+  expect(asked).toEqual(['google']);
+  expect(await say(2_600)).toBe('Groq');
+  expect(asked).toEqual(['google', 'google', 'groq-llama-3.3']);
 });

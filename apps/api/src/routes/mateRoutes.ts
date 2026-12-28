@@ -63,8 +63,11 @@ export function registerMateRoutes(
       text: z.string().trim().max(1500).default(''),
     }).parse(raw);
     if (!clip && !body.text) throw httpError(400, 'Audio fayl yoki matn topilmadi');
+    const { clipId = '', clipPieces } = clip?.fields ?? {};
+    const early = clipId ? await kit.ears.take(user.id, clipId, Number(clipPieces)) : null;
     return mate.turn(user, {
       ...body,
+      early,
       uiLang: body.uiLang ?? user.uiLang,
       audio: clip?.audio ?? null,
       mimeType: clip?.mimeType ?? '',

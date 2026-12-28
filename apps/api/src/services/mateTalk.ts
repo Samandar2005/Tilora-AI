@@ -71,6 +71,8 @@ export interface MateTurnRequest extends MateRequest {
   threadId: string;
   audio: Buffer | null;
   mimeType: string;
+  /** What was said, when it was written down while the clip was on its way. */
+  early?: string | null;
   text: string;
   /** The lines of a private talk, which only the learner's own device knows. */
   history: readonly MateLine[];
@@ -288,18 +290,21 @@ export function createMate(kit: RouteKit) {
         async () => {
           let said = asked.text;
           if (audio) {
-            const stt = await kit
-              .transcribe({
-                audioBuffer: audio,
-                mimeType: asked.mimeType,
-                language: 'uz',
-                sessionUuid,
-              })
-              .catch((err: unknown) => {
-                if (err instanceof NoSpeechError) throw err;
-                throw httpError(503, 'Hozir ovozni tushuna olmadim.', 'WRITE_INSTEAD');
-              });
-            said = stt.transcript.trim();
+            const listen = async () => {
+              const { transcript } = await kit
+                .transcribe({
+                  audioBuffer: audio,
+                  mimeType: asked.mimeType,
+                  language: 'uz',
+                  sessionUuid,
+                })
+                .catch((err: unknown) => {
+                  if (err instanceof NoSpeechError) throw err;
+                  throw httpError(503, 'Hozir ovozni tushuna olmadim.', 'WRITE_INSTEAD');
+                });
+              return transcript.trim();
+            };
+            said = asked.early || (await listen());
             if (!said) throw new NoSpeechError();
             if (request.uiLang === 'uz_cyrl') said = toCyrillic(said);
           }

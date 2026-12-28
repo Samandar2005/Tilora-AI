@@ -11,6 +11,7 @@ import {
 import type { UiLang } from '../domain/phonetics.js';
 import { tidyLatin } from '../domain/uzbekScript.js';
 import { askForJson, TEXT, type Generate } from './askForJson.js';
+import { firstAnswer, type LlmProviderName } from './zeroBudgetRouter.js';
 
 export interface MateLine {
   role: 'user' | 'ai';
@@ -119,6 +120,23 @@ function read(data: z.infer<typeof ReplySchema>, uiLang: UiLang): MateReply {
 
 const OPTIONS = { jsonSchema: REPLY_SHAPE, timeoutMs: 6_000, totalBudgetMs: 24_000 };
 
+/** Google answers in a second or so, and when it is busy in five or more. */
+const PATIENCE_MS = 2_000;
+/** Those that write Uzbek well enough to step in then; much quicker, but Google writes it better. */
+const STAND_INS: LlmProviderName[] = ['groq-llama-3.3', 'cerebras-llama'];
+
+/** Asks for a line of the companion. Whoever talks does not wait for a service that is busy. */
+async function askForLine(
+  generate: Generate,
+  prompt: { system: string; user: string },
+  options: { sessionUuid: string; temperature: number },
+): Promise<z.infer<typeof ReplySchema>> {
+  const ask = (customChain?: LlmProviderName[]) =>
+    askForJson(generate, ReplySchema, prompt, 'uz_talk', { ...OPTIONS, ...options, customChain });
+  const { data } = await firstAnswer([() => ask(), () => ask(STAND_INS)], PATIENCE_MS);
+  return data;
+}
+
 /** The companion's answer, and what is worth remembering from the learner's line. */
 export async function replyAsMate(params: {
   setting: MateSetting;
@@ -155,11 +173,8 @@ Output ONLY valid JSON: {"reply":"...","tone":"calm","ideas":["...","..."],"reme
   ]
     .filter(Boolean)
     .join('\n\n');
-  const { data } = await askForJson(params.generate, ReplySchema, { system, user }, 'uz_talk', {
-    ...OPTIONS,
-    sessionUuid: params.sessionUuid,
-    temperature: 0.7,
-  });
+  const { generate, sessionUuid } = params;
+  const data = await askForLine(generate, { system, user }, { sessionUuid, temperature: 0.7 });
   const answer = read(data, setting.uiLang);
   return isPrivate ? { ...answer, remember: [] } : answer;
 }
@@ -213,11 +228,8 @@ LIMITS:
 ${limitsOf(setting)}
 Output ONLY valid JSON: {"reply":"...","tone":"calm","ideas":["...","..."],"remember":[]}`;
   const user = [lastTimeOf(params), 'Begin the talk now.'].filter(Boolean).join('\n\n');
-  const { data } = await askForJson(params.generate, ReplySchema, { system, user }, 'uz_talk', {
-    ...OPTIONS,
-    sessionUuid: params.sessionUuid,
-    temperature: 0.9,
-  });
+  const { generate, sessionUuid } = params;
+  const data = await askForLine(generate, { system, user }, { sessionUuid, temperature: 0.9 });
   return { ...read(data, setting.uiLang), remember: [] };
 }
 

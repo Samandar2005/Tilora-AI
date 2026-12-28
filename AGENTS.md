@@ -442,4 +442,12 @@ flutter build appbundle --release --dart-define=API_BASE_URL=https://<API_DOMENI
   * iPhone ekranga tegilmaguncha ovozni ochmaydi: `keepVoiceAwake` har bosishda ovozni uyg'otadi, uyg'onmasa gap oddiy audio bo'lib ijro etiladi (oldin suhbat kutib turib qolishi mumkin edi).
   * **Qoida (buzilmasin):** yangi suhbatdosh faqat `MATE_PEOPLE` ga qo'shiladi: 20 yoshdan katta, o'z buyumi (`solidNames.ts`), o'z ovozi va o'z sur'ati bilan.
   * Tekshiruvlar: API `572/572` (bazaga bog'liq 20 tasidan tashqari; sxema o'zgarmagan), TMA `170/170`, `stress:50` `50/50`; 10 ovoz haqiqiy AI bilan gapirdi, sayt to'rt xil ekranda va 4 tilda ko'rildi.
+* **[Yakunlandi — haqiqiy telefonda sinash qoldi] 48-Bosqich ("Suhbatdosh": Tezroq Javob):**
+  * Google 2 soniyada javob bermasa, Groq (`STAND_INS`) ham so'raladi, birinchi kelgani olinadi (`askForLine`). Google'ning o'zbekchasi yaxshiroq, shuning uchun u doim birinchi so'raladi.
+  * Eshitish oldindan boshlanadi: sayt pauzani `X-Clip-Pause: uz` bilan bildiradi, server 0,35 soniyadan keyin gapni yozib oladi (`services/earlyEars.ts`), gap davom etsa, natija tashlanadi va butun ovoz qayta eshitiladi. Bitta gapda ko'pi bilan 2 marta; ovoz faqat RAM'da va darhol o'chiriladi.
+  * O'zbekcha jonli suhbatda gap 0,7 soniya jimlikdan keyin tugaydi (inglizchada 1 soniya qoldi).
+  * Botda matn tugmalari bilan darhol keladi, ovoz tayyor bo'lgach alohida keladi.
+  * Topilgan xato: `gemini-4-live` tayyor gapni o'qiyotganda ba'zan o'z ko'rsatmasini ovoz chiqarib aytardi ("samimiy ohangda aytaman..."). Uning so'zlari ovozdan 0,8 soniya kech kelsa, u adashgan bo'ladi. `uzbekReader.ts` shunday ovozni eshittirmasdan to'xtatadi (`isOnLine`), gapni ikkinchi model aytadi; ortiqcha yoki takroriy davomi ham kesiladi. Jonli qo'ng'iroqda bu xato uchramadi.
+  * **Qoida (buzilmasin):** ovozga beriladigan buyruq matni o'zgartirilsa, kamida 15 ta gap haqiqiy AI bilan aytirib, eshitib tekshiriladi: kayfiyatni alohida yuborish va qisqaroq ko'rsatma gaplarni buzgan (ovozni oldindan ochish shu sabab qo'yilmadi).
+  * Tekshiruvlar: API `580/580` (bazaga bog'liq 20 tasidan tashqari; sxema o'zgarmagan), TMA `171/171`, `stress:50` `50/50`.
 * **[Kutilmoqda — Yuridik bosqich]** Payme/Click/Uzum + Soliq.uz OFD to'lov integratsiyasi, RevenueCat IAP bilan do'konlarga reliz va IT Park rezidentligi.

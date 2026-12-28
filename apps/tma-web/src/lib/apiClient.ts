@@ -509,9 +509,12 @@ export async function sendRoleplayTurn(params: {
   );
 }
 
-/** The way of a clip to the server while it is being spoken. */
-export const newClipUpload = (token: string): ClipUpload =>
-  new ClipUpload(async (id, index, sound) => {
+/**
+ * The way of a clip to the server while it is being spoken. With `inUzbek` the server begins to write
+ * it down in a pause already.
+ */
+export const newClipUpload = (token: string, inUzbek = false): ClipUpload =>
+  new ClipUpload(async (id, index, sound, isPause) => {
     await send(
       '/api/v1/clips',
       {
@@ -521,6 +524,7 @@ export const newClipUpload = (token: string): ClipUpload =>
           'Content-Type': 'application/octet-stream',
           'X-Clip-Id': id,
           'X-Clip-Piece': String(index),
+          ...(inUzbek && isPause ? { 'X-Clip-Pause': 'uz' } : {}),
         },
       },
       token,

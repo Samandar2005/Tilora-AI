@@ -26,14 +26,19 @@ export interface LiveVoice {
 export type OpenLiveVoice = (
   /** An English speaker, or by the name of its voice somebody who speaks Uzbek. */
   params: { system: string } & (
-    { targetAccent: AccentTarget; speaker: Speaker } | { uzbekVoice: string }
+    | { targetAccent: AccentTarget; speaker: Speaker }
+    | {
+        uzbekVoice: string;
+        /** Asks the other model first: this is said because the first one went astray. */
+        isSecondTry?: boolean;
+      }
   ),
   events: LiveVoiceEvents,
 ) => Promise<LiveVoice>;
 
 const CONNECT_MS = 10_000;
-/** Learners stop to look for a word; a native speaker's pause is shorter. */
-const PAUSE_MS = 1_000;
+/** Learners stop to look for an English word; in one's own language a pause is shorter. */
+const PAUSE_MS = { en: 1_000, uz: 700 };
 
 function pass(message: LiveServerMessage, events: LiveVoiceEvents): void {
   const content = message.serverContent;
@@ -50,13 +55,15 @@ function pass(message: LiveServerMessage, events: LiveVoiceEvents): void {
 /** Opens a talk by voice with Google's live model, in which either side may interrupt the other. */
 export const openGeminiLive: OpenLiveVoice = async (params, events) => {
   if (!('uzbekVoice' in params)) return openWith(env.GEMINI_LIVE_MODEL, params, events);
+  const models = [env.GEMINI_UZBEK_LIVE_MODEL, env.GEMINI_LIVE_MODEL];
+  const [first, second] = params.isSecondTry ? models.reverse() : models;
   try {
-    return await openWith(env.GEMINI_UZBEK_LIVE_MODEL, params, events);
+    return await openWith(first, params, events);
   } catch (err) {
     if (err instanceof ProviderNotConfiguredError) throw err;
     // Every model has limits of its own on the same key
     console.warn('[GeminiLive]', err instanceof Error ? err.message.slice(0, 160) : err);
-    return openWith(env.GEMINI_LIVE_MODEL, params, events);
+    return openWith(second, params, events);
   }
 };
 
@@ -92,7 +99,9 @@ async function openWith(
       },
       inputAudioTranscription: {},
       outputAudioTranscription: {},
-      realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: PAUSE_MS } },
+      realtimeInputConfig: {
+        automaticActivityDetection: { silenceDurationMs: isUzbek ? PAUSE_MS.uz : PAUSE_MS.en },
+      },
       contextWindowCompression: { slidingWindow: {} },
     },
     callbacks: {

@@ -11,6 +11,7 @@ import type { transcribeWithFallback } from '../integrations/sttRouter.js';
 import type { synthesizeWithFallback } from '../integrations/ttsRouter.js';
 import type { generateWithFallback } from '../integrations/zeroBudgetRouter.js';
 import type { ClipPieces } from '../services/clipPieces.js';
+import type { EarlyEars } from '../services/earlyEars.js';
 import type { DailyQuotaState, QuotaGuard } from '../services/quotaGuard.js';
 import type { UsualVoice } from '../services/usualVoice.js';
 import type {
@@ -49,6 +50,8 @@ export interface RouteKit {
   speakTo: UsualVoice['speakTo'];
   /** Clips that arrive while they are being spoken. */
   clips: ClipPieces;
+  /** Uzbek clips are written down before they are sent, see `x-clip-pause`. */
+  ears: EarlyEars;
   generate: typeof generateWithFallback;
   analyzeAccent: typeof analyzeAccent;
   rateVoice: typeof rateVoice;

@@ -273,7 +273,7 @@ export function MateView(props: {
         },
         onUtteranceReady: (clip) => void sendRef.current({ clip }),
         pauseMs: PAUSE_MS,
-        newUpload: () => newClipUpload(token),
+        newUpload: () => newClipUpload(token, true),
       });
       if (!mounted.current) return void closeMic();
       setPhase('listening');

@@ -219,7 +219,7 @@ export async function startHandsFreeVadCapture(params: {
       params.onSpeechStateChange?.(true);
     },
     onSound: (samples) => upload?.add(samples),
-    onPause: () => upload?.flush(),
+    onPause: () => upload?.flush(true),
     onEnd: (sound) => {
       const sent = upload?.finish();
       upload = undefined;

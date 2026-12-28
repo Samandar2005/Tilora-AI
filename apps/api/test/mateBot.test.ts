@@ -167,21 +167,23 @@ describe('The Uzbek companion in Telegram', () => {
     expect(menu[0].payload.text).toContain('<b>Zilola</b>');
     const other = await bot.tap(menu, 'Temur');
     expect(other[0].payload.text).toContain('<b>Temur</b>');
-    const [opening] = await bot.tap(other, copy.mateFree);
+    const [opening, voice] = await bot.tap(other, copy.mateFree);
+    // The words at once, the voice as soon as it is there
     expect(opening).toMatchObject({
-      method: 'sendVoice',
-      payload: { caption: 'Assalomu alaykum! Kun qanday?' },
+      method: 'sendMessage',
+      payload: { text: 'Assalomu alaykum! Kun qanday?' },
     });
+    expect(voice).toMatchObject({ method: 'sendVoice', payload: { disable_notification: true } });
     expect(bot.said).toEqual([
       { text: 'Assalomu alaykum! Kun qanday?', uiLang: 'uz_latn', voice: 'man' },
     ]);
     expect(other[0].method).toBe('editMessageText');
 
     const [answer] = await bot.write('Zo‘r, rahmat');
-    expect(answer.payload.caption).toBe('Qiziq &lt;fikr&gt;!');
+    expect(answer.payload.text).toBe('Qiziq &lt;fikr&gt;!');
     expect(buttonsOf(answer).map((it) => it.text)).toEqual([copy.mateEnglish]);
     const [second] = await bot.write(VOICE);
-    expect(second.payload.caption).toBe(
+    expect(second.payload.text).toBe(
       `${copy.heard}: <i>Men uyda ishlayman</i>\n\nQiziq &lt;fikr&gt;!`,
     );
     expect(buttonsOf(second).map((it) => it.text)).toEqual([copy.mateEnglish, copy.mateEnd]);
@@ -304,7 +306,7 @@ describe('The Uzbek companion in Telegram', () => {
   it('shows what it remembers, uses it later, and forgets it when asked', async () => {
     const bot = await setup({ remember: ['Bankda ishlaydi', 'Mushugi bor'] });
     await bot.press('m|free|zilola');
-    const [, learned] = await bot.write('Men bankda ishlayman');
+    const [, , learned] = await bot.write('Men bankda ishlayman');
     expect(learned.payload.text).toBe(`${copy.mateLearned}: <b>Bankda ishlaydi</b>`);
     await bot.write('Mushugim ham bor');
     expect(bot.prompts.at(-1)).toContain('Bankda ishlaydi');

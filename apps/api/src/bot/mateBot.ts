@@ -89,7 +89,7 @@ export function createMateBot(options: {
       reply_markup,
     });
 
-  /** The companion's line as a voice message, with the words under it. */
+  /** The companion's line: the words at once, and the voice as soon as it is ready. */
   const speak = async (
     chatId: number,
     uiLang: UiLang,
@@ -103,6 +103,8 @@ export function createMateBot(options: {
       void api
         .call('sendChatAction', { chat_id: chatId, action: 'record_voice' })
         .catch(() => undefined);
+    await send(chatId, caption, buttons);
+    record();
     const recording = setInterval(record, 4_500);
     try {
       const { buffer } = await kit.speakUzbek({
@@ -112,18 +114,13 @@ export function createMateBot(options: {
         uiLang: uiLang === 'uz_cyrl' ? 'uz_cyrl' : 'uz_latn',
         ...deliveryOf(matePersonOf(personId), tone),
       });
-      const status = await api.sendVoice(chatId, await options.toVoice(buffer), {
-        caption,
-        parse_mode: 'HTML',
-        reply_markup: buttons,
-      });
-      if (status < 400) return;
+      // One line, one sound of the phone
+      await api.sendVoice(chatId, await options.toVoice(buffer), { disable_notification: true });
     } catch (err) {
       console.warn('[MateBot] Ovoz tayyorlanmadi:', err instanceof Error ? err.message : err);
     } finally {
       clearInterval(recording);
     }
-    await send(chatId, caption, buttons); // the words matter more than the voice
   };
 
   /** Runs what counts against the companion's own limit. */

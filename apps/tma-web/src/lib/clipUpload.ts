@@ -10,7 +10,13 @@ export interface SpokenClip {
   sent?: Promise<SentClip | null>;
 }
 
-type SendPiece = (id: string, index: number, sound: ArrayBuffer) => Promise<void>;
+type SendPiece = (
+  id: string,
+  index: number,
+  sound: ArrayBuffer,
+  /** Nobody speaks after it: the clip may be complete. */
+  isPause: boolean,
+) => Promise<void>;
 
 /** One second of 16 kHz sound: small enough to be there before the next one is full. */
 const PIECE = 16_000;
@@ -49,7 +55,7 @@ export class ClipUpload {
   }
 
   /** Sends what has not been sent yet: nobody is speaking at the moment. */
-  flush(): void {
+  flush(isPause = false): void {
     if (this.buffered === 0) return;
     const samples = new Float32Array(this.buffered);
     let at = 0;
@@ -62,8 +68,8 @@ export class ClipUpload {
     const index = this.pieces.length;
     const sound = pcm16(samples);
     this.pieces.push(
-      this.send(this.id, index, sound)
-        .catch(() => this.send(this.id, index, sound)) // a mobile network loses one now and then
+      this.send(this.id, index, sound, isPause)
+        .catch(() => this.send(this.id, index, sound, isPause)) // a mobile network loses one now and then
         .then(
           () => true,
           () => false,

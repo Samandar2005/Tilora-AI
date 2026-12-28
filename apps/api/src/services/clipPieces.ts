@@ -63,17 +63,21 @@ export class ClipPieces {
 
   /** The whole clip as a WAV file, or `null` when a piece of it is not here. */
   take(owner: string, clipId: string, count: number): Buffer | null {
-    const key = `${owner}:${clipId}`;
-    const clip = this.clips.get(key);
+    const whole = this.copy(owner, clipId, count);
+    this.drop(`${owner}:${clipId}`);
+    return whole;
+  }
+
+  /** The same, but the clip stays. Whoever asks wipes the copy. */
+  copy(owner: string, clipId: string, count: number): Buffer | null {
+    const clip = this.clips.get(`${owner}:${clipId}`);
     if (!clip) return null;
     const pieces: Buffer[] = [];
     for (let i = 0; i < count; i += 1) {
       const piece = clip.pieces.get(i);
       if (piece) pieces.push(piece);
     }
-    const whole = count > 0 && pieces.length === count ? wavOf(pieces) : null;
-    this.drop(key);
-    return whole;
+    return count > 0 && pieces.length === count ? wavOf(pieces) : null;
   }
 
   /** Wipes clips nobody came back for. */

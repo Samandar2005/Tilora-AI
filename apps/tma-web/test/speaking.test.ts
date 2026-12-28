@@ -120,6 +120,24 @@ describe('A clip on its way while it is spoken', () => {
     );
   });
 
+  it('tells the server about a pause, so that Uzbek is written down at once', async () => {
+    const pauses: Array<string | null> = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      pauses.push(new Headers(init.headers).get('X-Clip-Pause'));
+      return new Response(null, { status: 204 });
+    });
+    const uzbek = newClipUpload('t', true);
+    for (let i = 0; i < 60; i += 1) uzbek.add(tone(20, VOICE)); // 1.2 s
+    uzbek.flush(true);
+    await uzbek.finish();
+    const english = newClipUpload('t');
+    english.add(tone(20, VOICE));
+    english.flush(true);
+    await english.finish();
+    expect(pauses).toEqual([null, 'uz', null]);
+    vi.unstubAllGlobals();
+  });
+
   it('is tried twice, and given up when that does not help', async () => {
     const once = sender((_index, tries) => tries === 1);
     once.upload.add(tone(1_000, VOICE));
