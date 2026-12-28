@@ -31,6 +31,36 @@ function telegram(over: { token?: 'bad'; webhook?: string } = {}) {
   return { api: createTelegramApi('1:T', fetchFn as unknown as typeof fetch), of, calls };
 }
 
+describe('A connection to Telegram', () => {
+  const broken = (code: string) =>
+    Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error(code), { code }),
+    });
+
+  it('is tried again when it breaks, so that no answer is lost', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockRejectedValueOnce(broken('ETIMEDOUT'))
+      .mockRejectedValueOnce(broken('ECONNRESET'))
+      .mockImplementation(async () => Response.json({ ok: true, result: {} }));
+    const api = createTelegramApi('1:T', fetchFn as unknown as typeof fetch);
+    expect(await api.sendVoice(1, Buffer.from('ogg'), { caption: 'Salom' })).toBe(200);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+    expect(fetchFn.mock.calls[2][1].body.get('caption')).toBe('Salom');
+  });
+
+  it('is not tried for ever, nor after an answer that only took long', async () => {
+    const down = vi.fn().mockRejectedValue(broken('ENETUNREACH'));
+    const api = createTelegramApi('1:T', down as unknown as typeof fetch);
+    await expect(api.call('sendMessage', {})).rejects.toThrow('fetch failed');
+    expect(down).toHaveBeenCalledTimes(4);
+    const slow = vi.fn().mockRejectedValue(new DOMException('too long', 'TimeoutError'));
+    const slowApi = createTelegramApi('1:T', slow as unknown as typeof fetch);
+    await expect(slowApi.call('sendMessage', {})).rejects.toThrow('too long');
+    expect(slow).toHaveBeenCalledTimes(1); // it may have been sent
+  });
+});
+
 describe('The bot on its server', () => {
   it('is connected and filled in without anybody doing it by hand', async () => {
     const { api, of } = telegram();

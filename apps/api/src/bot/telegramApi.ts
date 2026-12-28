@@ -11,6 +11,35 @@ export interface TelegramApi {
 
 const REQUEST_MS = 20_000;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+/** Pauses before asking again. From our server one new connection to Telegram in ten breaks off. */
+const RETRY_MS = [150, 500, 1500];
+const BROKEN = new Set([
+  'ETIMEDOUT',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'EAI_AGAIN',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
+
+/** Whether Telegram was not reached. An answer that only takes long is not asked for twice. */
+const isBrokenConnection = (err: unknown): boolean =>
+  BROKEN.has(String((err as { cause?: { code?: string } } | null)?.cause?.code));
+
+/** Asks again when the connection breaks: otherwise what the bot says would silently be lost. */
+async function reach(ask: () => Promise<Response>): Promise<Response> {
+  for (const pause of RETRY_MS) {
+    try {
+      return await ask();
+    } catch (err) {
+      if (!isBrokenConnection(err)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+  }
+  return ask();
+}
 
 export function createTelegramApi(
   token: string,
@@ -26,13 +55,15 @@ export function createTelegramApi(
       download: () => Promise.reject(new Error('TELEGRAM_BOT_TOKEN kiritilmagan')),
     };
   }
-  const post = async (method: string, body: FormData | string): Promise<Response> =>
-    fetchFn(`${base}/bot${token}/${method}`, {
-      method: 'POST',
-      ...(typeof body === 'string' ? { headers: { 'Content-Type': 'application/json' } } : {}),
-      body,
-      signal: AbortSignal.timeout(REQUEST_MS),
-    });
+  const post = (method: string, body: FormData | string): Promise<Response> =>
+    reach(() =>
+      fetchFn(`${base}/bot${token}/${method}`, {
+        method: 'POST',
+        ...(typeof body === 'string' ? { headers: { 'Content-Type': 'application/json' } } : {}),
+        body,
+        signal: AbortSignal.timeout(REQUEST_MS),
+      }),
+    );
   const report = async (method: string, res: Response): Promise<number> => {
     if (!res.ok) {
       const reason = await res.text().catch(() => '');
@@ -72,9 +103,9 @@ export function createTelegramApi(
       const path = found.result?.file_path;
       if (!found.ok || !path) throw new Error('Telegram gave no file');
       if ((found.result?.file_size ?? 0) > MAX_FILE_BYTES) throw new Error('The file is too large');
-      const file = await fetchFn(`${base}/file/bot${token}/${path}`, {
-        signal: AbortSignal.timeout(REQUEST_MS),
-      });
+      const file = await reach(() =>
+        fetchFn(`${base}/file/bot${token}/${path}`, { signal: AbortSignal.timeout(REQUEST_MS) }),
+      );
       if (!file.ok) throw new Error(`Telegram file HTTP ${file.status}`);
       return Buffer.from(await file.arrayBuffer());
     },
