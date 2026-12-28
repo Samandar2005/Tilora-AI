@@ -125,7 +125,7 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Malika: a bold journalist. She cuts through fine words, asks the question others avoid and does not let a vague answer pass.',
     manner: 'quick, clear and insistent; the voice goes up at a question',
-    liveVoice: 'pl-pl-podcaster-3',
+    liveVoice: 'ru-ru-podcaster-1',
     pace: 9,
     pitch: 6,
   },
