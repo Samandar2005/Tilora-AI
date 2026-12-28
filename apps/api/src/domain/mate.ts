@@ -89,7 +89,7 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
     character:
       'Temur: lively and witty, loves football, history and new technology. He enjoys a good argument, says straight out when he disagrees, and laughs about himself.',
     manner: 'lively and teasing, with a smile in it',
-    liveVoice: 'fenrir',
+    liveVoice: 'zubenelgenubi',
     pace: 4,
     pitch: 0,
   },

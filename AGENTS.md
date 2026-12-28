@@ -454,7 +454,7 @@ flutter build appbundle --release --dart-define=API_BASE_URL=https://<API_DOMENI
 * **[Yakunlandi — pullik Gemini'siz kuniga 20 ta gap] 49-Bosqich ("Suhbatdosh": O'zbekchani Biladigan Ovoz):**
   * Egasi 4 suhbatdoshni 4 xil usulda ko'r-ko'rona eshitdi: o'qib beruvchi model (`gemini-3.8-flash-lite-tts`) "juda zo'r", jonli model (`gemini-4-live`) esa o'qiganda ham, o'z so'zi bilan gapirganda ham aksentli yoki g'alati. Sabab: o'zbek tili (Northern Uzbek) o'qib beruvchi modelda rasman bor, jonli modelda yo'q.
   * Endi sayt va botda xabarlarni avval o'qib beruvchi model aytadi (`UZBEK_READERS`: `flash-lite`, keyin `flash`), sayt uchun oqim bilan (`streamGeminiTts`, `stream: true`): birinchi tovush 0,35-0,43 s (jonli modelda 0,75-0,95 s). Ikkalasi ham bo'lmasa jonli model (`sayLine`), oxirida oddiy bepul ovoz. Ohang (`styleOf`) unga gapdan alohida beriladi, ovoz chiqarib aytilmaydi.
-  * Har kimning bitta ovozi bor (`liveVoice`), `readVoice` va `talksFirst` olib tashlandi.
+  * Har kimning bitta ovozi bor (`liveVoice`), `readVoice` va `talksFirst` olib tashlandi. Temurning `fenrir` ovozida aksent bor edi, egasi o'rniga `zubenelgenubi` ni tanladi.
   * **Limit:** bepul tarifda har model kuniga 10 ta, daqiqasiga 3 ta gap, ya'ni butun server uchun kuniga 20 ta; keyin aksentli jonli model gapiradi. Pullik tarifda 10 soniyalik gap $0.0015, 2027-yil 1-yanvardan $0.003.
   * Jonli qo'ng'iroq (`/live`) hali ham `gemini-4-live` da: aksent unda qolgan.
   * Tekshiruvlar: API `581/581` (bazaga bog'liq 20 tasidan tashqari; sxema o'zgarmagan), TMA `171/171`, `stress:50` `50/50`.
