@@ -6,10 +6,10 @@ import {
   OPINION_TOPICS,
   questionOfTheDay,
   readPreset,
-  toCyrillic,
   totalOf,
   type MateFact,
 } from '../src/domain/mate.js';
+import { tidyLatin, toCyrillic, toLatin } from '../src/domain/uzbekScript.js';
 import { analyzeAndUpdateLearnerMemory } from '../src/integrations/learnerMemoryAi.js';
 import { buildApp, type ServerDeps } from '../src/server.js';
 import { QuotaGuard } from '../src/services/quotaGuard.js';
@@ -77,6 +77,20 @@ it('writes heard speech in the script of the learner', () => {
   );
 });
 
+it('gives the voices Latin letters, the only ones they can read', () => {
+  expect(toLatin('Ассалому алайкум! Менга ёқади: Эртага ўғлим келади, поезд ҳам, шаҳар.')).toBe(
+    'Assalomu alaykum! Menga yoqadi: Ertaga o‘g‘lim keladi, poyezd ham, shahar.',
+  );
+  expect(toLatin('Inglizcha “I go” ва маъно')).toBe('Inglizcha “I go” va ma’no');
+});
+
+it('writes a line of the AI in clean Latin script', () => {
+  expect(tidyLatin("O'zingizni erkin ҳis qiling, ma'no yo`q emas")).toBe(
+    'O‘zingizni erkin his qiling, ma’no yo‘q emas',
+  );
+  expect(tidyLatin('Шаҳар va Shahar')).toBe('Шаҳар va Shahar');
+});
+
 describe('What the companion remembers', () => {
   const today = '2026-12-28';
 
@@ -89,8 +103,8 @@ describe('What the companion remembers', () => {
     const chosen = chooseFacts(
       known,
       [
-        { text: 'Samarqandga ko‘chib ketdi', date: null, replaces: 'a' },
-        { text: 'Mushugi bor.', date: null, replaces: null },
+        { text: 'Samarqandga ko‘chib ketdi', date: null, replaces: ['a'] },
+        { text: 'Mushugi bor.', date: null, replaces: [] },
       ],
       today,
     );
@@ -104,7 +118,7 @@ describe('What the companion remembers', () => {
     );
     const { add, drop } = chooseFacts(
       many,
-      [{ text: 'Futbol o‘ynaydi', date: '2026-99-99', replaces: null }],
+      [{ text: 'Futbol o‘ynaydi', date: '2026-99-99', replaces: [] }],
       today,
     );
     expect(add).toEqual([{ text: 'Futbol o‘ynaydi', date: null }]);
@@ -131,8 +145,8 @@ describe('A talk in Uzbek', () => {
       answer('Salom, Dilnoza! Nima yangiliklar?'),
       answer('Zo‘r-ku!', {
         remember: [
-          { text: 'Dilnoza bankda ishlaydi', date: null, replaces: null },
-          { text: 'Imtihon topshiradi', date: '2099-01-05', replaces: null },
+          { text: 'Dilnoza bankda ishlaydi', date: null, replaces: [] },
+          { text: 'Imtihon topshiradi', date: '2099-01-05', replaces: [] },
         ],
       }),
       answer('Yana ko‘rishdik!'),
@@ -223,7 +237,7 @@ describe('A talk in Uzbek', () => {
     answers.push(
       answer('Salom!'),
       answer('Tushunaman.', {
-        remember: [{ text: 'Ishdan ketmoqchi', date: null, replaces: null }],
+        remember: [{ text: 'Ishdan ketmoqchi', date: null, replaces: [] }],
       }),
     );
     expect((await call('POST', '/mate/open', { isPrivate: true })).json().threadId).toBe('');

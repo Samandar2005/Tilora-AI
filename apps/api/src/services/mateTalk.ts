@@ -10,13 +10,13 @@ import {
   presetOf,
   questionOfTheDay,
   readPreset,
-  toCyrillic,
   type MateFact,
   type MateMode,
   type MateRecap,
   type MateSide,
 } from '../domain/mate.js';
 import type { UiLang } from '../domain/phonetics.js';
+import { toCyrillic } from '../domain/uzbekScript.js';
 import {
   beginAsMate,
   lookBack,
@@ -143,7 +143,7 @@ export function createMate(kit: RouteKit) {
       found.map(({ text, date, replaces }) => ({
         text: cleaned(text),
         date,
-        replaces: (replaces && seen[replaces - 1]?.id) || null,
+        replaces: replaces.flatMap((n) => seen[n - 1]?.id ?? []),
       })),
       getTashkentDateKey(now),
     );

@@ -13,32 +13,6 @@ const uz = (latn: string, cyrl: string): UzText => ({ latn, cyrl });
 export const inScript = (text: UzText, uiLang: UiLang): string =>
   uiLang === 'uz_cyrl' ? text.cyrl : text.latn;
 
-const LETTER_PAIRS: Record<string, string> = {
-  'o‘': 'ў', 'g‘': 'ғ', sh: 'ш', ch: 'ч', yo: 'ё', yu: 'ю', ya: 'я', ye: 'е',
-}; // prettier-ignore
-const LETTERS: Record<string, string> = {
-  a: 'а', b: 'б', c: 'к', d: 'д', e: 'е', f: 'ф', g: 'г', h: 'ҳ', i: 'и', j: 'ж', k: 'к', l: 'л',
-  m: 'м', n: 'н', o: 'о', p: 'п', q: 'қ', r: 'р', s: 'с', t: 'т', u: 'у', v: 'в', w: 'в', x: 'х',
-  y: 'й', z: 'з', '’': 'ъ',
-}; // prettier-ignore
-
-/** Heard speech is written in Latin letters; this is the same for those who read Cyrillic. */
-export function toCyrillic(text: string): string {
-  return text.replace(/[A-Za-z][A-Za-z'‘’ʻʼ`]*/g, (word) => {
-    if (/^[A-Z]{2,}$/.test(word)) return word; // IELTS, AQSH
-    return word
-      .replace(/([oOgG])['‘’ʻʼ`]/g, '$1‘')
-      .replace(/['ʻʼ`]/g, '’')
-      .replace(/^e/, 'э')
-      .replace(/^E/, 'Э')
-      .replace(/[oOgG]‘|[sScC][hH]|[yY](?:[uUaAeE]|[oO](?!‘))|[A-Za-z’]/g, (letters) => {
-        const small = letters.toLowerCase();
-        const cyrl = LETTER_PAIRS[small] ?? LETTERS[small] ?? letters;
-        return letters[0] === small[0] ? cyrl : cyrl.toUpperCase();
-      });
-  });
-}
-
 export type MatePersonId = 'zilola' | 'temur';
 
 /** Somebody to talk to in Uzbek. Things stand for them, never faces. */
@@ -184,7 +158,7 @@ export interface NewFact {
   text: string;
   date: string | null;
   /** The id of a known fact that is no longer true. */
-  replaces: string | null;
+  replaces: readonly string[];
 }
 
 export const MAX_FACTS = 60;
@@ -211,12 +185,13 @@ export function chooseFacts(
   const add: Array<Pick<MateFact, 'text' | 'date'>> = [];
   for (const { text: raw, date, replaces } of found.slice(0, MAX_NEW)) {
     const text = raw.trim();
-    const old = known.find((fact) => fact.id === replaces);
-    const isKnown = [...known.filter((fact) => fact !== old && !drop.has(fact.id)), ...add].some(
-      (fact) => isSameFact(fact.text, text),
-    );
-    if (text.length < 4 || isKnown || old?.text === text) continue;
-    if (old) drop.add(old.id);
+    const old = known.filter((fact) => replaces.includes(fact.id));
+    const isKnown = [
+      ...known.filter((fact) => !old.includes(fact) && !drop.has(fact.id)),
+      ...add,
+    ].some((fact) => isSameFact(fact.text, text));
+    if (text.length < 4 || isKnown || old.some((fact) => fact.text === text)) continue;
+    for (const { id } of old) drop.add(id);
     add.push({ text, date: isDateKey(date) ? date : null });
   }
   const kept = known.filter((fact) => !drop.has(fact.id));

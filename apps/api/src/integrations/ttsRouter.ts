@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { env, getActiveGeminiKey } from '../config/env.js';
 import { PARTNER_NAMES } from '../domain/partners.js';
 import type { AccentTarget, UiLang } from '../domain/phonetics.js';
+import { toLatin } from '../domain/uzbekScript.js';
 import { castOf, DEFAULT_SPEAKER, type Speaker } from '../domain/voices.js';
 import {
   AZURE_VOICE_MIME,
@@ -157,7 +158,7 @@ export async function synthesizeLocalizedViaKokoro(params: {
 }): Promise<{ buffer: Buffer; mimeType: string; provider: string }> {
   const isRu = params.uiLang === 'ru';
   const res = await callKokoroServerSpeech({
-    text: params.text,
+    text: isRu ? params.text : toLatin(params.text),
     voice: isRu ? 'ru_svetlana' : params.voice === 'man' ? 'uz_sardor' : 'uz_madina',
     lang: isRu ? 'ru' : 'uz',
     timeoutMs: params.timeoutMs ?? 8_000,
