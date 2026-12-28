@@ -51,8 +51,6 @@ export interface MatePerson {
    * owner of the app has listened to each of these: they sound like a person in Uzbek too.
    */
   liveVoice: string;
-  /** Their voice for a model that reads, which makes other voices sound natural. */
-  readVoice: string;
   /** What makes them out of the only two free Uzbek voices: percent faster, and hertz higher. */
   pace: number;
   pitch: number;
@@ -74,7 +72,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Zilola: warm and curious, loves books, old Samarkand and long talks over tea. She listens closely, asks about the reason behind an opinion and says her own view softly but clearly.',
     manner: 'warm, bright and attentive',
     liveVoice: 'tr-tr-tutor-1',
-    readVoice: 'Aoede',
     pace: 0,
     pitch: 0,
   },
@@ -93,7 +90,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Temur: lively and witty, loves football, history and new technology. He enjoys a good argument, says straight out when he disagrees, and laughs about himself.',
     manner: 'lively and teasing, with a smile in it',
     liveVoice: 'fenrir',
-    readVoice: 'fenrir',
     pace: 4,
     pitch: 0,
   },
@@ -112,7 +108,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Jahongir: a historian of politics and power. He looks for who gains from what, compares with what happened before, and is afraid of no question.',
     manner: 'deep, weighty and unhurried, with a pause before what matters',
     liveVoice: 'ru-ru-concierge-1',
-    readVoice: 'ru-ru-concierge-1',
     pace: -9,
     pitch: -6,
   },
@@ -131,7 +126,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Malika: a bold journalist. She cuts through fine words, asks the question others avoid and does not let a vague answer pass.',
     manner: 'quick, clear and insistent; the voice goes up at a question',
     liveVoice: 'pl-pl-podcaster-3',
-    readVoice: 'ru-ru-podcaster-1',
     pace: 9,
     pitch: 6,
   },
@@ -150,7 +144,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Anvar ota: a wise old man who measures things by a long life. He is never in a hurry, puts a proverb where it fits and teases the young kindly.',
     manner: 'slow, warm and gravelly, like a grandfather',
     liveVoice: 'pl-pl-assistant-2',
-    readVoice: 'zubenelgenubi',
     pace: -14,
     pitch: -14,
   },
@@ -169,7 +162,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Nargiza: she knows people’s hearts well. She hears what is felt behind the words, names it gently and helps to put thoughts in order.',
     manner: 'soft, low and very calm',
     liveVoice: 'fa-ir-techagent-1',
-    readVoice: 'Aoede',
     pace: -9,
     pitch: -8,
   },
@@ -188,7 +180,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Sardor: he thinks like a man of business: what it costs, what it brings, what to do tomorrow. He has no patience with excuses and catches fire at an idea.',
     manner: 'energetic, loud and full of drive',
     liveVoice: 'pl-pl-tutor-1',
-    readVoice: 'zubenelgenubi',
     pace: 9,
     pitch: 8,
   },
@@ -208,7 +199,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Shahzoda: playful and curious, at home in music, films, social networks and everything new. She laughs easily and says what the young really think.',
     manner: 'fast, bright and playful, with laughter in it',
     liveVoice: 'pl-pl-tutor-2',
-    readVoice: 'ru-ru-podcaster-1',
     pace: 11,
     pitch: 16,
   },
@@ -228,7 +218,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Madina, 20, a student of languages: light-hearted and dreamy, plans to study abroad, collects words and stories about far cities. She is easily delighted and asks how things feel.',
     manner: 'bright, breezy and ringing, quick to laugh',
     liveVoice: 'fr-fr-assistant-12',
-    readVoice: 'fr-fr-assistant-12',
     pace: 7,
     pitch: 12,
   },
@@ -248,7 +237,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Sevinch, 21, studies music and sings: open-hearted, hears the mood of a person at once, finds a song for every occasion and talks frankly about her own doubts.',
     manner: 'clear, melodious and sincere',
     liveVoice: 'en-us-tutor-10',
-    readVoice: 'en-us-tutor-10',
     pace: 2,
     pitch: 10,
   },
@@ -268,7 +256,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Laylo, 20, learns to program and builds small apps: sharp and eager, takes a question apart step by step, and is not shy to say "I do not know, let us think".',
     manner: 'crisp, eager and lively',
     liveVoice: 'en-us-assistant-3',
-    readVoice: 'en-us-assistant-3',
     pace: 10,
     pitch: 8,
   },
@@ -288,7 +275,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Kamola, 21, a blogger: confident and quick, knows what everybody talks about, has an opinion on fashion, fame and money, and defends it with a smile.',
     manner: 'confident, bright and ringing',
     liveVoice: 'fr-ca-commercial-4',
-    readVoice: 'fr-ca-commercial-4',
     pace: 13,
     pitch: 14,
   },
@@ -308,7 +294,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Bekzod, 20, studies engineering: full of energy, in love with rockets, gadgets and video games, jumps from idea to idea and wants to try everything today.',
     manner: 'fast, energetic and ringing',
     liveVoice: 'pt-br-techagent-4',
-    readVoice: 'pt-br-techagent-4',
     pace: 13,
     pitch: 14,
   },
@@ -328,7 +313,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Azizbek, 21, a runner who lives by his stopwatch: cheerful and simple, cheers people on, laughs at his own defeats and turns every trouble into a next try.',
     manner: 'bright, breezy and youthful',
     liveVoice: 'ar-eg-concierge-1',
-    readVoice: 'ar-eg-concierge-1',
     pace: 6,
     pitch: 10,
   },
@@ -348,7 +332,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Doston, 22, takes photographs and watches films every night: friendly and easy-going, notices small things, tells life as if it were a scene of a film.',
     manner: 'clear, friendly and relaxed',
     liveVoice: 'hi-in-podcaster-12',
-    readVoice: 'hi-in-podcaster-12',
     pace: 3,
     pitch: 6,
   },
@@ -368,7 +351,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Islom, 21, studies law and leads a debating club: confident and fair, asks for the reason behind every claim, and gladly admits when the other has argued better.',
     manner: 'confident, clear and firm',
     liveVoice: 'it-it-tutor-8',
-    readVoice: 'it-it-tutor-8',
     pace: 5,
     pitch: 3,
   },
@@ -388,7 +370,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Javohir, 22, writes poems and reads people well: calm and attentive, lets a person finish, puts a feeling into a few exact words and keeps what he is told.',
     manner: 'warm, clear and calm',
     liveVoice: 'es-419-tutor-6',
-    readVoice: 'es-419-tutor-6',
     pace: -4,
     pitch: 5,
   },
@@ -408,7 +389,6 @@ export const MATE_PEOPLE: readonly MatePerson[] = [
       'Otabek, 20, travels with a backpack through the mountains of Uzbekistan: curious and brave, full of stories from the road, talks a person into going out and seeing things.',
     manner: 'lively, open and youthful',
     liveVoice: 'en-nz-commercial-2',
-    readVoice: 'en-nz-commercial-2',
     pace: 8,
     pitch: 7,
   },
@@ -440,12 +420,7 @@ export function deliveryOf(person: MatePerson, tone: MateTone = 'calm') {
     pace: person.pace + TONES[tone].pace,
     pitch: person.pitch + TONES[tone].pitch,
     /** Who says it when it is to sound like a person. */
-    actor: {
-      voiceName: person.readVoice,
-      talkingVoice: person.liveVoice,
-      manner: person.manner,
-      tone,
-    },
+    actor: { voiceName: person.liveVoice, manner: person.manner, tone },
   };
 }
 

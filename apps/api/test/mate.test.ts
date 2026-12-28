@@ -15,7 +15,13 @@ import {
 import { tidyLatin, toCyrillic, toLatin } from '../src/domain/uzbekScript.js';
 import type { LiveVoiceEvents, OpenLiveVoice } from '../src/integrations/geminiLive.js';
 import { replyAsMate } from '../src/integrations/mateTalker.js';
-import { clipAsTalking, isOnLine, readAsTalking } from '../src/integrations/uzbekReader.js';
+import type { StreamSpeech } from '../src/integrations/ttsRouter.js';
+import {
+  clipAsTalking,
+  isOnLine,
+  readAsTalking,
+  sayLine,
+} from '../src/integrations/uzbekReader.js';
 import { analyzeAndUpdateLearnerMemory } from '../src/integrations/learnerMemoryAi.js';
 import { buildApp, type ServerDeps } from '../src/server.js';
 import { QuotaGuard } from '../src/services/quotaGuard.js';
@@ -474,6 +480,25 @@ describe('A line that is spoken as people talk', () => {
     expect(isOnLine(' biror', text)).toBeNull();
     expect(isOnLine(' Tashkent, speaking', text)).toBe(false);
     expect(isOnLine(' va qat’iy ohangda.', 'Chunki nazorat yo‘q va jazo')).toBe(false);
+  });
+
+  it('is read by the model that knows Uzbek, and spoken by the other one when that is away', async () => {
+    const actor = { voiceName, manner: 'warm', tone: 'caring' as const };
+    const line = { text: 'Салом, дўстим', actor };
+    const live = speaking((events) => {
+      events.onAudio(Buffer.from('live'));
+      events.onTurnEnd();
+    });
+    const heard: string[] = [];
+    const listen = (pcm: Buffer) => void heard.push(pcm.toString());
+    const read = vi.fn<StreamSpeech>(async (_line, onSound) => onSound(Buffer.from('read')));
+    await sayLine(live.open, line, listen, undefined, read);
+    expect(heard).toEqual(['read']);
+    expect(read.mock.calls[0][0]).toMatchObject({ text: 'Salom, do‘stim', voice: voiceName });
+    expect(read.mock.calls[0][0].style).toContain('now caring');
+    read.mockRejectedValueOnce(new Error('10 requests per day'));
+    await sayLine(live.open, line, listen, undefined, read);
+    expect(heard).toEqual(['read', 'live']);
   });
 
   it('is sent as sound, or answered with a failure', async () => {

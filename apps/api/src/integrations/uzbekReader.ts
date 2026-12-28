@@ -2,7 +2,7 @@ import { wavOf } from '../audio/wavOf.js';
 import type { MateTone } from '../domain/mate.js';
 import { toLatin } from '../domain/uzbekScript.js';
 import type { LiveVoice, OpenLiveVoice } from './geminiLive.js';
-import { prepareSpeechText } from './ttsRouter.js';
+import { prepareSpeechText, streamGeminiTts, type StreamSpeech } from './ttsRouter.js';
 import { ProviderUnavailableError } from './zeroBudgetRouter.js';
 
 /** The voice is ready in a second; whoever has not begun after this is not coming. */
@@ -21,15 +21,37 @@ const longestOf = (text: string): number => (1.5 + text.length * 0.115) * BYTES_
  */
 const ORDER = 'Repeat in Uzbek, word for word, what stands between <<< and >>>. Nothing else.';
 
-/** Somebody of the companions, for a model that reads and for one that talks. */
+/** Somebody of the companions, as they say a line. */
 export interface Actor {
-  /** Their voice for the one that reads, by the name Google gives it. */
+  /** By the name Google gives it. */
   voiceName: string;
-  /** How they sound, for the one that reads. */
   manner: string;
   tone: MateTone;
-  /** Their voice when they talk. */
-  talkingVoice: string;
+}
+
+/** For a model that reads. It takes the style apart from the line, and never says it aloud. */
+export const styleOf = ({ manner, tone }: Actor): string =>
+  `A native speaker from Tashkent talking with a close friend; the voice is ${manner}, and now ${tone}. Living everyday Uzbek with real feeling, small pauses and breaths. Never read aloud, never like an announcer.`;
+
+/**
+ * Says a line of a companion, heard while it is still being made. The model that reads comes first: it
+ * knows Uzbek, while the one that talks has a foreign accent in it. That one has limits of its own.
+ */
+export async function sayLine(
+  openVoice: OpenLiveVoice,
+  { text, actor }: { text: string; actor: Actor },
+  onSound: (pcm: Buffer) => void,
+  signal?: AbortSignal,
+  read: StreamSpeech = streamGeminiTts,
+): Promise<void> {
+  const line = { text: toLatin(prepareSpeechText(text)), style: styleOf(actor) };
+  try {
+    await read({ ...line, voice: actor.voiceName }, onSound, signal);
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    console.warn('[UzbekReader]', err instanceof Error ? err.message.slice(0, 160) : err);
+    await readAsTalking(openVoice, { text, voiceName: actor.voiceName }, onSound, signal);
+  }
 }
 
 /** The whole line in one piece, for those who cannot play it while it comes. */

@@ -1,9 +1,9 @@
 import { PassThrough } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { MATE_MODES, matePersonOf } from '../domain/mate.js';
+import { deliveryOf, MATE_MODES, MATE_TONES, matePersonOf } from '../domain/mate.js';
 import type { OpenLiveVoice } from '../integrations/geminiLive.js';
-import { readAsTalking } from '../integrations/uzbekReader.js';
+import { sayLine } from '../integrations/uzbekReader.js';
 import { createMate } from '../services/mateTalk.js';
 import {
   HistorySchema,
@@ -102,10 +102,11 @@ export function registerMateRoutes(
    */
   app.post('/api/v1/mate/say', async (req, reply) => {
     const user = await kit.requireUser(req);
-    const { text, person } = z
+    const { text, person, tone } = z
       .object({
         text: z.string().trim().min(1).max(1000),
         person: z.string().max(20).default(''),
+        tone: z.enum(MATE_TONES).catch('calm'),
       })
       .parse(req.body ?? {});
     await kit.quotaGuard.consume(user.id, user.isPro, 'ttsRequestsUsed');
@@ -114,9 +115,9 @@ export function registerMateRoutes(
     // Whoever has closed the page, or listens to something else by now
     reply.raw.on('close', () => leaving.abort());
     await new Promise<void>((resolve, reject) => {
-      readAsTalking(
+      sayLine(
         openVoice,
-        { text, voiceName: matePersonOf(person).liveVoice },
+        { text, actor: deliveryOf(matePersonOf(person), tone).actor },
         (pcm) => {
           sound.write(pcm);
           resolve();

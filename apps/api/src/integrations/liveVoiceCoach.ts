@@ -19,13 +19,14 @@ import {
   sanitizeTextForFreeAi,
 } from '../security/piiFilter.js';
 import { openGeminiLive } from './geminiLive.js';
-import { clipAsTalking, type Actor } from './uzbekReader.js';
+import { clipAsTalking, styleOf, type Actor } from './uzbekReader.js';
 import { isAzureF0Configured } from './azureF0.js';
 import { scoreToColor } from './accentAnalyzer.js';
 import { parseJsonClean } from './jsonExtractor.js';
 import { audioProviderCooldown } from './providerCooldown.js';
 import { NoSpeechError, transcribeWithFallback } from './sttRouter.js';
 import {
+  UZBEK_READERS,
   prepareSpeechText,
   resolveKokoroServiceUrl,
   synthesizeGeminiTtsAudio,
@@ -170,8 +171,6 @@ export async function synthesizeLocalizedCoachVoice(params: {
   pitch?: number;
   /** Somebody who is to sound like a person: asked first, before the simple free voices. */
   actor?: Actor;
-  /** The actor's own voice before the model that reads: better known to the ear, and slower. */
-  talksFirst?: boolean;
   timeoutMs?: number;
 }): Promise<{ buffer: Buffer; mimeType: string; provider: string }> {
   if (params.uiLang === 'en') {
@@ -189,22 +188,19 @@ export async function synthesizeLocalizedCoachVoice(params: {
     const read = () =>
       synthesizeGeminiTtsAudio({
         text: toLatin(text),
-        style: `A native speaker from Tashkent talking with a close friend; the voice is ${actor.manner}, and now ${actor.tone}. Living everyday Uzbek with real feeling, small pauses and breaths. Never read aloud, never like an announcer.`,
+        style: styleOf(actor),
         voice: actor.voiceName,
         cacheKey: `mate:${actor.voiceName}:${actor.manner}:${actor.tone}:${text}`,
         timeoutMs: params.timeoutMs ?? 12_000,
-        preferModels: ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'],
+        preferModels: UZBEK_READERS,
       });
     const talk = async () => ({
-      buffer: await clipAsTalking(openGeminiLive, {
-        text,
-        voiceName: actor.talkingVoice,
-      }),
+      buffer: await clipAsTalking(openGeminiLive, { text, voiceName: actor.voiceName }),
       mimeType: 'audio/wav',
       provider: 'gemini-live',
     });
     // Each has limits of its own; the simple voice below is for when neither can speak
-    for (const say of params.talksFirst ? [talk, read] : [read, talk]) {
+    for (const say of [read, talk]) {
       try {
         return await say();
       } catch (err) {

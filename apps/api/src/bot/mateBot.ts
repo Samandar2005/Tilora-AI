@@ -109,7 +109,6 @@ export function createMateBot(options: {
     try {
       const { buffer } = await kit.speakUzbek({
         text,
-        talksFirst: true,
         // Only the script matters: for Russian a Russian voice would read it
         uiLang: uiLang === 'uz_cyrl' ? 'uz_cyrl' : 'uz_latn',
         ...deliveryOf(matePersonOf(personId), tone),

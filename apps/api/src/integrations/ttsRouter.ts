@@ -352,6 +352,86 @@ export async function synthesizeGeminiTtsAudio(params: {
     : new ProviderUnavailableError('Gemini TTS models unavailable', { status: 429 });
 }
 
+/** The quicker one is also the one whose Uzbek was liked best. */
+export const UZBEK_READERS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+/** Whoever has not begun after this is left behind. */
+const FIRST_PIECE_MS = 4_000;
+
+export type StreamSpeech = (
+  line: { text: string; style: string; voice: string },
+  onSound: (pcm: Buffer) => void,
+  signal?: AbortSignal,
+) => Promise<void>;
+
+/**
+ * Reads a line aloud and gives its sound while it is still being made: 16-bit samples at 24 kHz.
+ * Fails only when nothing was heard.
+ */
+export const streamGeminiTts: StreamSpeech = async ({ text, style, voice }, onSound, signal) => {
+  const { key } = getActiveGeminiKey(env);
+  if (!key) throw new ProviderNotConfiguredError('gemini-tts');
+  const ai = new GoogleGenAI({ apiKey: key, httpOptions: { apiVersion: 'v1beta' } });
+  let lastErr: unknown = new ProviderUnavailableError('All Gemini TTS models on cooldown', {
+    status: 429,
+  });
+  for (const model of UZBEK_READERS) {
+    const restKey = `tts:gemini-model:${model}`;
+    if (audioProviderCooldown.isCoolingDown(restKey)) continue;
+    let isHeard = false;
+    let isLeft = false;
+    const read = async (begun: () => void) => {
+      const events = await ai.interactions.create(
+        {
+          model,
+          store: false,
+          stream: true,
+          input: [
+            {
+              type: 'user_input',
+              content: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style }] }],
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: { speech_config: [{ voice }] },
+        },
+        { maxRetries: 0 },
+      );
+      for await (const event of events) {
+        if (isLeft || signal?.aborted) return; // leaving the loop closes the stream
+        if (event.event_type !== 'step.delta' || event.delta.type !== 'audio') continue;
+        if (!event.delta.data) continue;
+        isHeard = true;
+        begun();
+        onSound(Buffer.from(event.delta.data, 'base64'));
+      }
+    };
+    try {
+      let whole: Promise<void> = Promise.resolve();
+      const first = new Promise<void>((resolve, reject) => {
+        whole = read(resolve);
+        whole.then(resolve, reject);
+      });
+      await withDeadline(first, FIRST_PIECE_MS, model);
+      await whole;
+      if (isHeard || signal?.aborted) return;
+      lastErr = new ProviderUnavailableError(`Empty audio output from ${model}`, { status: 502 });
+    } catch (err) {
+      isLeft = true;
+      if (isHeard) return; // the beginning is not said twice
+      lastErr = err;
+      const { code } = isFallbackEligibleError(err);
+      if (code === 429 || code === 401 || code === 403) {
+        audioProviderCooldown.markCooldown(
+          restKey,
+          askedToWaitMs(err) ?? 15 * 60_000,
+          `HTTP ${code}`,
+        );
+      }
+    }
+  }
+  throw lastErr;
+};
+
 async function synthesizeWithGeminiTts(
   text: string,
   targetAccent: AccentTarget,
