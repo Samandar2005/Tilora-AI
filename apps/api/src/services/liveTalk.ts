@@ -11,7 +11,7 @@ import { EnglishHost, type LiveHost } from './liveHost.js';
 import type { LiveLine } from './liveLine.js';
 import { finishLater, rateSpokenTurns, type SpokenTurn } from './liveRating.js';
 import { MateHost, type MateCallRequest } from './mateLive.js';
-import { QuotaExceededError, type DailyQuotaState } from './quotaGuard.js';
+import { isEndless, QuotaExceededError, type DailyQuotaState } from './quotaGuard.js';
 
 export interface LiveRequest {
   /** The topic of a free talk, as everywhere else: "preset: the learner's own words". */
@@ -56,14 +56,15 @@ export type LiveMessage =
       type: 'ready';
       /** To be named when the client comes back after a lost connection. */
       call: string;
-      secondsLeft: number;
+      /** `null` when there is no limit. */
+      secondsLeft: number | null;
     }
   | { type: 'heard' | 'said'; text: string }
   /** The voice begins to speak; its words follow, and `turn` ends them. */
   | { type: 'answer' }
   | { type: 'turn' }
   | { type: 'interrupted' }
-  | { type: 'time'; secondsLeft: number }
+  | { type: 'time'; secondsLeft: number | null }
   /** The voice is gone for a moment, or back. */
   | { type: 'line'; isUp: boolean }
   | LiveEndMessage;
@@ -73,7 +74,8 @@ const BLOCK_SEC = 5;
 /** Of the learner's own silence. */
 const SILENCE_SEC = 45;
 const HELP_AFTER_SEC = 12;
-const LONGEST_SEC = 30 * 60;
+/** Nobody talks for so long: a phone was forgotten next to a radio. */
+const LONGEST_SEC = 3 * 60 * 60;
 /** The partner says goodbye instead of being cut off: in a pause, or at the latest moment. */
 const GOODBYE_SEC = 12;
 const LATEST_GOODBYE_SEC = 7;
@@ -177,6 +179,11 @@ export class LiveTalk {
     return Math.max(0, Math.min(paidFor, LONGEST_SEC - this.seconds));
   }
 
+  /** For the learner: nobody has to know of the end that is only there for forgotten phones. */
+  private get shownSecondsLeft(): number | null {
+    return isEndless(this.quota.liveSecRemaining) ? null : this.secondsLeft;
+  }
+
   // Both may be asked for from outside the request that began the call, where the PII filter knows
   // no names
   /** Ends the talk and saves it. `isQuick` leaves out what takes time: the server is stopping. */
@@ -195,7 +202,7 @@ export class LiveTalk {
     try {
       const begin = await this.openVoice(true);
       if (this.ending) return;
-      line.tell({ type: 'ready', call: line.id, secondsLeft: this.secondsLeft });
+      line.tell({ type: 'ready', call: line.id, secondsLeft: this.shownSecondsLeft });
       this.voice?.sendText(begin);
       await this.host.onBegun();
     } catch (err) {
@@ -420,7 +427,7 @@ export class LiveTalk {
     try {
       this.quota = await kit.quotaGuard.consume(user.id, user.isPro, 'liveSecUsed', BLOCK_SEC);
       this.paidSec += BLOCK_SEC;
-      line.tell({ type: 'time', secondsLeft: this.secondsLeft });
+      line.tell({ type: 'time', secondsLeft: this.shownSecondsLeft });
     } catch (err) {
       if (!(err instanceof QuotaExceededError)) throw err;
       await this.stop('limit');

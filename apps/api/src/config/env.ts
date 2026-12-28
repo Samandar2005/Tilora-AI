@@ -96,11 +96,12 @@ const EnvSchema = z.object({
   FREE_DAILY_VOCAB_AI: z.coerce.number().int().positive().default(40),
   FREE_DAILY_MEMORY_ANALYSES: z.coerce.number().int().positive().default(5),
   FREE_DAILY_EXAMS: z.coerce.number().int().positive().default(1),
-  /** Live talks by voice cost money for every second, so Pro has a limit as well. */
+  /** Live talks by voice cost money for every second. */
   FREE_DAILY_LIVE_SEC: z.coerce.number().int().min(0).default(0),
   /** Once for every account without Pro, not every day. */
   FREE_LIVE_TRIAL_SEC: z.coerce.number().int().min(0).default(60),
-  PRO_DAILY_LIVE_SEC: z.coerce.number().int().min(0).default(360),
+  /** -1 is without a limit. */
+  PRO_DAILY_LIVE_SEC: z.coerce.number().int().min(-1).default(-1),
   /** Lines to the Uzbek companion; Pro has no limit. */
   FREE_DAILY_MATE_TURNS: z.coerce.number().int().positive().default(40),
 

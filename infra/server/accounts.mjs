@@ -89,7 +89,7 @@ const actions = {
       `${login}: "${seen.displayName}", ${seen.isPro ? 'PRO' : 'bepul'}, daraja ${seen.cefrLevel}`,
     );
     console.log(
-      `Bugun qolgani: gapirish ${quota.voiceSecRemaining} s, imtihon ${quota.examsRemaining}, qo'ng'iroq ${quota.liveSecRemaining} s`,
+      `Bugun qolgani: gapirish ${quota.voiceSecRemaining} s, imtihon ${quota.examsRemaining}, qo'ng'iroq ${quota.liveSecRemaining >= 999_999 ? 'cheklovsiz' : `${quota.liveSecRemaining} s`}`,
     );
   },
 

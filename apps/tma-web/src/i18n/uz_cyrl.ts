@@ -202,6 +202,7 @@ export const uz_cyrl: TranslationPack = {
   liveTitle: 'Жонли суҳбат',
   liveSub: 'Телефондагидек: гапини исталган пайт бўласиз, у дарҳол эшитади.',
   liveCall: (min: number) => `Қўнғироқ қилиш, бугун ${min} дақиқа бор`,
+  liveEndless: 'Қўнғироқ қилиш, вақт чекланмаган',
   liveOnlyPro: 'Pro тарифда очилади',
   liveRinging: 'Уланмоқда',
   liveSpeak: 'Гапиринг, эшитяпман',

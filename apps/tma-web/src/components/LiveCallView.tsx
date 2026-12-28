@@ -49,6 +49,9 @@ export function LiveCallView(props: {
     'ringing',
   );
   const [left, setLeft] = useState<number | null>(null);
+  /** Seconds of the call so far, shown when there is no limit to count down to. */
+  const [talked, setTalked] = useState(0);
+  const hasBegun = useRef(false);
   const [isUp, setIsUp] = useState(true);
   const [lines, setLines] = useState<Line[]>([]);
   const [muted, setMuted] = useState(false);
@@ -77,6 +80,7 @@ export function LiveCallView(props: {
       },
       {
         onReady: (secondsLeft) => {
+          hasBegun.current = true;
           setState('talking');
           setLeft(secondsLeft);
           triggerHaptic('success');
@@ -123,7 +127,10 @@ export function LiveCallView(props: {
 
   useEffect(() => {
     if (state !== 'talking' || !isUp) return;
-    const timer = setInterval(() => setLeft((now) => now && Math.max(0, now - 1)), 1000);
+    const timer = setInterval(() => {
+      setTalked((now) => now + 1);
+      setLeft((now) => now && Math.max(0, now - 1));
+    }, 1000);
     return () => clearInterval(timer);
   }, [state, isUp]);
   useEffect(() => {
@@ -155,7 +162,7 @@ export function LiveCallView(props: {
       elsewhere: t.liveElsewhere,
       unavailable: t.liveUnavailable,
       pro: t.liveOnlyPro,
-      lost: left === null ? t.connectionError : t.liveLost, // it may never have begun
+      lost: !hasBegun.current ? t.connectionError : t.liveLost, // it may never have begun
     }[end.reason];
   const status = {
     ringing: t.liveRinging,
@@ -190,9 +197,9 @@ export function LiveCallView(props: {
       </div>
       <header>
         <h1>{props.who}</h1>
-        {left !== null && !isDone && (
-          <p className="num" aria-label={t.liveLeft(left)}>
-            {clock(left)}
+        {hasBegun.current && !isDone && (
+          <p className="num" aria-label={left === null ? undefined : t.liveLeft(left)}>
+            {clock(left ?? talked)}
           </p>
         )}
       </header>

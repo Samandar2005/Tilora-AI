@@ -2,6 +2,9 @@ import type { AccentTarget, LiveCallEnd, MateSetting, UiLang } from '../types.ts
 import { liveAddress } from './apiClient.ts';
 import { openMicrophone, type Microphone } from './audioRecorder.ts';
 
+/** Whether what is left of the live time has no limit; the server has one number for that. */
+export const isEndless = (sec: number): boolean => sec >= 999_999;
+
 /** The voice comes at this rate, the microphone goes out at 16 kHz. */
 const VOICE_RATE = 24_000;
 
@@ -90,8 +93,9 @@ export class VoicePlayer {
 }
 
 export interface LiveCallEvents {
-  onReady: (secondsLeft: number) => void;
-  onTime: (secondsLeft: number) => void;
+  /** `null` when there is no limit. */
+  onReady: (secondsLeft: number | null) => void;
+  onTime: (secondsLeft: number | null) => void;
   /** Pieces of what is said, to be put together by the screen; `isNew` begins another line. */
   onSpoken: (who: 'user' | 'ai', text: string, isNew: boolean) => void;
   /** Whose voice is heard, and how loud: twenty times a second. */
@@ -350,10 +354,10 @@ export class LiveCall {
       case 'ready':
         this.isReady = true;
         this.callId = message.call ? String(message.call) : null;
-        this.events.onReady(Number(message.secondsLeft));
+        this.events.onReady(message.secondsLeft as number | null);
         break;
       case 'time':
-        this.events.onTime(Number(message.secondsLeft));
+        this.events.onTime(message.secondsLeft as number | null);
         break;
       case 'heard':
         this.events.onSpoken('user', String(message.text), false);

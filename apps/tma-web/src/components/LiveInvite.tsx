@@ -1,5 +1,6 @@
 import '../call.css';
 import type { TranslationPack } from '../i18n/translations.ts';
+import { isEndless } from '../lib/liveCall.ts';
 import { Model } from './Model.tsx';
 
 /** Offers a live talk: every day with Pro, and once for a minute without it. */
@@ -22,7 +23,9 @@ export function LiveInvite(props: {
             : t.liveOnlyPro
           : secondsLeft === 0
             ? t.liveLimit
-            : t.liveCall(Math.max(1, Math.round((secondsLeft ?? 60) / 60)))}
+            : isEndless(secondsLeft ?? 0)
+              ? t.liveEndless
+              : t.liveCall(Math.max(1, Math.round((secondsLeft ?? 60) / 60)))}
       </em>
     </button>
   );

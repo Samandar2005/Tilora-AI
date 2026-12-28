@@ -411,6 +411,7 @@ describe('The screen of a call', () => {
     expect(invite(false, 60)).toContain('1 daqiqa bepul sinab ko‘ring');
     expect(invite(false, 35)).toContain('35 soniya qoldi');
     expect(invite(true, 360)).toContain(t.liveCall(6));
+    expect(invite(true, 999_999)).toContain(t.liveEndless);
     expect(invite(true, 0)).toContain(t.liveLimit);
   });
 });

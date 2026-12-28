@@ -1,6 +1,9 @@
 import type { Redis } from 'ioredis';
 import { env } from '../config/env.js';
 
+/** What is left of something without a limit. */
+const UNLIMITED_SEC = 999_999;
+
 export interface DailyQuotaState {
   dateKey: string;
   accentTestsUsed: number;
@@ -8,12 +11,14 @@ export interface DailyQuotaState {
   accentTestsRemaining: number;
   voiceSecRemaining: number;
   examsRemaining: number;
-  /** Seconds of live talk left today, for Pro as well; without Pro those of the free trial. */
+  /** Seconds of live talk left today; without Pro those of the free trial. */
   liveSecRemaining: number;
   /** Lines left today with the Uzbek companion. */
   mateTurnsRemaining: number;
   isPro: boolean;
 }
+
+export const isEndless = (sec: number): boolean => sec >= UNLIMITED_SEC;
 
 export const QUOTA_METRICS = [
   'accentTestsUsed',
@@ -103,7 +108,7 @@ export interface DailyLimits {
   freeLiveSec: number;
   /** Not every day but once: everybody can try a live talk. */
   freeLiveTrialSec: number;
-  /** The only thing that Pro does not have without a limit. */
+  /** Below zero there is no limit. */
   proLiveSec: number;
   /** Kept apart from the English talks, so that one does not eat up the other. */
   freeMateTurns: number;
@@ -244,7 +249,8 @@ export class QuotaGuard {
     const rule = METRIC_RULES[metric];
     const limitKey = isPro ? rule.proLimitKey : rule.limitKey;
     const trialLeft = await this.trialLeft(userId, isPro);
-    const isUsedUp = limitKey !== undefined && usage[metric] - units >= this.limits[limitKey];
+    const limit = limitKey === undefined ? -1 : this.limits[limitKey];
+    const isUsedUp = limit >= 0 && usage[metric] - units >= limit;
     const isTrial = metric === 'liveSecUsed' && trialLeft + units > 0;
     if (isUsedUp && !isTrial) {
       await this.persistence.incrementDailyUsage(userId, dateKey, metric, -units);
@@ -312,13 +318,18 @@ export class QuotaGuard {
       accentTestsRemaining: isPro
         ? 999
         : Math.max(0, this.limits.freeAccentTests - accentTestsUsed),
-      voiceSecRemaining: isPro ? 999_999 : Math.max(0, this.limits.freeVoiceSec - voiceSecUsed),
+      voiceSecRemaining: isPro
+        ? UNLIMITED_SEC
+        : Math.max(0, this.limits.freeVoiceSec - voiceSecUsed),
       examsRemaining: isPro ? 999 : Math.max(0, this.limits.freeExams - usage.examsUsed),
-      liveSecRemaining: Math.max(
-        0,
-        trialLeft,
-        (isPro ? this.limits.proLiveSec : this.limits.freeLiveSec) - usage.liveSecUsed,
-      ),
+      liveSecRemaining:
+        isPro && this.limits.proLiveSec < 0
+          ? UNLIMITED_SEC
+          : Math.max(
+              0,
+              trialLeft,
+              (isPro ? this.limits.proLiveSec : this.limits.freeLiveSec) - usage.liveSecUsed,
+            ),
       mateTurnsRemaining: isPro
         ? 999
         : Math.max(0, this.limits.freeMateTurns - usage.mateTurnsUsed),

@@ -15,6 +15,7 @@ import {
 } from '../lib/apiClient.ts';
 import { startHandsFreeVadCapture, type HandsFreeVadController } from '../lib/audioRecorder.ts';
 import { clock } from '../lib/exam.ts';
+import { isEndless } from '../lib/liveCall.ts';
 import type { SpokenClip } from '../lib/clipUpload.ts';
 import { errorText, micText } from '../lib/errorText.ts';
 import { split } from '../lib/split.tsx';
@@ -372,6 +373,7 @@ export function MateView(props: {
     }
   };
 
+  const liveLeft = props.quota?.liveSecRemaining ?? 0;
   const said = lines?.filter((line) => line.role === 'user').length ?? 0;
   const isResting = phase === 'idle' || phase === 'listening';
   const { mode, topic } = setting;
@@ -643,8 +645,8 @@ export function MateView(props: {
             >
               <Icon name="phone" />
               {t.mateCall}
-              {props.quota && props.quota.liveSecRemaining > 0 && (
-                <small className="num">{clock(props.quota.liveSecRemaining)}</small>
+              {liveLeft > 0 && !isEndless(liveLeft) && (
+                <small className="num">{clock(liveLeft)}</small>
               )}
             </button>
             <button

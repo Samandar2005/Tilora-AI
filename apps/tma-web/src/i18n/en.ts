@@ -202,6 +202,7 @@ export const en: TranslationPack = {
   liveTitle: 'Live talk',
   liveSub: 'Like on the phone: interrupt at any time, and you are heard at once.',
   liveCall: (min: number) => `Call now, ${min} minutes left today`,
+  liveEndless: 'Call now, for as long as you like',
   liveOnlyPro: 'Part of the Pro plan',
   liveRinging: 'Connecting',
   liveSpeak: 'Speak, you are heard',

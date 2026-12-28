@@ -201,6 +201,7 @@ export const uz_latn = {
   liveTitle: 'Jonli suhbat',
   liveSub: 'Telefondagidek: gapini istalgan payt bo‘lasiz, u darhol eshitadi.',
   liveCall: (min: number) => `Qo‘ng‘iroq qilish, bugun ${min} daqiqa bor`,
+  liveEndless: 'Qo‘ng‘iroq qilish, vaqt cheklanmagan',
   liveOnlyPro: 'Pro tarifda ochiladi',
   liveRinging: 'Ulanmoqda',
   liveSpeak: 'Gapiring, eshityapman',

@@ -210,6 +210,7 @@ export const ru: TranslationPack = {
   liveTitle: 'Живой разговор',
   liveSub: 'Как по телефону: перебивайте в любой момент, вас сразу услышат.',
   liveCall: (min: number) => `Позвонить, сегодня есть ${min} мин.`,
+  liveEndless: 'Позвонить, время не ограничено',
   liveOnlyPro: 'Доступно в тарифе Pro',
   liveRinging: 'Соединяем',
   liveSpeak: 'Говорите, вас слышно',

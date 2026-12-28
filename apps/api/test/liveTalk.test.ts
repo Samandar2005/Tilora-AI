@@ -493,6 +493,26 @@ describe('A live talk', () => {
     expect(thread.turnsJson.at(-1)?.goalsDone).toEqual(['g1']);
   });
 
+  it('has no end for Pro where none is set, and still notices that nobody is there', async () => {
+    fastSeconds();
+    const { call, events, usage, voice } = await setup({ proLiveSec: -1 });
+    const { hear, told } = await call();
+    expect((await hear('ready')).secondsLeft).toBeNull();
+    for (let minute = 0; minute < 40; minute += 1) {
+      events().onHeard('And then'); // more than any limit there was before
+      vi.advanceTimersByTime(40_000);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(told.some((m) => m.type === 'end')).toBe(false);
+    expect(told.flatMap((m) => (m.type === 'time' ? [m.secondsLeft] : []))).not.toContain(0);
+    expect(voice.sendText.mock.calls.flat().join()).not.toContain('Say goodbye');
+    expect((await usage()).liveSecUsed).toBeGreaterThan(1_500); // it is still counted
+    await pass(46);
+    const end = await hear('end');
+    expect(end.reason).toBe('silence');
+    expect(end.quota?.liveSecRemaining).toBe(999_999);
+  });
+
   it('ends when the seconds are used up, or when nobody speaks', async () => {
     fastSeconds();
     const short = await setup({ proLiveSec: 25 });
