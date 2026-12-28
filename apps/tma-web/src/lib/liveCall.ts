@@ -86,6 +86,13 @@ export class VoicePlayer {
     this.volume.gain.setTargetAtTime(1, this.context.currentTime, 0.05);
   }
 
+  /** Whether it can be heard. An iPhone keeps sound off until the screen was touched. */
+  async wake(): Promise<boolean> {
+    const late = new Promise((resolve) => setTimeout(resolve, 700));
+    await Promise.race([this.context.resume().catch(() => undefined), late]);
+    return this.context.state === 'running';
+  }
+
   close(): void {
     this.fallSilent();
     void this.context.close();

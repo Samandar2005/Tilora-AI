@@ -37,6 +37,10 @@
   line-height: 1.5;
 }
 
+.mate-age {
+  margin-top: 14px;
+}
+
 .mate-people {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

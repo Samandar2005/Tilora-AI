@@ -98,9 +98,16 @@ export function createMateBot(options: {
     caption: string,
     buttons: ReturnType<typeof keyboard>,
   ) => {
+    // Telegram shows "records a voice message" for five seconds only
+    const record = () =>
+      void api
+        .call('sendChatAction', { chat_id: chatId, action: 'record_voice' })
+        .catch(() => undefined);
+    const recording = setInterval(record, 4_500);
     try {
       const { buffer } = await kit.speakUzbek({
         text,
+        talksFirst: true,
         // Only the script matters: for Russian a Russian voice would read it
         uiLang: uiLang === 'uz_cyrl' ? 'uz_cyrl' : 'uz_latn',
         ...deliveryOf(matePersonOf(personId), tone),
@@ -113,6 +120,8 @@ export function createMateBot(options: {
       if (status < 400) return;
     } catch (err) {
       console.warn('[MateBot] Ovoz tayyorlanmadi:', err instanceof Error ? err.message : err);
+    } finally {
+      clearInterval(recording);
     }
     await send(chatId, caption, buttons); // the words matter more than the voice
   };
@@ -135,6 +144,8 @@ export function createMateBot(options: {
     const [last] = personId ? [] : await store.listChatThreads(user.id, 'mate', 1);
     const person = matePersonOf(personId ?? last?.partner ?? '');
     const nameOf = (it: typeof person) => inScript(it.name, user.uiLang);
+    const isPeer = (it: typeof person) => Boolean(it.isYoung) === Boolean(person.isYoung);
+    const otherAge = MATE_PEOPLE.find((it) => !isPeer(it));
     return {
       text: `${copy.mateWelcome}\n\n<b>${nameOf(person)}</b>: ${person.about[user.uiLang]}`,
       buttons: keyboard(
@@ -147,12 +158,22 @@ export function createMateBot(options: {
           ? [[{ text: copy.mateLive, web_app: { url: `${options.appUrl}/?mate=${person.id}` } }]]
           : []),
         ...inRows(
-          MATE_PEOPLE.filter((it) => it.id !== person.id).map((it): Button => ({
+          MATE_PEOPLE.filter((it) => it.id !== person.id && isPeer(it)).map((it): Button => ({
             text: nameOf(it),
             callback_data: `m|who|${it.id}`,
           })),
           PEOPLE_IN_A_ROW,
         ),
+        ...(otherAge
+          ? [
+              [
+                {
+                  text: person.isYoung ? copy.mateElders : copy.mateYoung,
+                  callback_data: `m|who|${otherAge.id}`,
+                },
+              ],
+            ]
+          : []),
         [{ text: copy.mateFacts, callback_data: 'm|facts' }],
       ),
     };

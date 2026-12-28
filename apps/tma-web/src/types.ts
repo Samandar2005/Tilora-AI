@@ -83,6 +83,8 @@ export interface MatePerson {
   about: string;
   voice: 'woman' | 'man';
   thing: SolidName;
+  /** About twenty years old. */
+  isYoung?: boolean;
 }
 
 /** Something the learner has told the companion about themselves. */

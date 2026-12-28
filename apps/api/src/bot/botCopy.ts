@@ -81,6 +81,8 @@ export interface BotCopy {
   mateDebate: string;
   mateLive: string;
   mateFacts: string;
+  mateYoung: string;
+  mateElders: string;
   mateTopicAsk: string;
   mateDebateAsk: string;
   mateToday: string;
@@ -206,6 +208,8 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     mateDebate: 'Bahs',
     mateLive: 'Jonli suhbat (qo‘ng‘iroq)',
     mateFacts: 'Siz haqingizda bilganlarim',
+    mateYoung: 'Yosh suhbatdoshlar',
+    mateElders: 'Katta suhbatdoshlar',
     mateTopicAsk: 'Qaysi savol haqida gaplashamiz?',
     mateDebateAsk: 'Nima haqida bahslashamiz?',
     mateToday: 'bugungi savol',
@@ -333,6 +337,8 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     mateDebate: 'Баҳс',
     mateLive: 'Жонли суҳбат (қўнғироқ)',
     mateFacts: 'Сиз ҳақингизда билганларим',
+    mateYoung: 'Ёш суҳбатдошлар',
+    mateElders: 'Катта суҳбатдошлар',
     mateTopicAsk: 'Қайси савол ҳақида гаплашамиз?',
     mateDebateAsk: 'Нима ҳақида баҳслашамиз?',
     mateToday: 'бугунги савол',
@@ -460,6 +466,8 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     mateDebate: 'Спор',
     mateLive: 'Живой разговор (звонок)',
     mateFacts: 'Что я о вас знаю',
+    mateYoung: 'Молодые собеседники',
+    mateElders: 'Старшие собеседники',
     mateTopicAsk: 'О чём поговорим?',
     mateDebateAsk: 'О чём поспорим?',
     mateToday: 'вопрос дня',
@@ -587,6 +595,8 @@ export const BOT_COPY: Record<UiLang, BotCopy> = {
     mateDebate: 'Debate',
     mateLive: 'Live talk (a call)',
     mateFacts: 'What I know about you',
+    mateYoung: 'Young companions',
+    mateElders: 'Older companions',
     mateTopicAsk: 'Which question shall we talk about?',
     mateDebateAsk: 'What shall we debate?',
     mateToday: 'question of the day',

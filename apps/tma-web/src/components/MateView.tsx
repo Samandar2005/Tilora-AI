@@ -19,7 +19,7 @@ import { isEndless } from '../lib/liveCall.ts';
 import type { SpokenClip } from '../lib/clipUpload.ts';
 import { errorText, micText } from '../lib/errorText.ts';
 import { split } from '../lib/split.tsx';
-import { playUzbek, stopActiveAudioPlayback } from '../lib/speechFallback.ts';
+import { keepVoiceAwake, playUzbek, stopActiveAudioPlayback } from '../lib/speechFallback.ts';
 import { useFollowEnd } from '../lib/useFollowEnd.ts';
 import { useSay } from '../lib/useSay.ts';
 import type {
@@ -147,9 +147,11 @@ export function MateView(props: {
       if (next) setSetting((now) => ({ ...now, person: wanted?.id ?? next.person }));
     });
     void LiveCallView.preload().catch(() => undefined);
+    const letVoiceSleep = keepVoiceAwake();
     return () => {
       mounted.current = false;
       stopActiveAudioPlayback();
+      letVoiceSleep();
       void closeMic();
     };
   }, []);
@@ -718,10 +720,16 @@ function MateStart(props: {
   const { t, home, setting, onSetting } = props;
   const { mode, topic } = setting;
   const [showsAll, setShowsAll] = useState(false);
+  const chosenPerson = home.people.find(({ id }) => id === setting.person);
+  const age = chosenPerson?.isYoung ? 'young' : 'elder';
+  const [shownAge, setShownAge] = useState<'young' | 'elder'>(age);
+  // Whoever is chosen from elsewhere is among those one sees
+  useEffect(() => setShownAge(age), [setting.person, age]);
   const all =
     mode === 'debate'
       ? home.debates
       : [home.question, ...home.opinions.filter((item) => item !== home.question)];
+  const people = home.people.filter((it) => Boolean(it.isYoung) === (shownAge === 'young'));
   const isOwn = topic !== '' && !all.includes(topic);
   const shown = showsAll ? all : all.slice(0, TOPICS_SHOWN);
   const chosen = !shown.includes(topic) && all.includes(topic) ? [topic, ...shown] : shown;
@@ -731,8 +739,19 @@ function MateStart(props: {
     <div className="feed-inner">
       <section>
         <h2 className="start-about">{t.partnerPickTitle}</h2>
+        <div className="mate-age">
+          <Segmented<'young' | 'elder'>
+            label={t.partnerPickTitle}
+            value={shownAge}
+            options={[
+              { value: 'young', label: t.mateYoung },
+              { value: 'elder', label: t.mateElders },
+            ]}
+            onChange={setShownAge}
+          />
+        </div>
         <div className="mate-people">
-          {home.people.map(({ id, name, thing }) => (
+          {people.map(({ id, name, thing }) => (
             <button
               key={id}
               type="button"
@@ -747,7 +766,7 @@ function MateStart(props: {
           ))}
         </div>
         <p className="mate-about" aria-live="polite">
-          {home.people.find(({ id }) => id === setting.person)?.about}
+          {chosenPerson && `${chosenPerson.name}: ${chosenPerson.about}`}
         </p>
       </section>
 

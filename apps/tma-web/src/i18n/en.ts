@@ -85,6 +85,8 @@ export const en: TranslationPack = {
   mateHistory: 'Earlier talks',
   mateHistoryEmpty: 'No talks yet.',
   mateFacts: 'What I know about you',
+  mateYoung: 'Young',
+  mateElders: 'Older',
   mateFactsEmpty:
     'Nothing yet. I remember what you tell me yourself, and here you can delete any of it.',
   mateFactsSub: 'You told me this yourself. Your English partners know it too.',

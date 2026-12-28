@@ -423,8 +423,9 @@ export function createMate(kit: RouteKit) {
     ]);
     return {
       person: (people.find(({ id }) => id === threads.at(0)?.partner) ?? people[0]).id,
-      people: people.map(({ id, name, voice, thing, about }) => ({
+      people: people.map(({ id, name, voice, thing, about, isYoung = false }) => ({
         id,
+        isYoung,
         voice,
         thing,
         name: inScript(name, uiLang),

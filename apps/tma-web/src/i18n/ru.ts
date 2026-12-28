@@ -93,6 +93,8 @@ export const ru: TranslationPack = {
   mateHistory: 'Прошлые беседы',
   mateHistoryEmpty: 'Бесед пока нет.',
   mateFacts: 'Что я о вас знаю',
+  mateYoung: 'Молодые',
+  mateElders: 'Старшие',
   mateFactsEmpty:
     'Пока ничего. Я запоминаю то, что вы сами рассказываете, а здесь можно удалить любое.',
   mateFactsSub: 'Это вы рассказали сами. Знают и собеседники на английском.',

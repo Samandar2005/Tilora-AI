@@ -84,6 +84,8 @@ export const uz_latn = {
   mateHistory: 'Oldingi suhbatlar',
   mateHistoryEmpty: 'Hali suhbat yo‘q.',
   mateFacts: 'Siz haqingizda bilganlarim',
+  mateYoung: 'Yoshlar',
+  mateElders: 'Kattalar',
   mateFactsEmpty:
     'Hozircha hech narsa. Suhbat davomida o‘zingiz aytganlarni eslab qolaman, bu yerda istalganini o‘chirasiz.',
   mateFactsSub: 'Buni o‘zingiz aytgansiz. Inglizcha suhbatdoshlar ham biladi.',

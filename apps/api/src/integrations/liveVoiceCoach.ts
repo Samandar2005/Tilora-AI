@@ -170,6 +170,8 @@ export async function synthesizeLocalizedCoachVoice(params: {
   pitch?: number;
   /** Somebody who is to sound like a person: asked first, before the simple free voices. */
   actor?: Actor;
+  /** The actor's own voice before the model that reads: better known to the ear, and slower. */
+  talksFirst?: boolean;
   timeoutMs?: number;
 }): Promise<{ buffer: Buffer; mimeType: string; provider: string }> {
   if (params.uiLang === 'en') {
@@ -184,8 +186,8 @@ export async function synthesizeLocalizedCoachVoice(params: {
   const text = prepareSpeechText(params.text);
   const { actor } = params;
   if (actor) {
-    try {
-      return await synthesizeGeminiTtsAudio({
+    const read = () =>
+      synthesizeGeminiTtsAudio({
         text: toLatin(text),
         style: `A native speaker from Tashkent talking with a close friend; the voice is ${actor.manner}, and now ${actor.tone}. Living everyday Uzbek with real feeling, small pauses and breaths. Never read aloud, never like an announcer.`,
         voice: actor.voiceName,
@@ -193,17 +195,21 @@ export async function synthesizeLocalizedCoachVoice(params: {
         timeoutMs: params.timeoutMs ?? 12_000,
         preferModels: ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'],
       });
-    } catch (err) {
-      console.warn('[UzbekVoice]', err instanceof Error ? err.message.slice(0, 160) : err);
-    }
-    try {
-      // It has limits of its own, and there are only a few lines a minute for the model above
-      const voice = { ...actor, voiceName: actor.talkingVoice };
-      const buffer = await clipAsTalking(openGeminiLive, { text, voice });
-      return { buffer, mimeType: 'audio/wav', provider: 'gemini-live' };
-    } catch (err) {
-      // The words are heard at least, in a simple voice
-      console.warn('[UzbekVoice]', err instanceof Error ? err.message.slice(0, 160) : err);
+    const talk = async () => ({
+      buffer: await clipAsTalking(openGeminiLive, {
+        text,
+        voice: { ...actor, voiceName: actor.talkingVoice },
+      }),
+      mimeType: 'audio/wav',
+      provider: 'gemini-live',
+    });
+    // Each has limits of its own; the simple voice below is for when neither can speak
+    for (const say of params.talksFirst ? [talk, read] : [read, talk]) {
+      try {
+        return await say();
+      } catch (err) {
+        console.warn('[UzbekVoice]', err instanceof Error ? err.message.slice(0, 160) : err);
+      }
     }
   }
   if (resolveKokoroServiceUrl()) {

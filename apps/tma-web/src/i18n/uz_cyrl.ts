@@ -85,6 +85,8 @@ export const uz_cyrl: TranslationPack = {
   mateHistory: 'Олдинги суҳбатлар',
   mateHistoryEmpty: 'Ҳали суҳбат йўқ.',
   mateFacts: 'Сиз ҳақингизда билганларим',
+  mateYoung: 'Ёшлар',
+  mateElders: 'Катталар',
   mateFactsEmpty:
     'Ҳозирча ҳеч нарса. Суҳбат давомида ўзингиз айтганларни эслаб қоламан, бу ерда исталганини ўчирасиз.',
   mateFactsSub: 'Буни ўзингиз айтгансиз. Инглизча суҳбатдошлар ҳам билади.',

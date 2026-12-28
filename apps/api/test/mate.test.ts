@@ -324,7 +324,8 @@ describe('Who there is to talk to, and about what', () => {
     const { call, answers } = await setup();
     const whole = (await call('GET', '/mate?all=1')).json();
     const app = (await call('GET', '/mate')).json();
-    expect(whole.people).toHaveLength(8);
+    expect(whole.people).toHaveLength(18);
+    expect(whole.people.filter((it: { isYoung: boolean }) => it.isYoung)).toHaveLength(11);
     expect(app.people.map((it: { id: string }) => it.id)).toEqual(['zilola', 'temur']);
     expect(whole.debates.length).toBeGreaterThan(app.debates.length);
     expect(whole.debates).toEqual(expect.arrayContaining(app.debates));
@@ -354,8 +355,9 @@ describe('Who there is to talk to, and about what', () => {
 
   it('gives everybody a voice of their own, which changes with the mood', () => {
     const calm = MATE_PEOPLE.map((person) => deliveryOf(person));
-    expect(new Set(calm.map((it) => `${it.voice} ${it.pace} ${it.pitch}`)).size).toBe(8);
-    expect(new Set(MATE_PEOPLE.map((person) => person.liveVoice)).size).toBe(8);
+    expect(new Set(calm.map((it) => `${it.voice} ${it.pace} ${it.pitch}`)).size).toBe(18);
+    expect(new Set(MATE_PEOPLE.map((person) => person.liveVoice)).size).toBe(18);
+    expect(new Set(MATE_PEOPLE.map((person) => person.thing)).size).toBe(18);
     expect(deliveryOf(MATE_PEOPLE[0], 'caring').actor).toMatchObject({ tone: 'caring' });
     for (const person of MATE_PEOPLE) {
       for (const tone of MATE_TONES) {

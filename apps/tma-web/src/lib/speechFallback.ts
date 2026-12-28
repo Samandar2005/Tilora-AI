@@ -1,5 +1,6 @@
 import type { AccentTarget, MateTone, Speaker, UiLang } from '../types.ts';
 import { sayAsTalking, synthesizeSpeechWithMeta, synthesizeUzbekCoachSpeech } from './apiClient.ts';
+import type { VoicePlayer } from './liveCall.ts';
 import { speechParts } from './sentences.ts';
 
 let activeAudioEl: HTMLAudioElement | null = null;
@@ -137,6 +138,29 @@ interface UzbekLine {
   tone?: MateTone;
 }
 
+let linePlayer: VoicePlayer | null = null;
+
+/**
+ * Gets the sound ready for lines that come long after a tap: every tap from now on wakes it, and once
+ * awake it stays so. Returns what puts it away again.
+ */
+export function keepVoiceAwake(): () => void {
+  let isOver = false;
+  const wake = () => void linePlayer?.wake();
+  void import('./liveCall.ts')
+    .then(({ VoicePlayer }) => {
+      if (!isOver) linePlayer ??= new VoicePlayer();
+    })
+    .catch(() => undefined);
+  document.addEventListener('click', wake);
+  return () => {
+    isOver = true;
+    document.removeEventListener('click', wake);
+    linePlayer?.close();
+    linePlayer = null;
+  };
+}
+
 /** Lines that were spoken already, for whoever taps to hear one again. */
 const spokenLines = new Map<string, ArrayBuffer[]>();
 const LINES_KEPT = 12;
@@ -148,7 +172,10 @@ async function talk({ token, text, person, tone }: UzbekLine, mine: Turn): Promi
   const leaving = new AbortController();
   void mine.ended.then(() => leaving.abort());
   const { VoicePlayer } = await import('./liveCall.ts');
-  const player = new VoicePlayer();
+  linePlayer ??= new VoicePlayer();
+  const player = linePlayer;
+  if (!(await player.wake())) return mine.over; // it would play to nobody
+  if (mine.over) return true;
   void mine.ended.then(() => player.fallSilent());
   const pieces: ArrayBuffer[] = [];
   try {
@@ -178,8 +205,6 @@ async function talk({ token, text, person, tone }: UzbekLine, mine: Turn): Promi
     return true;
   } catch {
     return mine.over || pieces.length > 0; // what was heard is not said again
-  } finally {
-    player.close();
   }
 }
 

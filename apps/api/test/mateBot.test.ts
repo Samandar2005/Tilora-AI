@@ -150,6 +150,17 @@ it('keeps a topic of one’s own whole, with a preset before it or without', () 
 });
 
 describe('The Uzbek companion in Telegram', () => {
+  it('shows the young and the others apart, and everybody has a talk on the phone', async () => {
+    const bot = await setup();
+    const menu = await bot.write('/suhbatdosh');
+    const young = await bot.tap(menu, copy.mateYoung);
+    expect(young[0].payload.text).toContain('<b>Shahzoda</b>');
+    const chosen = await bot.tap(young, 'Bekzod');
+    expect(chosen[0].payload.text).toContain('<b>Bekzod</b>');
+    const elders = await bot.tap(chosen, copy.mateElders);
+    expect(elders[0].payload.text).toContain('<b>Zilola</b>');
+  });
+
   it('begins a free talk with a voice of its own, and goes on with it', async () => {
     const bot = await setup();
     const menu = await bot.write('/suhbatdosh');
